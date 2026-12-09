@@ -1,0 +1,1 @@
+{"name": "Wealth OS", "short_name": "Wealth OS", "start_url": "./", "display": "standalone", "background_color": "#101827", "theme_color": "#101827", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}]}
