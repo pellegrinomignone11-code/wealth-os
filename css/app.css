@@ -1,0 +1,114 @@
+* { box-sizing: border-box }
+html, body { margin: 0; background: var(--bg); color: var(--ink) }
+body { font: 15px/1.45 var(--sans); -webkit-font-smoothing: antialiased }
+html, body, button, a, input, select, textarea, [role="button"] { touch-action: manipulation }
+button, input, select, textarea { font: inherit; color: inherit }
+button { cursor: pointer; background: var(--surface); color: var(--ink); border: 1px solid var(--edge); border-radius: 12px; min-height: 44px; padding: 8px 12px }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+main { max-width: 680px; margin: auto; padding: max(18px, env(safe-area-inset-top)) var(--pad) calc(128px + env(safe-area-inset-bottom)); overflow-x: hidden }
+h1, h2, h3, p { font-weight: 500 }
+h1 { font-size: 28px; letter-spacing: -1.2px; margin: 2px 0 0 }
+h2 { font-size: 26px; letter-spacing: -.6px; font-weight: 400; margin: 0 }
+h3 { font-size: 16px; margin: 0 0 12px; font-weight: 500 }
+p { margin: 8px 0 }
+small, .muted { color: var(--muted) }
+.top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px }
+.eyebrow { font-size: 10px; letter-spacing: 2px; color: var(--accent); font-weight: 600 }
+.top button { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--edge); background: var(--surface); }
+.pagehead { margin: 4px 0 12px }
+.pagehead p { margin: 4px 0 0; color: var(--muted); font-size: 13px }
+.dashgreeting { margin: 2px 0 12px; color: var(--muted); font-size: 13px }
+.card { background: var(--surface); border: 1px solid var(--edge); border-radius: 18px; padding: 16px; margin: 10px 0; min-width: 0 }
+.dash .card { background: var(--surface-2); border: 0; border-radius: 16px }
+.hero .metric { font-size: clamp(32px, 9vw, 44px); font-weight: 300; letter-spacing: -.7px; margin: 8px 0 }
+.metric { font-size: clamp(20px, 5.6vw, 28px); font-weight: 400; letter-spacing: -.4px; color: var(--accent-2); overflow-wrap: anywhere }
+.dash .dashtile .metric { display: block; font-size: clamp(18px, 5vw, 25px); font-weight: 500; margin-top: 8px; color: var(--ink) }
+.tag { font-size: 11px; letter-spacing: 1.4px; color: var(--accent) }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.grid .card { margin: 0 }
+.dashtile { text-align: left; width: 100%; display: block }
+.dashlabel { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted) }
+.dashlabel svg { width: 17px; height: 17px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+.signature { text-transform: uppercase; letter-spacing: 3px; font-size: 10px; color: #b29b70 }
+.quote, .mirror { font-family: var(--serif); color: var(--accent); font-style: italic }
+.quote { font-size: 17px }
+.mirror { font-size: 22px; line-height: 1.45; margin: 12px 0 }
+.sectionrow { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.sectionrow h3 { margin: 0 }
+.quiet { background: transparent; border: 0; color: var(--accent); min-height: 44px; padding: 6px 0 }
+.primary { width: 100%; min-height: 48px; border: 0; border-radius: 14px; background: var(--accent); color: #14120e; font-weight: 600 }
+table { width: 100%; border-collapse: collapse }
+td { font-size: 13px; padding: 12px 0; border-bottom: 1px solid var(--edge); vertical-align: top }
+td:last-child { text-align: right; font-weight: 500; white-space: nowrap }
+.bar, progress { display: block; width: 100%; height: 3px; border: 0; border-radius: 4px; background: #ffffff16; margin: 8px 0 12px; appearance: none; -webkit-appearance: none }
+progress::-webkit-progress-bar { background: #ffffff16; border-radius: 4px }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 4px }
+progress.over::-webkit-progress-value { background: var(--danger) }
+progress::-moz-progress-bar { background: var(--accent) }
+body.light .bar, body.light progress, body.light progress::-webkit-progress-bar { background: var(--track) }
+.chart { width: 100%; height: auto; display: block }
+.donut { max-width: 210px; margin: auto }
+.chart text { fill: currentColor; font-size: 10px }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 12px; font-size: 12px; line-height: 1.5 }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px }
+.chartrow { display: flex; justify-content: space-between; gap: 8px; font-size: 13px }
+.bar i { display: block; height: 100%; border-radius: 4px }
+.dashplaceholder { width: 100%; display: block; margin: 12px 0 4px; color: var(--muted) }
+.dashperiods { display: flex; justify-content: space-between }
+.dashperiods button, .monthnav button { background: transparent; border: 0; color: var(--muted); min-height: 44px; min-width: 44px }
+.dashperiods button.chosen { color: var(--accent) }
+.monthnav { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 12px }
+.monthnav span { text-transform: capitalize }
+nav#nav { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: calc(8px + env(safe-area-inset-bottom)); width: min(calc(100% - 28px), 480px); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 8px; border: 1px solid #34332e; border-radius: 32px; background: var(--nav); box-shadow: var(--shadow); backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%) }
+nav#nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 48px; border: 0; background: transparent; color: #83878d; padding: 0 }
+nav#nav svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round }
+nav#nav .navicon { width: 34px; height: 34px; display: grid; place-items: center }
+nav#nav button.active { color: var(--accent-2) }
+nav#nav .navdot { width: 4px; height: 4px; border-radius: 4px; background: transparent }
+nav#nav button.active .navdot { background: var(--accent) }
+nav#nav button.central .navicon { width: 37px; height: 37px; border-radius: 50%; background: var(--accent); color: #101216 }
+.quick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 12px 0 }
+.quick button, .menuitem, .sigtools button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; min-height: 54px; background: var(--surface); border: 1px solid var(--edge); border-radius: 16px; padding: 12px 14px }
+.quick svg, .menuitem svg { width: 22px; height: 22px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none }
+.menuitem span, .sigtools button { display: block }
+.menuitem small, .sigtools small { display: block; color: var(--muted); margin-top: 3px }
+.menuitem { margin: 8px 0 }
+label { display: block; margin: 12px 0; color: var(--muted); font-size: 13px }
+label input, label select, label textarea { display: block; width: 100%; margin-top: 6px; min-height: 46px; border-radius: 12px; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); padding: 11px; font-size: 16px }
+textarea { min-height: 110px; resize: vertical }
+.tx { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--edge) }
+.tx div { flex: 1; min-width: 0 }
+.tx small { display: block }
+.tx button { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: var(--muted) }
+.positive { color: var(--sage) }
+.warn { color: #e6ad66 }
+.notice { border: 1px solid var(--edge); border-radius: 14px; padding: 12px; margin: 8px 0; color: var(--accent-2) }
+.clock { text-align: center }
+.clock svg { width: min(100%, 245px); display: block; margin: auto }
+.clock svg text { fill: currentColor }
+.clock .days { font-size: 48px; font-weight: 200 }
+.clock .dial { display: block; width: 100%; border: 0; background: transparent; padding: 0 }
+.clockstats { margin-top: 8px }
+.clockstats .card { background: transparent; border: 0; padding: 8px }
+.clockstats .metric { font-size: 17px }
+.rangefield { display: grid; grid-template-columns: 1fr 112px; gap: 8px; align-items: center }
+.rangefield input[type="number"] { margin: 0; text-align: right }
+.rangefield input[type="range"] { grid-column: 1 / -1; }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; padding: 0; border: 0 }
+input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: var(--accent); border-radius: 2px }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -10px; border-radius: 50%; background: var(--ink); border: 2px solid var(--accent) }
+input[type="range"]::-moz-range-track { height: 2px; background: var(--accent); border: 0 }
+input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: var(--ink); border: 2px solid var(--accent) }
+dialog { position: fixed; inset: auto 0 0; margin: 0 auto; width: min(100%, 520px); max-height: 85dvh; border: 1px solid var(--edge); border-radius: 24px 24px 0 0; background: #14191f; color: #eee9df; padding: 8px 20px calc(20px + env(safe-area-inset-bottom)); overflow: auto }
+body.light dialog { background: var(--surface); color: var(--ink) }
+dialog::backdrop { background: #0007; backdrop-filter: blur(5px) }
+.intro { position: fixed; inset: 0; z-index: 40; background: #080b10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; cursor: pointer }
+.intro p { font-family: var(--serif); color: #e1cfaa; font-size: 19px }
+.stack { display: flex; flex-direction: column; gap: 8px }
+.stack button { width: 100% }
+body.mask .metric, body.mask td:last-child, body.mask .legend, body.mask .tx b, body.mask .days { filter: blur(8px) }
+.navpad { height: 12px }
+.sigtools button { margin: 6px 0; justify-content: space-between }
+body.light nav#nav { border-color: #e4dccb }
+body.light nav#nav button { color: #7a756c }
+body.light nav#nav button.central .navicon { color: #fffdf8 }

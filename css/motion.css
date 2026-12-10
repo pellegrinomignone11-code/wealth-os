@@ -1,0 +1,18 @@
+button { transition: transform .14s, background .2s, color .2s }
+button:active { transform: scale(.97) }
+#views { transition: opacity .1s, transform .1s }
+#views.leaving { opacity: 0; transform: translateY(-3px) }
+#views.entering { animation: appear .2s ease-out }
+@keyframes appear { from { opacity: 0; transform: translateY(5px) } to { opacity: 1; transform: none } }
+.clockarc { animation: arc .8s ease-out }
+@keyframes arc { from { stroke-dasharray: 0 100 } }
+dialog[open] { animation: sheetin .22s ease-out }
+dialog.closing { animation: sheetout .14s ease-in forwards }
+@keyframes sheetin { from { opacity: 0; transform: translateY(20px) } to { opacity: 1; transform: none } }
+@keyframes sheetout { to { opacity: 0; transform: translateY(20px) } }
+.intro { animation: introfade 1.4s both }
+@keyframes introfade { 0% { opacity: 0 } 20%, 75% { opacity: 1 } 100% { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+  .intro { display: none }
+}
