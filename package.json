@@ -6,7 +6,7 @@
   "description": "Wealth OS V4.2 Foundation Hardening — PWA statica, senza dipendenze di runtime.",
   "scripts": {
     "start": "node scripts/serve.mjs",
-    "test": "node scripts/release.mjs --check && node --test tests/foundation.test.js tests/precache.test.js tests/hardening.test.js",
+    "test": "node scripts/release.mjs --check && node --test tests/foundation.test.js tests/precache.test.js tests/hardening.test.js tests/persistence-races.test.js",
     "test:browser": "node --test tests/browser.test.js tests/browser-hardening.test.js",
     "release:assets": "node scripts/release.mjs",
     "release:check": "node scripts/release.mjs --check"

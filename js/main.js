@@ -9,6 +9,12 @@ window.addEventListener('storage', event => {
   if (event.key === null || [SESSION_KEY, ...MANAGED_KEYS].includes(event.key)) {
     if (controller.check() === 'purged') ui.clearPurgedView()
     else ui.refreshStatus()
+    ui.refreshLegacy()
   }
+})
+window.addEventListener('pageshow', () => {
+  if (controller.check() === 'purged') ui.clearPurgedView()
+  else ui.refreshStatus()
+  ui.refreshLegacy()
 })
 registerServiceWorker(ui)

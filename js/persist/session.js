@@ -7,27 +7,50 @@ import { createMemoryStorage, safeSet } from './storage.js'
 export const SESSION_KEY = 'wealth-os-v4.2-session'
 const LOCK = 'wealth-os-financial-state'
 
+function legacySnapshot(storage) {
+  return MANAGED_KEYS.map(key => ({ key, raw: storage.getItem(key) }))
+}
+
+function legacyToken(snapshot) {
+  return JSON.stringify(snapshot.map(entry => entry.raw))
+}
+
+async function legacyDigest(token) {
+  if (!globalThis.crypto?.subtle) return null
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 function read(storage) {
   const raw = storage.getItem(SESSION_KEY)
+  const legacy = legacySnapshot(storage)
   if (raw != null) {
+    let current
     try {
-      const current = JSON.parse(raw)
+      current = JSON.parse(raw)
       if (current?.version !== 1 || typeof current.revision !== 'string'
         || (current.state !== null && typeof current.state !== 'string')
         || !Array.isArray(current.safety) || !current.safety.every(copy => typeof copy?.raw === 'string')
         || (current.reset !== null && (typeof current.reset?.raw !== 'string' || typeof current.reset?.revision !== 'string'))) {
         throw new Error('Archivio o copie di recupero non validi')
       }
-      const state = current.state == null ? createDefaultState() : migrateRaw(current.state).state
-      return { ...current, state, token: raw }
     } catch (error) {
-      return { token: raw, state: null, broken: raw, corruptKey: SESSION_KEY, detail: error.message, safety: [], reset: null }
+      return { token: raw, legacy, state: null, broken: raw, corruptKey: SESSION_KEY, detail: error.message, safety: [], reset: null }
+    }
+
+    try {
+      const state = current.state == null ? createDefaultState() : migrateRaw(current.state).state
+      return { ...current, token: raw, legacy, state }
+    } catch (error) {
+      return { ...current, token: raw, legacy, state: null, broken: raw, corruptKey: SESSION_KEY, detail: error.message }
     }
   }
-  const v1 = storage.getItem(KEY_V1)
-  const legacy = storage.getItem(KEY_LEGACY)
+
+  const records = new Map(legacy.map(({ key, raw: value }) => [key, value]))
+  const v1 = records.get(KEY_V1)
+  const legacyState = records.get(KEY_LEGACY)
   const safety = [KEY_SAFETY, KEY_RECOVERY, KEY_PREMIGRATION].flatMap(key => {
-    const value = storage.getItem(key)
+    const value = records.get(key)
     if (value == null) return []
     try {
       const copy = JSON.parse(value)
@@ -37,9 +60,8 @@ function read(storage) {
       return [{ raw: value, kind: key }]
     }
   })
-  const seed = v1 ?? legacy
-  const token = JSON.stringify([v1, legacy, safety])
-  const base = { token, safety, reset: null }
+  const seed = v1 ?? legacyState
+  const base = { token: legacyToken(legacy), legacy, safety, reset: null }
   try {
     if (seed == null) return { ...base, state: createDefaultState() }
     const { state, warnings } = migrateRaw(seed, { localLegacy: v1 == null })
@@ -79,6 +101,18 @@ export function openSession(getStorage, locks) {
   let purged = false
   const listeners = new Set()
   const emit = () => listeners.forEach(fn => fn())
+
+  function observe(latest) {
+    current.legacy = latest.legacy
+    if (latest.token === current.token) return purged ? 'purged' : undefined
+    stale = true
+    if (latest.epoch !== current.epoch && latest.epoch) {
+      current = { ...latest, state: createDefaultState(), safety: [], reset: null, broken: undefined }
+      purged = true
+      return 'purged'
+    }
+  }
+
   const session = {
     get state() { return current.state },
     get mode() { return mode },
@@ -91,17 +125,24 @@ export function openSession(getStorage, locks) {
     get pending() { return pending },
     get reset() { return current.reset },
     get copies() { return current.safety },
+    async inspectLegacy() {
+      const latest = read(storage)
+      const records = latest.legacy.filter(({ raw }) => raw !== null)
+      const deletion = Object.freeze({ token: latest.token, legacy: legacyToken(latest.legacy) })
+      if (latest.epoch) return { status: records.length ? 'residue' : 'clear', records, deletion }
+      if (!latest.revision || !latest.legacyDigest) return { status: latest.revision && records.length ? 'unknown' : 'clear', records, deletion }
+      const digest = await legacyDigest(deletion.legacy)
+      const verified = read(storage)
+      if (verified.token !== deletion.token || legacyToken(verified.legacy) !== deletion.legacy) {
+        throw new Error('Copie V4.1 cambiate durante la verifica')
+      }
+      if (digest === null) return { status: 'unknown', records, deletion }
+      return { status: digest === latest.legacyDigest ? 'clear' : 'diverged', records, deletion }
+    },
     subscribe(fn) { listeners.add(fn) },
     check() {
       try {
-        const latest = read(storage)
-        if (latest.token === current.token) return purged ? 'purged' : undefined
-        stale = true
-        if (latest.epoch !== current.epoch && latest.epoch) {
-          current = { ...latest, state: createDefaultState(), safety: [], reset: null }
-          purged = true
-          return 'purged'
-        }
+        return observe(read(storage))
       } catch {
         mode = 'readonly'
       }
@@ -117,33 +158,94 @@ export function openSession(getStorage, locks) {
         return { ok: false, reason: 'readonly' }
       }
     },
+    get revisionToken() { return current.token },
+    deletionContext() { return Object.freeze({ token: current.token, legacy: legacyToken(current.legacy) }) },
     save(next) { return write('save', next) },
-    replace(next, source) { return write('replace', next, source) },
+    replace(next, source, expected) {
+      if (expected !== undefined && expected !== current.token) return Promise.resolve({ ok: false, reason: 'stale' })
+      return write('replace', next, source)
+    },
     resetState() { return write('reset', createDefaultState()) },
     undo() { return write('undo') },
-    purge() { return write('purge') }
+    purge(expected) { return write('purge', undefined, undefined, expected) },
+    cleanLegacy(expected) { return write('cleanup', undefined, undefined, expected) }
   }
-  async function write(kind, candidate, source) {
+
+  function removeLegacy(snapshot) {
+    let failed = false
+    for (const { key, raw } of snapshot) {
+      if (raw === null) continue
+      try {
+        if (storage.getItem(key) === raw) storage.removeItem(key)
+      } catch {
+        failed = true
+      }
+    }
+    const remaining = legacySnapshot(storage)
+    return { remaining, failed: failed || remaining.some(({ raw }) => raw !== null) }
+  }
+
+  async function write(kind, candidate, source, expected) {
     if (pending) return { ok: false, reason: 'busy' }
     if (mode === 'readonly') return { ok: false, reason: 'readonly' }
-    if (stale) return { ok: false, reason: 'stale' }
+    if (stale || (expected && expected.token !== current.token)) return { ok: false, reason: 'stale' }
+    if (expected && expected.legacy !== legacyToken(current.legacy)) return { ok: false, reason: 'legacy-changed' }
+
+    // Only primitives enter the operation context. Reload can replace the view while the lock is pending.
+    let payload
+    try {
+      if (kind === 'undo') payload = current.reset?.raw
+      else if (candidate !== undefined) payload = JSON.stringify(candidate)
+    } catch {
+      return { ok: false, reason: 'invalid' }
+    }
+    const operation = Object.freeze({
+      id: crypto.randomUUID(),
+      kind,
+      token: current.token,
+      revision: current.revision,
+      generation: current.epoch,
+      legacy: legacyToken(current.legacy),
+      payload,
+      source: typeof source === 'string' ? source : undefined
+    })
     pending = true
     try {
-      const update = () => {
-        session.check()
-        if (stale) return { ok: false, reason: 'stale' }
+      const update = async () => {
+        const { kind } = operation
+        // Hash captured legacy bytes while holding the lock, then read storage before any commit.
+        const fingerprint = !operation.revision && kind !== 'purge' && kind !== 'cleanup'
+          ? await legacyDigest(operation.legacy) : null
+        const latest = read(storage)
+        if (operation.token !== latest.token || operation.revision !== latest.revision || operation.generation !== latest.epoch) {
+          observe(latest)
+          return { ok: false, reason: 'stale' }
+        }
         if (mode === 'readonly') return { ok: false, reason: 'readonly' }
-        const { revision, reset, state, broken } = current
+        if ((kind === 'purge' || kind === 'cleanup') && operation.legacy !== legacyToken(latest.legacy)) {
+          observe(latest)
+          return { ok: false, reason: 'legacy-changed' }
+        }
+        if (kind === 'cleanup') {
+          if (!latest.epoch) return { ok: false, reason: 'purge' }
+          const cleaned = removeLegacy(latest.legacy)
+          current = { ...latest, legacy: cleaned.remaining }
+          emit()
+          return cleaned.failed ? { ok: false, reason: 'purge' } : { ok: true }
+        }
+        const { revision, reset, state, broken } = latest
         if (kind === 'reset' && reset) return { ok: false, reason: 'reset' }
         if (kind === 'undo' && (!reset || reset.revision !== revision)) return { ok: false, reason: 'undo' }
         if (kind === 'save' && !state) return { ok: false, reason: 'invalid' }
-        const nextRevision = crypto.randomUUID()
+
         const previous = broken ?? JSON.stringify(state)
-        let safety = current.safety
+        let safety = latest.safety
         if (kind === 'replace') {
           const savedAt = new Date().toISOString()
           safety = [{ raw: previous, kind: 'Sostituzione', savedAt }, ...safety]
-          if (source && source !== reset?.raw) safety.unshift({ raw: source, kind: 'Origine importata', savedAt })
+          if (operation.source && operation.source !== reset?.raw) {
+            safety.unshift({ raw: operation.source, kind: 'Origine importata', savedAt })
+          }
           const raws = new Set()
           safety = safety.filter(copy => {
             if (raws.has(copy.raw)) return false
@@ -153,37 +255,36 @@ export function openSession(getStorage, locks) {
         }
         let nextState = null
         if (kind !== 'purge') {
-          const checked = validateState(kind === 'undo' ? JSON.parse(reset.raw) : candidate)
+          const checked = validateState(JSON.parse(operation.payload ?? 'null'))
           if (!checked.ok) return { ok: false, reason: 'invalid', errors: checked.errors }
           nextState = JSON.stringify(checked.state)
         }
         const next = {
           version: 1,
-          revision: nextRevision,
-          epoch: kind === 'purge' ? nextRevision : current.epoch,
+          revision: operation.id,
+          epoch: kind === 'purge' ? operation.id : latest.epoch,
+          legacyDigest: kind === 'purge' ? undefined : latest.legacyDigest ?? fingerprint ?? undefined,
           state: nextState,
           safety: kind === 'purge' ? [] : safety,
-          reset: kind === 'reset' ? { raw: previous, revision: nextRevision }
-            : ['undo', 'purge'].includes(kind) || (kind === 'replace' && reset && source === reset.raw) ? null : reset
+          reset: kind === 'reset' ? { raw: previous, revision: operation.id }
+            : ['undo', 'purge'].includes(kind) || (kind === 'replace' && reset && operation.source === reset.raw) ? null : reset
         }
-        const written = safeSet(storage, SESSION_KEY, JSON.stringify(next))
+        const token = JSON.stringify(next)
+        const written = safeSet(storage, SESSION_KEY, token)
         if (!written.ok) return { ok: false, reason: written.quota ? 'quota' : 'readonly' }
-        current = read(storage)
+        current = { ...next, token, legacy: latest.legacy, state: nextState === null ? createDefaultState() : JSON.parse(nextState) }
         if (kind === 'purge') {
-          try {
-            for (const key of MANAGED_KEYS) storage.removeItem(key)
-            if (MANAGED_KEYS.some(key => storage.getItem(key) != null)) throw new Error('purge')
-          } catch {
-            emit()
-            return { ok: false, reason: 'purge' }
-          }
+          const cleaned = removeLegacy(latest.legacy)
+          current.legacy = cleaned.remaining
+          emit()
+          return cleaned.failed ? { ok: false, reason: 'purge' } : { ok: true }
         }
         emit()
         return { ok: true }
       }
-      return mode === 'memory' ? update() : await locks.request(LOCK, update)
+      return await (mode === 'memory' ? update() : locks.request(LOCK, update))
     } catch {
-      return { ok: false, reason: kind === 'purge' ? 'purge' : 'readonly' }
+      return { ok: false, reason: kind === 'purge' || kind === 'cleanup' ? 'purge' : 'readonly' }
     } finally {
       pending = false
     }

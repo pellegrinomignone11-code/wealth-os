@@ -55,10 +55,12 @@ export function mount(root, controller) {
     busy: 'Un salvataggio è già in corso.',
     reset: 'Esiste già una copia dell’azzeramento. Recuperala prima di azzerare ancora.',
     undo: 'Ci sono modifiche dopo l’azzeramento. Usa il ripristino con anteprima.',
-    purge: 'Cancellazione incompleta. Controlla l’archiviazione e riprova.'
+    purge: 'Cancellazione incompleta. Controlla le copie V4.1 residue e riprova.',
+    'legacy-changed': 'Le copie V4.1 sono cambiate. Verificale prima di confermare la cancellazione.'
   }
   async function action(result) {
     const outcome = await result
+    if (outcome.reason === 'stale' && controller.check() === 'purged') clearPurgedView()
     if (!outcome.ok) fail([messages[outcome.reason], ...(outcome.errors ?? [])].join(' '))
     return outcome
   }
@@ -66,6 +68,44 @@ export function mount(root, controller) {
   const statusBox = el('div', { 'aria-live': 'polite' })
   let update
   let updateLabel
+  let legacyStatus = 'clear'
+  let legacyCheck = 0
+  async function refreshLegacy() {
+    const check = ++legacyCheck
+    try {
+      const result = await controller.inspectLegacy()
+      if (check !== legacyCheck) return
+      legacyStatus = result.status
+      refreshStatus()
+    } catch { /* mantiene l’ultimo avviso verificato */ }
+  }
+  async function openLegacy() {
+    let result
+    try { result = await controller.inspectLegacy() }
+    catch { fail('Le copie V4.1 non sono più verificabili. Riapri la verifica.'); return }
+    openSheet('Copie locali V4.1', body => {
+      body.append(el('p', { text: 'Le copie seguenti sono separate dai dati V4.2. Scaricale prima di procedere con un recupero o un rollback.' }))
+      if (!result.records.length) body.append(el('p', { text: 'Nessuna chiave V4.1 da scaricare.' }))
+      for (const { key, raw } of result.records) {
+        body.append(el('div', { class: 'sectionrow' }, [
+          el('span', { text: key }),
+          el('button', { type: 'button', onclick: () => download(key + '.json', raw, 'application/json') }, 'Scarica')
+        ]))
+      }
+      if (result.status === 'residue') body.append(el('button', { type: 'button', onclick: () => cleanupLegacy(result.deletion) }, 'Completa pulizia V4.1'))
+    })
+  }
+  function cleanupLegacy(expected) {
+    openSheet('Completa pulizia V4.1', (body, close) => {
+      body.append(el('p', { text: 'Questa operazione elimina le copie V4.1 residue. I dati V4.2 creati dopo la cancellazione restano disponibili.' }))
+      const input = el('input', { autocomplete: 'off', placeholder: 'ELIMINA' })
+      body.append(el('label', { text: 'Conferma' }, [input]))
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
+        if (input.value !== 'ELIMINA') return fail('Conferma non valida')
+        if ((await action(controller.cleanLegacy(expected))).ok) close()
+      } }, 'Elimina copie V4.1'))
+    })
+  }
   function refreshStatus() {
     statusBox.replaceChildren()
     const notice = message => statusBox.append(el('div', { class: 'notice', text: message }))
@@ -74,9 +114,19 @@ export function mount(root, controller) {
       const reason = { lock: ' Il browser non offre il blocco tra schede.', quota: ' Lo spazio di archiviazione è esaurito.' }
       notice(messages.readonly + (reason[controller.storageIssue] ?? ''))
     }
+    const legacyMessages = {
+      diverged: 'Le chiavi V4.1 sono cambiate dopo la migrazione. I due archivi restano separati.',
+      unknown: 'Sono presenti copie V4.1 precedenti al controllo delle divergenze. Conservale prima del rollback.',
+      residue: 'Cancellazione incompleta. Sono presenti copie V4.1 residue o riscritte dopo il purge.'
+    }
+    if (legacyMessages[legacyStatus]) {
+      notice(legacyMessages[legacyStatus])
+      statusBox.append(el('button', { type: 'button', onclick: openLegacy }, 'Verifica copie V4.1'))
+    }
     if (controller.stale) {
       notice(messages.stale)
       statusBox.append(el('button', { type: 'button', onclick: () => {
+        if (controller.pending) return fail(messages.busy)
         if (hasDraft() && !confirm('Scartare i campi non salvati e rileggere i dati?')) return
         closeSheet()
         action(controller.reload())
@@ -653,6 +703,7 @@ function backup() { return backupView() }
     catch { fail('File non letto.') }
   }
   function showPreview(raw) {
+    const expected = controller.revisionToken
     let preview
     try { preview = previewBackup(raw, state()) }
     catch (error) { fail('Backup non valido. Nessun dato è stato modificato. ' + error.message); return }
@@ -672,7 +723,7 @@ function backup() { return backupView() }
       if (preview.warnings.length) body.append(el('ul', {}, preview.warnings.map(text => el('li', { text }))))
       body.append(el('p', { text: 'Il ripristino sostituisce i dati attuali e li conserva tra le copie di sicurezza.' }))
       body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
-        if ((await action(controller.replace(preview.state, raw))).ok) close()
+        if ((await action(controller.replace(preview.state, raw, expected))).ok) close()
       } }, 'Conferma sostituzione'))
     })
   }
@@ -696,13 +747,14 @@ function backup() { return backupView() }
     else await action(result)
   }
   function doPurge() {
+    const expected = controller.deletionContext()
     openSheet('Cancellazione definitiva', (body, close) => {
       const input = el('input', { autocomplete: 'off', placeholder: 'ELIMINA' })
       body.append(el('p', { text: 'Scrivi ELIMINA per cancellare le copie finanziarie gestite da Wealth OS su questo browser. I backup scaricati restano disponibili fuori dall’app.' }))
       body.append(el('label', { text: 'Conferma' }, [input]))
       body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
         if (input.value !== 'ELIMINA') return fail('Conferma non valida')
-        if ((await action(controller.purge())).ok) close()
+        if ((await action(controller.purge(expected))).ok) close()
       } }, 'Cancella definitivamente'))
     })
   }
@@ -763,17 +815,20 @@ function backup() { return backupView() }
     dialog.classList.add('closing')
     setTimeout(() => { dialog.close(); dialog.classList.remove('closing') }, 140)
   }
-  controller.subscribe(() => { session.notice = ''; draw() })
+  controller.subscribe(() => { session.notice = ''; draw(); refreshLegacy() })
+  refreshLegacy()
   draw()
   try { intro() } catch { /* l’archiviazione di sessione può essere disabilitata */ }
+  function clearPurgedView() {
+    if (dialog?.open) dialog.close()
+    dialog?.replaceChildren()
+    session.notice = ''
+    draw()
+  }
   return {
     refreshStatus,
-    clearPurgedView() {
-      if (dialog?.open) dialog.close()
-      dialog?.replaceChildren()
-      session.notice = ''
-      draw()
-    },
+    clearPurgedView,
+    refreshLegacy,
     hasDraft: () => controller.pending || hasDraft(),
     offerUpdate(activate, label) { update = activate; updateLabel = label; refreshStatus() },
     updateNotice: fail

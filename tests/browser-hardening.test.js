@@ -307,3 +307,118 @@ test('release reali sul sottopercorso: V4.1 → V4.2 → revisione successiva, b
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('Web Locks nativi: reload con save pendente dopo purge e rollback JSON tramite UI', async () => {
+  const site = await serve(await currentFiles())
+  const browser = await chromium.launch()
+  let prior
+  let archiveDir
+  try {
+    const context = await mobile(browser)
+    const a = await open(context, site.url)
+    const b = await open(context, site.url)
+    await a.evaluate(async () => {
+      const { openSession } = await import('./js/persist/session.js')
+      window.gateA = openSession(() => localStorage, navigator.locks)
+      await window.gateA.save({ ...window.gateA.state, cash: 11100 })
+      navigator.locks.request('wealth-os-financial-state', () => new Promise(resolve => { window.release = resolve }))
+    })
+    await a.waitForFunction(() => window.release)
+    await a.evaluate(() => { window.queuedPurge = window.gateA.purge() })
+    await b.evaluate(async () => {
+      const { openSession } = await import('./js/persist/session.js')
+      const gatedLocks = {
+        request(name, callback) {
+          return navigator.locks.request(name, async () => {
+            await new Promise(resolve => { window.releaseB = resolve })
+            return callback()
+          })
+        }
+      }
+      window.gateB = openSession(() => localStorage, gatedLocks)
+      window.queuedSave = window.gateB.save({ ...window.gateB.state, invest: 2200 })
+    })
+    await a.evaluate(() => window.release())
+    assert.equal((await a.evaluate(() => window.queuedPurge)).ok, true)
+    const tombstone = await a.evaluate(() => localStorage.getItem('wealth-os-v4.2-session'))
+    await b.waitForFunction(() => window.releaseB)
+    assert.equal((await b.evaluate(() => window.gateB.reload())).ok, true)
+    assert.equal(await b.evaluate(() => window.gateB.state.cash), 0)
+    const pending = await b.evaluate(() => { window.releaseB(); return window.queuedSave })
+    assert.equal(pending.reason, 'stale')
+    assert.equal(await b.evaluate(() => localStorage.getItem('wealth-os-v4.2-session')), tombstone)
+
+    await b.reload()
+    await saveCash(b, '73')
+    await b.getByRole('dialog').waitFor({ state: 'hidden' })
+    await go(b, 'Backup')
+    const downloaded = b.waitForEvent('download')
+    await b.getByRole('button', { name: 'Esporta backup JSON' }).click()
+    const file = await downloaded
+    const raw = await readFile(await file.path())
+    archiveDir = await mkdtemp(join(tmpdir(), 'wealth-rollback-'))
+    execFileSync('tar', ['-xf', '-', '-C', archiveDir], { input: execFileSync('git', ['archive', baseline], { cwd: root }) })
+    prior = await serve(await staticFiles(archiveDir))
+    const old = await open(context, prior.url)
+    old.on('dialog', dialog => dialog.accept())
+    await go(old, 'Backup')
+    await old.locator('input[type="file"]').setInputFiles({ name: 'rollback.json', mimeType: 'application/json', buffer: raw })
+    await old.waitForFunction(() => JSON.parse(localStorage.getItem('wealth-os-v1'))?.cash === 7300)
+    assert.equal(await old.evaluate(() => JSON.parse(localStorage.getItem('wealth-os-v1')).invest), 0)
+  } finally {
+    await browser.close()
+    await site.close()
+    await prior?.close()
+    if (archiveDir) await rm(archiveDir, { recursive: true, force: true })
+  }
+})
+
+test('interferenza V4.1 e purge incompleto: avviso dopo reload e pulizia esplicita', async () => {
+  const site = await serve(await currentFiles())
+  const browser = await chromium.launch()
+  try {
+    const context = await mobile(browser)
+    const legacy = await context.newPage()
+    await legacy.goto(new URL('/qa-observer', site.url).href)
+    await legacy.evaluate(raw => localStorage.setItem('wealth-os-v1', raw), JSON.stringify({ ...createDefaultState(), cash: 40000 }))
+    const page = await open(context, site.url)
+    await saveCash(page, '520')
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await legacy.evaluate(raw => localStorage.setItem('wealth-os-v1', raw), JSON.stringify({ ...createDefaultState(), cash: 64000 }))
+    await page.getByText('Le chiavi V4.1 sono cambiate dopo la migrazione.', { exact: false }).waitFor()
+    await page.getByRole('button', { name: 'Verifica copie V4.1' }).click()
+    await page.getByRole('dialog').getByText('wealth-os-v1', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Chiudi', exact: true }).click()
+    await go(page, 'Backup')
+    await page.evaluate(() => {
+      const removeItem = Storage.prototype.removeItem
+      Storage.prototype.removeItem = function(key) {
+        if (key === 'wealth-os-v1') throw new Error('simulated interruption')
+        return removeItem.call(this, key)
+      }
+    })
+    await page.getByRole('button', { name: 'Cancellazione definitiva' }).click()
+    await page.getByLabel('Conferma', { exact: true }).fill('ELIMINA')
+    await page.getByRole('button', { name: 'Cancella definitivamente' }).click()
+    await page.getByRole('dialog').getByRole('alert').filter({ hasText: /Cancellazione incompleta/ }).waitFor()
+    await page.reload()
+    await page.getByText('Sono presenti copie V4.1 residue', { exact: false }).waitFor()
+    await page.getByText('0 €', { exact: true }).first().waitFor()
+    await saveCash(page, '17.5')
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: 'Verifica copie V4.1' }).click()
+    const download = page.waitForEvent('download')
+    await page.getByRole('dialog').getByRole('button', { name: 'Scarica', exact: true }).click()
+    assert.equal(JSON.parse(await readFile(await (await download).path(), 'utf8')).cash, 64000)
+    await page.getByRole('button', { name: 'Completa pulizia V4.1' }).click()
+    await page.getByLabel('Conferma', { exact: true }).fill('ELIMINA')
+    await page.getByRole('button', { name: 'Elimina copie V4.1' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: 'Verifica copie V4.1' }).waitFor({ state: 'hidden' })
+    assert.equal(await page.evaluate(() => localStorage.getItem('wealth-os-v1')), null)
+    assert.equal(await page.evaluate(() => JSON.parse(JSON.parse(localStorage.getItem('wealth-os-v4.2-session')).state).cash), 1750)
+  } finally {
+    await browser.close()
+    await site.close()
+  }
+})

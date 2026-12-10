@@ -1,5 +1,5 @@
 /* BEGIN RELEASE */
-const RELEASE = "4.2.0-71f6eb546f38d017db58"
+const RELEASE = "4.2.0-cca198ade08b1ef253b8"
 const ASSETS = {
   "./css/app.css": "55e507b35db013c1d84391e247c1a9b642c00578535196ad8018b56e4cd8486c",
   "./css/motion.css": "7b89b4a7130c73f1a3d970ba43f3886b8dd594adc690ad39575435d5587bb0f4",
@@ -17,19 +17,19 @@ const ASSETS = {
   "./js/finance/property.js": "0e6038100234393a459f693cfabbfd6c5db004e3699bff2b2ff1217f043e50bf",
   "./js/finance/stress.js": "5645058b80a72b9aea53c2fe63c27b8ecc6719bfc375b48e7bd66ed9a539c1b2",
   "./js/format/format.js": "ee173ff8bc17573a4b518216a57c17a400508698580f78b66cdcac09a52cc7b7",
-  "./js/main.js": "fe013394fd0db5ade60b81e7439200a52d4a8a7d58ab29dd7f83efe8fe23e6d8",
+  "./js/main.js": "156568805422ccc659be44f2768b8a2f83ab11f5e15083cb9a0b343764559c59",
   "./js/migrate/migrate.js": "94844196236271b5db7da9c29c165a9dff5e8c100393bf6fc2931281d51c8daf",
   "./js/money/cents.js": "ad7b341dd68825c82887083b7f4cce550b0007fe9905d57dfa1682d4b9b86ad2",
   "./js/persist/backup.js": "418a1a63260e4b6ebfdb6d24187cb40ad7ff0e2503c7bb517704a70cb9ce5dbb",
   "./js/persist/boot.js": "56f30ef39a15e1ba80216c06384d4db3938053483376e8d3c78714329371a9b3",
   "./js/persist/controller.js": "dbed60fe3f22a123e41d28acf13fe086cd7e5a36486378d91066da27fd620126",
   "./js/persist/keys.js": "20c3ed43c7c923aa38cef4286fa0891a41da81644ef80acbcd32ca24c4d2b908",
-  "./js/persist/session.js": "e5e86bc4e761c2ee1994636f8e55231a7b33323afd922f34c16d8f98b8770a99",
+  "./js/persist/session.js": "e5f8d71d13478a3a7ee1a7b5702bbe56c9a3c254fbeb41f52ce01b729d3b2062",
   "./js/persist/storage.js": "cfa6c8b8639ab067251c7bd38e3590addd3f739c26d31bf044f515212835906a",
   "./js/pwa/register.js": "80eea1f3cdc9bbf759833f903c494e844b93a1827b06af852c78154610c6b457",
   "./js/schema/fields.js": "a60ef732ecf0d75a91f1cb61809104f95e4bb90540b316326840fb0399135218",
   "./js/security/vault.js": "73c2a329cfe11cd4733c7b7da07157dd48e45d9e95277508841875e04a431fbe",
-  "./js/ui/app.js": "f9aa8b436fbfcf0afce85ee562588e40ed8f96fb1eee4df2929d6c98e4da4721",
+  "./js/ui/app.js": "a7663d46e462a0c1b7643168494e07ebbe51429f74e358b6f62e04cd6edd62a4",
   "./js/ui/charts.js": "245d55e6c7af3ad0396634c6ec9aaea9e62d6cdf44e799eb40ee835f3a992472",
   "./js/ui/clock.js": "0d358bbd30a94eb2cd6cbe505166ed1fc0247e4adfa2c2e37969fe8ecd4fc5dd",
   "./js/ui/dom.js": "01c2071b86d992a6ef979dc89ef1f640b7f4b78104c7ad9fe1138d49e1c2b3d8",
