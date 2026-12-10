@@ -103,3 +103,7 @@ export function fieldKind(key) {
   if (key === 'vacancy') return 'months'
   return null
 }
+
+export function rateLimit(key) {
+  return key === 'tax' ? 10000 : 100000
+}

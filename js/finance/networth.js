@@ -1,11 +1,13 @@
+import { safeCents, sumCents } from '../money/cents.js'
+
 export function assetCents(s) {
-  return s.cash + s.invest + s.house
+  return sumCents(s.cash, s.invest, s.house)
 }
 
 export function liabilityCents(s) {
-  return s.mortgage + s.loan
+  return sumCents(s.mortgage, s.loan)
 }
 
 export function netWorthCents(s) {
-  return assetCents(s) - liabilityCents(s)
+  return safeCents(BigInt(s.cash) + BigInt(s.invest) + BigInt(s.house) - BigInt(s.mortgage) - BigInt(s.loan))
 }

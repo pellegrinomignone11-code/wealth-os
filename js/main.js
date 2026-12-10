@@ -1,24 +1,14 @@
-import { boot } from './persist/boot.js'
-import { createController } from './persist/controller.js'
-import { createMemoryStorage } from './persist/storage.js'
-import { createDefaultState } from './schema/fields.js'
+import { openSession, SESSION_KEY } from './persist/session.js'
+import { MANAGED_KEYS } from './persist/keys.js'
 import { mount } from './ui/app.js'
 import { registerServiceWorker } from './pwa/register.js'
 
-function openStorage() {
-  try {
-    localStorage.setItem('__wealth_probe', '1')
-    localStorage.removeItem('__wealth_probe')
-    return localStorage
-  } catch {
-    return null
+const controller = openSession(() => localStorage, navigator.locks)
+const ui = mount(document.querySelector('#app'), controller)
+window.addEventListener('storage', event => {
+  if (event.key === null || [SESSION_KEY, ...MANAGED_KEYS].includes(event.key)) {
+    if (controller.check() === 'purged') ui.clearPurgedView()
+    else ui.refreshStatus()
   }
-}
-
-const storage = openStorage()
-const booted = storage
-  ? boot(storage)
-  : { status: 'memory', state: createDefaultState(), corruptRaw: null, corruptKey: null }
-const controller = createController(storage || createMemoryStorage(), booted)
-mount(document.querySelector('#app'), controller)
-registerServiceWorker()
+})
+registerServiceWorker(ui)

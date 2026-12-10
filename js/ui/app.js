@@ -1,4 +1,4 @@
-import { FIELD_LABELS, fieldKind } from '../schema/fields.js'
+import { FIELD_LABELS, createDefaultState, fieldKind, rateLimit } from '../schema/fields.js'
 import { formatCount, formatMoney, formatMonths, formatPercent, formatWhen, moneyToInput, parseDecimalInput, rateToInput } from '../format/format.js'
 import { formatGoalPercent, fundsExceedCash, goalReached, goalRemainingCents } from '../finance/goals.js'
 import { liabilityCents, netWorthCents } from '../finance/networth.js'
@@ -9,9 +9,8 @@ import { financialRunway } from '../finance/freedom.js'
 import { propertyFlows } from '../finance/property.js'
 import { stressLiquidity } from '../finance/stress.js'
 import { addTransaction, recordSnapshot, removeTransaction } from '../finance/ledger.js'
-import { localDate, localYearMonth, monthLabel, periodCutoff, shiftYearMonth } from '../dates/local.js'
-import { commitImport, parseBackup, prepareExport, purgeAll, resetRecoverable, transactionsToCsv, undoReset } from '../persist/backup.js'
-import { KEY_RECOVERY, KEY_V1 } from '../persist/keys.js'
+import { isIsoDate, isYearMonth, localDate, localYearMonth, monthLabel, periodCutoff, shiftYearMonth } from '../dates/local.js'
+import { previewBackup, prepareExport, transactionsToCsv } from '../persist/backup.js'
 import { VAULT_STATUS } from '../security/vault.js'
 import { bars, donut, emptySeries, lineChart } from './charts.js'
 import { freedomClock } from './clock.js'
@@ -43,32 +42,66 @@ export function mount(root, controller) {
     tab: 'Dashboard',
     selectedMonth: localYearMonth(),
     dashPeriod: '1M',
-    notice: controller.status === 'quota'
-      ? 'Migrazione non salvata: spazio insufficiente. Esporta un backup.'
-      : controller.status === 'memory'
-        ? 'Questo browser non consente l’archiviazione locale. I dati restano solo in questa scheda.'
-        : '',
+    notice: '',
     mask: false,
     lab: { years: 20, cost: 150000, shock: 500000 }
   }
   function state() { return controller.state }
-  function save(next) {
-    const result = controller.save(next)
-    if (!result.ok) {
-      session.notice = result.reason === 'invalid'
-        ? 'Valore non accettato. Nessuna modifica è stata salvata.'
-        : 'Salvataggio non riuscito: spazio insufficiente. Esporta un backup.'
-    }
-    return result
+  const messages = {
+    invalid: 'Dati non validi. Controlla i valori immessi.',
+    quota: 'Spazio di archiviazione insufficiente. Esporta un backup e riprova.',
+    readonly: 'L’archiviazione è in sola lettura. Puoi esportare i dati.',
+    stale: 'I dati sono cambiati in un’altra scheda. Rileggi i dati prima di salvare.',
+    busy: 'Un salvataggio è già in corso.',
+    reset: 'Esiste già una copia dell’azzeramento. Recuperala prima di azzerare ancora.',
+    undo: 'Ci sono modifiche dopo l’azzeramento. Usa il ripristino con anteprima.',
+    purge: 'Cancellazione incompleta. Controlla l’archiviazione e riprova.'
   }
+  async function action(result) {
+    const outcome = await result
+    if (!outcome.ok) fail([messages[outcome.reason], ...(outcome.errors ?? [])].join(' '))
+    return outcome
+  }
+  function save(next) { return action(controller.save(next)) }
+  const statusBox = el('div', { 'aria-live': 'polite' })
+  let update
+  let updateLabel
+  function refreshStatus() {
+    statusBox.replaceChildren()
+    const notice = message => statusBox.append(el('div', { class: 'notice', text: message }))
+    if (controller.mode === 'memory') notice('Modalità volatile. Le modifiche restano in questa scheda fino alla chiusura. Esporta un backup.')
+    if (controller.mode === 'readonly') {
+      const reason = { lock: ' Il browser non offre il blocco tra schede.', quota: ' Lo spazio di archiviazione è esaurito.' }
+      notice(messages.readonly + (reason[controller.storageIssue] ?? ''))
+    }
+    if (controller.stale) {
+      notice(messages.stale)
+      statusBox.append(el('button', { type: 'button', onclick: () => {
+        if (hasDraft() && !confirm('Scartare i campi non salvati e rileggere i dati?')) return
+        closeSheet()
+        action(controller.reload())
+      } }, 'Rileggi dati locali'))
+    }
+    if (update) statusBox.append(el('div', { class: 'notice' }, [
+      updateLabel || 'Nuova versione disponibile. ',
+      el('button', { type: 'button', onclick: () => {
+        if (controller.pending || hasDraft()) { fail('Salva o chiudi i campi in modifica prima di aggiornare.'); return }
+        update()
+      } }, 'Aggiorna')
+    ]))
+  }
+  let draft = false
+  root.addEventListener('input', () => { draft = true })
+  function hasDraft() { return draft || Boolean(dialog?.open) }
   function draw() {
     const current = state()
     document.body.classList.toggle('light', Boolean(current?.light))
     document.body.classList.toggle('mask', session.mask)
     const theme = document.querySelector('meta[name="theme-color"]')
     if (theme) theme.content = current?.light ? '#f3f0e9' : '#080b10'
-    root.replaceChildren()
-    root.append(shell(controller.status === 'corrupt' ? corruptView() : page()))
+    draft = false
+    refreshStatus()
+    root.replaceChildren(statusBox, shell(controller.status === 'corrupt' ? corruptView() : page()))
   }
   function shell(content) {
     const main = el('div')
@@ -78,7 +111,7 @@ export function mount(root, controller) {
   }
   function topbar() {
     return el('div', { class: 'top' }, [
-      el('div', {}, [el('div', { class: 'eyebrow', text: 'SIGNATURE EDITION · V4.1' }), el('h1', { text: 'Wealth OS' })]),
+      el('div', {}, [el('div', { class: 'eyebrow', text: 'SIGNATURE EDITION · V4.2' }), el('h1', { text: 'Wealth OS' })]),
       el('button', { type: 'button', 'aria-label': 'Cambia tema', onclick: () => { if (!state()) return; save({ ...state(), light: !state().light }) } }, '◐')
     ])
   }
@@ -106,10 +139,11 @@ export function mount(root, controller) {
   }
   function page() {
     const views = el('div', { id: 'views' })
-    if (session.notice) views.append(el('div', { class: 'notice', text: session.notice }))
-    const warnings = state().meta.migrationWarnings || []
+    if (session.notice) views.append(el('div', { class: 'notice', role: 'status', text: session.notice }))
+    const warnings = Array.isArray(state().meta.migrationWarnings) ? state().meta.migrationWarnings.filter(warning => typeof warning === 'string') : []
     if (warnings.length) views.append(el('div', { class: 'notice' }, [
-      el('p', { text: 'Alcune voci del backup precedente non sono state importate.' }),
+      el('p', { text: 'Anomalie rilevate nella conversione precedente.' }),
+      el('ul', {}, warnings.map(warning => el('li', { text: warning }))),
       el('button', { class: 'quiet', type: 'button', onclick: () => save({ ...state(), meta: { ...state().meta, migrationWarnings: [] } }) }, 'Ho capito')
     ]))
     if (session.tab === 'Dashboard') views.append(el('p', { class: 'dashgreeting', text: greeting() }))
@@ -173,7 +207,7 @@ export function mount(root, controller) {
 function movimenti() {
     const s = state()
     const actual = monthActual(s.transactions, session.selectedMonth)
-    const cats = {}
+    const cats = Object.create(null)
     for (const tx of actual.rows) if (tx.type === 'Spesa') cats[tx.cat] = (cats[tx.cat] || 0) + tx.amountCents
     const amount = el('input', { id: 'amount', inputmode: 'decimal', type: 'number', min: '0.01', step: '0.01', required: true, placeholder: '0,00' })
     const type = el('select', { id: 'type' }, ['Spesa', 'Entrata', 'Trasferimento'].map(name => el('option', { text: name })))
@@ -182,7 +216,7 @@ function movimenti() {
     const note = el('input', { id: 'note' })
     const list = el('div')
     for (const tx of [...actual.rows].reverse()) {
-      list.append(el('div', { class: 'tx' }, [
+      list.append(el('div', { class: 'tx', 'data-sensitive': '' }, [
         el('div', {}, [el('b', { text: tx.cat }), el('small', { text: `${tx.date} · ${tx.type}${tx.note ? ` · ${tx.note}` : ''}` })]),
         el('b', { class: tx.type === 'Entrata' ? 'positive' : '', text: `${tx.type === 'Spesa' ? '−' : tx.type === 'Entrata' ? '+' : ''}${formatMoney(tx.amountCents, 'full')}` }),
         el('button', { type: 'button', 'aria-label': 'Elimina movimento', onclick: () => removeMovement(tx.id) }, '×')
@@ -210,8 +244,8 @@ function movimenti() {
     if (!names.length) spend.append(el('small', { text: 'Nessuna spesa o limite impostato.' }))
     for (const name of names) {
       const value = byCat[name] || 0
-      const limit = s.categoryLimits[name] || 0
-      spend.append(el('div', { class: 'chartrow' }, [el('span', { text: name }), el('b', { text: limit ? `${formatMoney(value, 'full')} / ${formatMoney(limit, 'full')}` : formatMoney(value, 'full') })]))
+      const limit = Object.hasOwn(s.categoryLimits, name) ? s.categoryLimits[name] : 0
+      spend.append(el('div', { class: 'chartrow', 'data-sensitive': '' }, [el('span', { text: name }), el('b', { text: limit ? `${formatMoney(value, 'full')} / ${formatMoney(limit, 'full')}` : formatMoney(value, 'full') })]))
       if (limit) spend.append(el('progress', { max: String(limit), value: String(value), class: value > limit ? 'over' : '' }))
     }
     return el('div', {}, [
@@ -324,10 +358,10 @@ function simulazioni() {
   }
   function identita() {
     const s = state()
-    const letter = el('textarea', { id: 'letter' })
+    const letter = el('textarea', { id: 'letter', 'data-sensitive': '' })
     letter.value = s.signature.letter
     const decision = el('textarea', { id: 'decision', placeholder: 'Decisione, motivazioni e aspettative' })
-    const journal = el('div')
+    const journal = el('div', { 'data-sensitive': '' })
     for (const entry of [...s.signature.journal].reverse()) journal.append(el('p', {}, [el('small', { text: entry.date }), el('br'), entry.text]))
     return el('div', {}, [
       mirrorCard(),
@@ -345,13 +379,17 @@ function simulazioni() {
     const actual = monthActual(s.transactions, session.selectedMonth)
     const note = el('textarea', { id: 'reflection', placeholder: 'Riflessione del mese' })
     const month = el('input', { type: 'month', value: session.selectedMonth })
-    month.addEventListener('change', () => { session.selectedMonth = month.value; draw() })
+    month.addEventListener('change', () => {
+      if (!isYearMonth(month.value)) { month.value = session.selectedMonth; fail('Seleziona un mese valido.'); return }
+      session.selectedMonth = month.value
+      draw()
+    })
     const cards = el('div')
-    for (const report of [...s.signature.reports].reverse()) cards.append(el('div', { class: 'card' }, [el('h3', { text: report.month }), table([['Patrimonio rilevato', formatMoney(report.netCents, 'full')], ['Liquidità', formatMoney(report.cashCents, 'full')], ['Entrate', formatMoney(report.incCents, 'full')], ['Uscite', formatMoney(report.outCents, 'full')]]), el('p', { text: report.note })]))
+    for (const report of [...s.signature.reports].reverse()) cards.append(el('div', { class: 'card' }, [el('h3', { text: report.month }), table([['Patrimonio rilevato', formatMoney(report.netCents, 'full')], ['Liquidità', formatMoney(report.cashCents, 'full')], ['Entrate', formatMoney(report.incCents, 'full')], ['Uscite', formatMoney(report.outCents, 'full')]]), el('p', { text: report.note, 'data-sensitive': '' })]))
     return el('div', {}, [el('div', { class: 'card' }, [
       el('div', { class: 'signature', text: 'Monthly Wealth Statement' }), el('label', { text: 'Mese' }, [month]),
       table([['Patrimonio attuale', formatMoney(netWorthCents(s), 'full')], ['Entrate registrate', formatMoney(actual.incomeCents, 'full')], ['Uscite registrate', formatMoney(actual.expenseCents, 'full')]]),
-      note, el('button', { type: 'button', onclick: () => saveReport(note.value) }, 'Salva rendiconto'),
+      note, el('button', { type: 'button', onclick: () => saveReport(note.value, month.value) }, 'Salva rendiconto'),
       el('small', { text: 'Il patrimonio è quello attuale al momento del salvataggio, non un saldo storico ricostruito.' })
     ]), cards])
   }
@@ -370,7 +408,8 @@ function simulazioni() {
       el('small', { text: 'L’oscuramento è solo visivo. Non è una protezione crittografica.' }),
       el('button', { type: 'button', onclick: askPersist }, 'Chiedi archiviazione persistente'),
       el('button', { type: 'button', onclick: doReset }, 'Azzera dati, con possibilità di annullo'),
-      controller.storage.getItem(KEY_RECOVERY) ? el('button', { type: 'button', onclick: doUndo }, 'Annulla azzeramento') : null,
+      controller.reset ? el('button', { type: 'button', onclick: doUndo }, 'Annulla azzeramento') : null,
+      recoveryList(),
       el('button', { type: 'button', onclick: doPurge }, 'Cancellazione definitiva')
     ])])
   }
@@ -386,11 +425,15 @@ function simulazioni() {
     file.addEventListener('change', () => importFile(file))
     return el('div', { id: 'views' }, [el('div', { class: 'card' }, [
       el('h2', { text: 'Dati non letti' }),
-      el('p', { text: 'La copia locale non è valida. Non è stata sovrascritta. Puoi scaricarla, ripristinare un backup, oppure ricominciare.' }),
+      el('p', { text: 'La copia locale richiede una correzione. Puoi esportarla o ripristinare un backup.' }),
+      el('p', { text: controller.detail }),
+      el('button', { type: 'button', onclick: repairRaw }, 'Correggi una copia'),
+      recoveryList(),
       el('div', { class: 'stack' }, [
         el('button', { type: 'button', onclick: () => download('wealth-os-illeggibile.json', controller.corruptRaw || '', 'application/json') }, 'Scarica la copia illeggibile'),
         el('label', { text: 'Ripristina un backup' }, [file]),
-        el('button', { type: 'button', onclick: startFresh }, 'Ricomincia da zero')
+        el('button', { type: 'button', onclick: startFresh }, 'Ricomincia da zero'),
+        el('button', { type: 'button', onclick: doPurge }, 'Cancellazione definitiva')
       ])
     ])])
   }
@@ -403,11 +446,14 @@ function backup() { return backupView() }
     ])
   }
   function displayField(key) {
+    return displayValue(key, state()[key])
+  }
+  function displayValue(key, value) {
     const kind = fieldKind(key)
-    if (kind === 'money') return formatMoney(state()[key])
-    if (kind === 'rate') return formatPercent(state()[key])
-    if (kind === 'months') return formatCount(state()[key], 'mese', 'mesi')
-    return String(state()[key])
+    if (kind === 'money') return formatMoney(value)
+    if (kind === 'rate') return formatPercent(value)
+    if (kind === 'months') return formatCount(value, 'mese', 'mesi')
+    return String(value)
   }
   function table(rows) {
     const node = el('table')
@@ -420,9 +466,9 @@ function backup() { return backupView() }
   }
   function monthPicker() {
     return el('div', { class: 'monthnav' }, [
-      el('button', { type: 'button', 'aria-label': 'Mese precedente', onclick: () => { session.selectedMonth = shiftYearMonth(session.selectedMonth, -1); draw() } }, '‹'),
+      el('button', { type: 'button', 'aria-label': 'Mese precedente', onclick: () => { session.selectedMonth = shiftYearMonth(session.selectedMonth, -1) ?? session.selectedMonth; draw() } }, '‹'),
       el('span', { text: monthLabel(session.selectedMonth) }),
-      el('button', { type: 'button', 'aria-label': 'Mese successivo', onclick: () => { session.selectedMonth = shiftYearMonth(session.selectedMonth, 1); draw() } }, '›')
+      el('button', { type: 'button', 'aria-label': 'Mese successivo', onclick: () => { session.selectedMonth = shiftYearMonth(session.selectedMonth, 1) ?? session.selectedMonth; draw() } }, '›')
     ])
   }
   function mirrorCard() {
@@ -442,7 +488,7 @@ function backup() { return backupView() }
       ['Costo futuro stimato', result.feasible ? formatMoney(result.totalPaidCents, 'full') : '—']
     ]
     if (saved != null) lines.push(['Interessi evitati dal rimborso extra', formatMoney(saved, 'full')])
-    const reason = !result.ok ? 'Dati non validi.' : result.reason === 'payment' ? 'La rata non copre gli interessi: la proiezione non è calcolabile.' : result.reason === 'horizon' ? 'Oltre 1.200 mesi: proiezione non mostrata.' : ''
+    const reason = result.reason === 'overflow' ? 'Risultato fuori intervallo.' : !result.ok ? 'Dati non validi.' : result.reason === 'payment' ? 'La rata non copre gli interessi: la proiezione non è calcolabile.' : result.reason === 'horizon' ? 'Oltre 1.200 mesi: proiezione non mostrata.' : ''
     return el('div', { class: 'card hero' }, [
       el('small', { text: title }),
       el('div', { class: 'metric', text: result.feasible ? formatMonths(result.months) : 'Non calcolabile' }),
@@ -461,40 +507,53 @@ function backup() { return backupView() }
         inputs[key] = input
         body.append(el('label', { text: FIELD_LABELS[key] }, [input]))
       }
-      body.append(el('button', { class: 'primary', type: 'button', onclick: () => {
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
         const next = { ...state() }
         for (const key of keys) {
           if (fieldKind(key) === 'months') {
-            const n = Number(inputs[key].value)
+            const n = inputs[key].value === '' ? NaN : Number(inputs[key].value)
             if (!Number.isInteger(n) || n < 0 || n > 12) return fail('Valore non valido')
             next[key] = n
           } else {
             const n = parseDecimalInput(inputs[key].value, 2)
-            if (n == null || (fieldKind(key) === 'rate' && n > 100000)) return fail('Valore non valido')
+            if (n == null || (fieldKind(key) === 'rate' && n > rateLimit(key))) return fail('Valore non valido')
             next[key] = n
           }
         }
-        if (save(next).ok) close()
+        if ((await save(next)).ok) close()
       } }, 'Salva'))
     })
   }
-  function fail(message) { session.notice = message; draw() }
+  function fail(message) {
+    session.notice = message
+    const target = dialog?.open ? dialog.querySelector('.sheetbody') : root.querySelector('#views')
+    if (target) {
+      let notice = target.querySelector('[data-error]')
+      if (!notice) {
+        notice = el('div', { class: 'notice', role: 'alert', 'data-error': '' })
+        target.prepend(notice)
+      }
+      notice.textContent = message
+    }
+    refreshStatus()
+  }
   function editLimits() {
     openSheet('Limiti mensili', (body, close) => {
-      const inputs = CATS.map(name => {
+      const names = [...new Set([...CATS, ...Object.keys(state().categoryLimits)])]
+      const inputs = names.map(name => {
         const input = el('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', value: state().categoryLimits[name] ? moneyToInput(state().categoryLimits[name]) : '' })
         body.append(el('label', { text: name }, [input]))
         return [name, input]
       })
-      body.append(el('button', { class: 'primary', type: 'button', onclick: () => {
-        const categoryLimits = {}
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
+        const categoryLimits = Object.create(null)
         for (const [name, input] of inputs) {
           if (!String(input.value).trim()) continue
           const n = parseDecimalInput(input.value, 2)
           if (n == null) return fail('Valore non valido')
           if (n > 0) categoryLimits[name] = n
         }
-        if (save({ ...state(), categoryLimits }).ok) close()
+        if ((await save({ ...state(), categoryLimits })).ok) close()
       } }, 'Salva'))
     })
   }
@@ -505,7 +564,7 @@ function backup() { return backupView() }
       const value = el('input', { type: 'number', min: '0', step: '0.01', value: moneyToInput(current?.valueCents || 0) })
       const target = el('input', { type: 'number', min: '0.01', step: '0.01', value: current?.targetCents ? moneyToInput(current.targetCents) : '' })
       body.append(el('label', { text: 'Nome' }, [name]), el('label', { text: 'Accumulato' }, [value]), el('label', { text: 'Traguardo' }, [target]))
-      body.append(el('button', { class: 'primary', type: 'button', onclick: () => {
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
         const valueCents = parseDecimalInput(value.value, 2)
         const targetCents = parseDecimalInput(target.value, 2)
         if (!name.value.trim() || valueCents == null || targetCents == null || targetCents <= 0) return fail('Controlla i valori')
@@ -513,7 +572,7 @@ function backup() { return backupView() }
         const goal = { name: name.value.trim().slice(0, 80), valueCents, targetCents }
         if (index < 0) customGoals.push(goal)
         else customGoals[index] = goal
-        if (save({ ...state(), customGoals }).ok) close()
+        if ((await save({ ...state(), customGoals })).ok) close()
       } }, 'Salva'))
     })
   }
@@ -521,10 +580,10 @@ function backup() { return backupView() }
     openSheet('Obiettivo autonomia', (body, close) => {
       const input = el('input', { type: 'number', min: '1', max: '3650', value: String(state().signature.goal) })
       body.append(el('label', { text: 'Giorni' }, [input]))
-      body.append(el('button', { class: 'primary', type: 'button', onclick: () => {
-        const goal = Math.round(Number(input.value))
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
+        const goal = Number(input.value)
         if (!Number.isInteger(goal) || goal < 1 || goal > 3650) return fail('Valore non valido')
-        if (save({ ...state(), signature: { ...state().signature, goal } }).ok) close()
+        if ((await save({ ...state(), signature: { ...state().signature, goal } })).ok) close()
       } }, 'Salva'))
     })
   }
@@ -536,15 +595,16 @@ function backup() { return backupView() }
   function addMovement(event, amount, type, cat, date, note) {
     event.preventDefault()
     const amountCents = parseDecimalInput(amount.value, 2)
-    if (amountCents == null || amountCents <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date.value)) { fail('Controlla importo e data'); return }
-    const tx = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), date: date.value, type: type.value, cat: cat.value, amountCents, note: note.value.slice(0, 500) }
+    if (amountCents == null || amountCents <= 0 || !isIsoDate(date.value)) { fail('Controlla importo e data'); return }
+    const tx = { id: crypto.randomUUID(), date: date.value, type: type.value, cat: cat.value, amountCents, note: note.value.slice(0, 500) }
     const next = addTransaction(state(), tx)
     if (next.cash !== state().cash) return
     session.selectedMonth = date.value.slice(0, 7)
     save(next)
   }
   function removeMovement(id) { if (confirm('Eliminare movimento?')) save(removeTransaction(state(), id)) }
-  function saveReport(note) {
+  function saveReport(note, month) {
+    if (!isYearMonth(month) || month !== session.selectedMonth) return fail('Seleziona un mese valido.')
     const exists = state().signature.reports.some(item => item.month === session.selectedMonth)
     if (exists && !confirm('Sostituire il rendiconto del mese?')) return
     const actual = monthActual(state().transactions, session.selectedMonth)
@@ -576,58 +636,94 @@ function backup() { return backupView() }
   }
   function paintProjection(result, model) {
     const growth = projectGrowth({ initialCents: model.initial, monthlyCents: model.monthly, annualPercentHundredths: model.rate, years: model.years })
+    if (growth.reason) { result.replaceChildren(el('p', { class: 'warn', text: 'Proiezione fuori intervallo. Riduci importi o durata.' })); return }
     result.replaceChildren(metricCard('Capitale finale potenziale', formatMoney(growth.finalCents)), lineChart([['Oggi', model.initial], ...growth.points.map(point => [`${point.year} anni`, point.cents])]), table([['Capitale versato', formatMoney(growth.contributedCents)], ['Crescita ipotetica', formatMoney(growth.growthCents)]]))
   }
   function exportJson() {
+    if (controller.stale) return fail(messages.stale)
     const prepared = prepareExport(state(), new Date().toISOString())
     download('wealth-backup.json', prepared.text, 'application/json')
-    save(prepared.state)
+    if (controller.mode !== 'readonly') save(prepared.state)
   }
   async function importFile(input) {
     const file = input.files?.[0]
     input.value = ''
     if (!file) return
-    let text = ''
-    try { text = await file.text() } catch { fail('File non letto'); return }
-    let parsed
-    try { parsed = parseBackup(text) } catch { fail('Backup non valido. Nessun dato è stato modificato.'); return }
-    if (!confirm('Sostituire tutti i dati attuali?')) return
-    const written = commitImport(controller.storage, controller.storage.getItem(KEY_V1), parsed.state)
-    if (!written.ok) { fail('Importazione non salvata: spazio insufficiente.'); return }
-    controller.adoptEphemeral(parsed.state)
+    try { showPreview(await file.text()) }
+    catch { fail('File non letto.') }
+  }
+  function showPreview(raw) {
+    let preview
+    try { preview = previewBackup(raw, state()) }
+    catch (error) { fail('Backup non valido. Nessun dato è stato modificato. ' + error.message); return }
+    openSheet('Anteprima ripristino', (body, close) => {
+      body.append(el('p', { text: 'Conteggi attuali → backup' }))
+      body.append(table(preview.counts.map(([label, before, after]) => [label, before + ' → ' + after])))
+      body.append(el('p', { text: 'Record aggiunti, modificati e rimossi dal dataset attivo' }))
+      body.append(table(preview.compared.map(([label, added, modified, removed]) => [
+        label, '+' + added + ' · ~' + modified + ' · −' + removed
+      ])))
+      if (preview.changes.length) {
+        body.append(el('h3', { text: 'Valori modificati' }))
+        body.append(table(preview.changes.map(([key, before, after]) => [
+          FIELD_LABELS[key], (before == null ? '—' : displayValue(key, before)) + ' → ' + displayValue(key, after)
+        ])))
+      }
+      if (preview.warnings.length) body.append(el('ul', {}, preview.warnings.map(text => el('li', { text }))))
+      body.append(el('p', { text: 'Il ripristino sostituisce i dati attuali e li conserva tra le copie di sicurezza.' }))
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
+        if ((await action(controller.replace(preview.state, raw))).ok) close()
+      } }, 'Conferma sostituzione'))
+    })
+  }
+  function recoveryList() {
+    if (!controller.copies.length || controller.stale) return null
+    return el('div', { class: 'stack' }, [
+      el('h3', { text: 'Copie di sicurezza' }),
+      ...controller.copies.map((copy, i) => el('div', { class: 'sectionrow' }, [
+        el('span', { text: 'Copia ' + (i + 1) + ' · ' + formatWhen(copy.savedAt) }),
+        el('button', { type: 'button', onclick: () => showPreview(copy.raw) }, 'Ripristina'),
+        el('button', { type: 'button', onclick: () => download('wealth-recovery.json', copy.raw, 'application/json') }, 'Scarica')
+      ]))
+    ])
   }
   function doReset() {
-    if (!confirm('Azzerare i dati? Potrai annullare finché non esegui la cancellazione definitiva.')) return
-    const result = resetRecoverable(controller.storage, JSON.stringify(state()))
-    if (!result.ok) { fail('Azzeramento annullato: spazio insufficiente per la copia di recupero.'); return }
-    controller.adoptEphemeral(result.state)
+    if (confirm('Azzerare i dati e conservare una copia per il recupero?')) action(controller.resetState())
   }
-  function doUndo() {
-    const result = undoReset(controller.storage)
-    if (!result.ok) { fail('Recupero non disponibile.'); return }
-    controller.adoptEphemeral(result.state)
+  async function doUndo() {
+    const result = await controller.undo()
+    if (result.reason === 'undo' && controller.reset) showPreview(controller.reset.raw)
+    else await action(result)
   }
   function doPurge() {
     openSheet('Cancellazione definitiva', (body, close) => {
       const input = el('input', { autocomplete: 'off', placeholder: 'ELIMINA' })
-      body.append(el('p', { text: 'Scrivi ELIMINA per cancellare ogni copia finanziaria gestita da Wealth OS su questo browser: dati attuali, legacy, snapshot, premigrazione e recupero. L’operazione non lascia una copia nell’app e non può cancellare backup esterni.' }))
+      body.append(el('p', { text: 'Scrivi ELIMINA per cancellare le copie finanziarie gestite da Wealth OS su questo browser. I backup scaricati restano disponibili fuori dall’app.' }))
       body.append(el('label', { text: 'Conferma' }, [input]))
-      body.append(el('button', { class: 'primary', type: 'button', onclick: () => {
+      body.append(el('button', { class: 'primary', type: 'button', onclick: async () => {
         if (input.value !== 'ELIMINA') return fail('Conferma non valida')
-        const result = purgeAll(controller.storage)
-        if (!result.ok) { fail('Cancellazione incompleta.'); close(); return }
-        close()
-        controller.adoptEphemeral(result.state)
+        if ((await action(controller.purge())).ok) close()
       } }, 'Cancella definitivamente'))
     })
   }
-  function startFresh() {
-    if (!confirm('La copia illeggibile verrà sostituita. Scaricala prima, se ti serve.')) return
-    importFresh()
+  function repairRaw() {
+    let source = controller.corruptRaw ?? ''
+    try {
+      const parsed = JSON.parse(source)
+      if (typeof parsed.state === 'string' && parsed.version === 1) source = parsed.state
+      source = JSON.stringify(JSON.parse(source), null, 2)
+    } catch { /* conserva il testo originale nell’editor */ }
+    openSheet('Correggi una copia', body => {
+      const input = el('textarea', { 'data-sensitive': '' })
+      input.value = source
+      body.append(el('p', { text: 'Correggi le anomalie indicate nella copia JSON. L’originale sarà mantenuto tra le copie di sicurezza.' }))
+      body.append(el('label', { text: 'JSON da correggere' }, [input]))
+      body.append(el('button', { class: 'primary', type: 'button', onclick: () => showPreview(input.value) }, 'Verifica e mostra anteprima'))
+    })
   }
-  async function importFresh() {
-    const mod = await import('../schema/fields.js')
-    if (save(mod.createDefaultState()).ok) draw()
+  async function startFresh() {
+    if (!confirm('Conservare la copia illeggibile nel recupero e iniziare con dati precedenti vuoti?')) return
+    await action(controller.replace(createDefaultState()))
   }
   async function askPersist() {
     if (!navigator.storage?.persist) { fail('Questo browser non espone l’archiviazione persistente.'); return }
@@ -644,7 +740,7 @@ function backup() { return backupView() }
     draw()
   }
   function spentByCat(rows) {
-    const cats = {}
+    const cats = Object.create(null)
     for (const tx of rows) if (tx.type === 'Spesa') cats[tx.cat] = (cats[tx.cat] || 0) + tx.amountCents
     return cats
   }
@@ -667,9 +763,21 @@ function backup() { return backupView() }
     dialog.classList.add('closing')
     setTimeout(() => { dialog.close(); dialog.classList.remove('closing') }, 140)
   }
-  controller.subscribe(draw)
+  controller.subscribe(() => { session.notice = ''; draw() })
   draw()
-  intro()
+  try { intro() } catch { /* l’archiviazione di sessione può essere disabilitata */ }
+  return {
+    refreshStatus,
+    clearPurgedView() {
+      if (dialog?.open) dialog.close()
+      dialog?.replaceChildren()
+      session.notice = ''
+      draw()
+    },
+    hasDraft: () => controller.pending || hasDraft(),
+    offerUpdate(activate, label) { update = activate; updateLabel = label; refreshStatus() },
+    updateNotice: fail
+  }
 }
 
 function greeting() {

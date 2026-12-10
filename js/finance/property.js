@@ -1,12 +1,18 @@
+import { roundRatio, safeCents } from '../money/cents.js'
+
 export function propertyFlows(s) {
   const vacant = Math.min(12, Math.max(0, s.vacancy))
   const occupied = 12 - vacant
-  const grossCents = s.rent * occupied
-  const taxRatio = Math.min(10000, Math.max(0, s.tax)) / 10000
-  const taxCents = Math.round(grossCents * taxRatio)
-  const mortgageCents = s.mortgagePay * 12
-  const netCents = grossCents - taxCents - s.propertyCost - mortgageCents
-  const monthlyNetCents = Math.round(netCents / 12)
+  const gross = BigInt(s.rent) * BigInt(occupied)
+  const tax = roundRatio(gross * BigInt(s.tax), 10000n)
+  const mortgage = BigInt(s.mortgagePay) * 12n
+  const net = gross - tax - BigInt(s.propertyCost) - mortgage
+  const monthly = roundRatio(net, 12n)
+  const grossCents = safeCents(gross)
+  const taxCents = safeCents(tax)
+  const mortgageCents = safeCents(mortgage)
+  const netCents = safeCents(net)
+  const monthlyNetCents = safeCents(monthly)
   return {
     grossCents,
     taxCents,
@@ -14,6 +20,6 @@ export function propertyFlows(s) {
     mortgageCents,
     netCents,
     monthlyNetCents,
-    afterHousingCents: monthlyNetCents - s.newHousing
+    afterHousingCents: safeCents(monthly - BigInt(s.newHousing))
   }
 }

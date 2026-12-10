@@ -106,7 +106,10 @@ dialog::backdrop { background: #0007; backdrop-filter: blur(5px) }
 .intro p { font-family: var(--serif); color: #e1cfaa; font-size: 19px }
 .stack { display: flex; flex-direction: column; gap: 8px }
 .stack button { width: 100% }
-body.mask .metric, body.mask td:last-child, body.mask .legend, body.mask .tx b, body.mask .days { filter: blur(8px) }
+body.mask :is(.metric, td:last-child, .legend, .chart, .chartrow, .bar, progress, .clock .dial, .mirror, [data-sensitive], input[type="number"], input[type="range"], textarea, #note) {
+  visibility: hidden;
+  pointer-events: none;
+}
 .navpad { height: 12px }
 .sigtools button { margin: 6px 0; justify-content: space-between }
 body.light nav#nav { border-color: #e4dccb }

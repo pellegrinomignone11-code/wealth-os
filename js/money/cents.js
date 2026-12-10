@@ -32,3 +32,22 @@ export function eurosToCents(n) {
 export function rateToHundredths(n) {
   return decimalToScaled(n, 2)
 }
+
+export function safeCents(value) {
+  if (typeof value === 'bigint') {
+    if (value < -SAFE || value > SAFE) throw new RangeError('Importo fuori intervallo')
+    return Number(value)
+  }
+  if (!Number.isSafeInteger(value)) throw new RangeError('Importo fuori intervallo')
+  return value
+}
+
+export function sumCents(...values) {
+  return safeCents(values.reduce((sum, value) => sum + BigInt(safeCents(value)), 0n))
+}
+
+export function roundRatio(numerator, denominator) {
+  const magnitude = numerator < 0n ? -numerator : numerator
+  const rounded = (magnitude + denominator / 2n) / denominator
+  return numerator < 0n ? -rounded : rounded
+}

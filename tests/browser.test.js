@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
@@ -9,9 +10,9 @@ import { chromium } from 'playwright'
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/opt/pw-browsers'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const shotDir = join(root, 'docs', 'screenshots')
-const previewDir = '/workspace/screenshots'
-const port = 8099
+const temporaryShots = !process.env.WEALTH_OS_SCREENSHOTS
+const shotDir = process.env.WEALTH_OS_SCREENSHOTS || mkdtempSync(join(tmpdir(), 'wealth-browser-shots-'))
+const port = Number(process.env.WEALTH_OS_BROWSER_PORT || 8099)
 const origin = `http://127.0.0.1:${port}`
 
 const legacy = {
@@ -77,10 +78,8 @@ async function waitForServer() {
 
 async function shot(page, name) {
   mkdirSync(shotDir, { recursive: true })
-  mkdirSync(previewDir, { recursive: true })
   const file = join(shotDir, name)
   await page.screenshot({ path: file, fullPage: true })
-  writeFileSync(join(previewDir, name), readFileSync(file))
 }
 
 test('chromium: schermate, migrazione, backup, reset, purge, offline', async () => {
@@ -100,9 +99,13 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
     })
     await mobile.addInitScript((raw) => {
       sessionStorage.setItem('signature-intro', '1')
-      localStorage.setItem('wealth-os', raw)
+      if (!sessionStorage.getItem('test-seed')) {
+        localStorage.setItem('wealth-os', raw)
+        sessionStorage.setItem('test-seed', '1')
+      }
     }, JSON.stringify(legacy))
     const page = await mobile.newPage()
+    await page.clock.setFixedTime(new Date('2026-12-10T12:00:00+01:00'))
     page.on('pageerror', error => errors.push(String(error)))
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
     page.on('request', request => {
@@ -120,8 +123,7 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
       v1: localStorage.getItem('wealth-os-v1')
     }))
     assert.equal(stored.legacy, JSON.stringify(legacy))
-    assert.equal(JSON.parse(stored.v1).cash, 840050)
-    assert.equal(JSON.parse(stored.v1).loanRate, 640)
+    assert.equal(stored.v1, null)
     await shot(page, '01-dashboard-mobile.png')
 
     const tabs = [
@@ -177,9 +179,15 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
     writeFileSync(badFile, '{')
     await page.locator('input[type="file"]').setInputFiles(badFile)
     await page.getByText('Backup non valido').waitFor()
-    assert.match(await page.evaluate(() => localStorage.getItem('wealth-os-v1')), /840050/)
+    assert.equal(await page.evaluate(() => JSON.parse(JSON.parse(localStorage.getItem('wealth-os-v4.2-session')).state).cash), 840050)
     writeFileSync(backupFile, JSON.stringify(exported))
     await page.locator('input[type="file"]').setInputFiles(backupFile)
+    await page.getByRole('heading', { name: 'Anteprima ripristino' }).waitFor()
+    await shot(page, '13-anteprima-ripristino.png')
+    await page.getByRole('button', { name: 'Conferma sostituzione' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await page.getByRole('heading', { name: 'Copie di sicurezza' }).waitFor()
+    await shot(page, '14-copie-di-sicurezza.png')
     await page.getByRole('button', { name: 'Home', exact: true }).click()
     await page.getByText('72.111 €').first().waitFor()
 
@@ -218,8 +226,12 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
     await page.getByRole('dialog').locator('input').fill('ELIMINA')
     await page.getByRole('button', { name: 'Cancella definitivamente' }).click()
     await page.getByRole('heading', { name: 'Wealth OS' }).waitFor()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
     const residue = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('wealth-os')))
-    assert.deepEqual(residue, [])
+    assert.deepEqual(residue, ['wealth-os-v4.2-session'])
+    const tombstone = await page.evaluate(() => JSON.parse(localStorage.getItem('wealth-os-v4.2-session')))
+    assert.equal(tombstone.state, null)
+    assert.deepEqual(tombstone.safety, [])
 
     const desktop = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -241,8 +253,7 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
     await page.getByRole('heading', { name: 'Wealth OS' }).waitFor({ timeout: 8000 })
     await mobile.setOffline(false)
 
-    const cacheBrowser = await chromium.launch({ headless: true })
-    const cachePage = await cacheBrowser.newContext()
+    const cachePage = await browser.newContext()
     await cachePage.addInitScript(() => sessionStorage.setItem('signature-intro', '1'))
     let releaseSw
     const released = new Promise(resolve => { releaseSw = resolve })
@@ -259,9 +270,11 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
     await swHit
     await checker.evaluate(async () => {
       const old = await caches.open('wealth-v4-signature-preview022')
-      await old.put(new Request(location.origin + '/old-marker'), new Response('old'))
+      await old.put(new Request(location.origin + '/'), new Response('old'))
       const previous = await caches.open('wealth-os-v4.0.0')
-      await previous.put(new Request(location.origin + '/previous'), new Response('previous'))
+      await previous.put(new Request(location.origin + '/'), new Response('previous'))
+      const sibling = await caches.open('wealth-os-v3.9.9')
+      await sibling.put(new Request(location.origin + '/another-installation/'), new Response('sibling'))
       const other = await caches.open('notes-app')
       await other.put(new Request(location.origin + '/keep'), new Response('keep'))
     })
@@ -269,14 +282,15 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
     let keys = []
     for (let i = 0; i < 40; i++) {
       keys = await checker.evaluate(() => caches.keys())
-      if (keys.includes('wealth-os-v4.1.0') && keys.includes('notes-app') && !keys.includes('wealth-v4-signature-preview022') && !keys.includes('wealth-os-v4.0.0')) break
+      if (keys.some(key => key.startsWith('wealth42:')) && keys.includes('notes-app') && !keys.includes('wealth-v4-signature-preview022') && !keys.includes('wealth-os-v4.0.0')) break
       await new Promise(resolve => setTimeout(resolve, 150))
     }
     assert.ok(keys.includes('notes-app'), keys.join(','))
+    assert.ok(keys.includes('wealth-os-v3.9.9'), keys.join(','))
     assert.equal(keys.includes('wealth-v4-signature-preview022'), false, keys.join(','))
     assert.equal(keys.includes('wealth-os-v4.0.0'), false, keys.join(','))
-    assert.ok(keys.includes('wealth-os-v4.1.0'), keys.join(','))
-    await cacheBrowser.close()
+    assert.ok(keys.some(key => key.startsWith('wealth42:')), keys.join(','))
+    await cachePage.close()
 
     assert.deepEqual(external, [])
     assert.deepEqual(errors, [])
@@ -286,5 +300,6 @@ test('chromium: schermate, migrazione, backup, reset, purge, offline', async () 
   } finally {
     if (browser) await browser.close()
     child.kill('SIGTERM')
+    if (temporaryShots) rmSync(shotDir, { recursive: true, force: true })
   }
 })
