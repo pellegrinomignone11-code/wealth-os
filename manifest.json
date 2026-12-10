@@ -1,1 +1,14 @@
-{"name": "Wealth OS", "short_name": "Wealth OS", "start_url": "./", "display": "standalone", "background_color": "#101827", "theme_color": "#101827", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}]}
+{
+  "name": "Wealth OS",
+  "short_name": "Wealth OS",
+  "description": "Family office personale, locale e offline.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#080b10",
+  "theme_color": "#080b10",
+  "lang": "it",
+  "icons": [
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
