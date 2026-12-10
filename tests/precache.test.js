@@ -10,6 +10,7 @@ const sw = readFileSync(join(root, 'sw.js'), 'utf8')
 function walk(dir) {
   const out = []
   for (const name of readdirSync(dir)) {
+    if (name === '.gitkeep') continue
     const abs = join(dir, name)
     if (statSync(abs).isDirectory()) out.push(...walk(abs))
     else out.push('./' + relative(root, abs).split('\\').join('/'))
