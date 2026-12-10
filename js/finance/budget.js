@@ -1,13 +1,15 @@
+import { sumCents } from '../money/cents.js'
+
 export function fixedCents(s) {
-  return s.mortgagePay + s.loanPay + s.leasePay + s.insurance + s.subscriptions
+  return sumCents(s.mortgagePay, s.loanPay, s.leasePay, s.insurance, s.subscriptions)
 }
 
 export function plannedCents(s) {
-  return fixedCents(s) + s.living + s.extra + s.repay + s.carSave + s.pac
+  return sumCents(fixedCents(s), s.living, s.extra, s.repay, s.carSave, s.pac)
 }
 
 export function spendingCapCents(s) {
-  return fixedCents(s) + s.living + s.extra + s.repay
+  return sumCents(fixedCents(s), s.living, s.extra, s.repay)
 }
 
 export function marginCents(s) {
@@ -19,8 +21,8 @@ export function monthActual(transactions, yearMonth) {
   let incomeCents = 0
   let expenseCents = 0
   for (const t of rows) {
-    if (t.type === 'Entrata') incomeCents += t.amountCents
-    else if (t.type === 'Spesa') expenseCents += t.amountCents
+    if (t.type === 'Entrata') incomeCents = sumCents(incomeCents, t.amountCents)
+    else if (t.type === 'Spesa') expenseCents = sumCents(expenseCents, t.amountCents)
   }
   return { incomeCents, expenseCents, rows }
 }

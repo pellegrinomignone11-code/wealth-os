@@ -3,7 +3,10 @@ export function el(tag, attrs = {}, children = []) {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue
     if (key === 'class') node.className = value
-    else if (key === 'text') node.textContent = String(value)
+    else if (key === 'text') {
+      node.textContent = String(value)
+      if (/\d[\d.,]*\s*(€|%)/.test(node.textContent)) node.setAttribute('data-sensitive', '')
+    }
     else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2).toLowerCase(), value)
     else node.setAttribute(key, value === true ? '' : String(value))
   }
