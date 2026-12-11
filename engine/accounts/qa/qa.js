@@ -417,6 +417,7 @@ function manageCard(card) {
   }
 }
 function pendingList(card) {
+  const owner = model.contracts.find(row => row.id === card.contractId)
   heading('Pagamenti in sospeso')
   const holds = model.holds.filter(row => row.cardId === card.id)
   const list = panel(card.label)
@@ -424,11 +425,12 @@ function pendingList(card) {
   for (const hold of holds) {
     list.append(named(stateLabel[hold.effectiveState], euro(hold.remaining)),
       note('Scadenza: ' + new Date(hold.expiresAt).toLocaleString('it-IT')))
-    if (['open', 'partial', 'expired'].includes(hold.effectiveState)) list.append(group(
+    if (owner.state !== 'closed' && ['open', 'partial', 'expired'].includes(hold.effectiveState)) list.append(group(
       go('Registra addebito', 'capture', hold.id),
       ...(['open', 'partial'].includes(hold.effectiveState) ? [button('Segna come rilasciato', () => void guarded(() =>
         save(command('hold.release', { holdId: hold.id }), model.control, undefined, 'pending', card.id)))] : [])))
   }
+  if (owner.state === 'closed') return
   const form = formFor()
   amountField(form, 'amount', 'Importo in sospeso')
   field(form, 'expiry', 'Scadenza', { type: 'datetime-local', required: true })
@@ -470,7 +472,8 @@ function movementEditor(kind, selectedId) {
     form.append(note('Registra uno spostamento già fatto.'))
   } else if (expense) {
     const methods = [...fundingOptions().map(([id, text]) => ['account/' + id, text]),
-      ...model.cards.map(card => ['card/' + card.id, card.label])]
+      ...model.cards.filter(card => model.contracts.find(row => row.id === card.contractId).state !== 'closed')
+        .map(card => ['card/' + card.id, card.label])]
     field(form, 'method', 'Come hai pagato?', { options: selectedHold ? [['card/' + selectedCard.id, selectedCard.label]] : methods,
       value: selectedCard ? 'card/' + selectedCard.id : undefined })
   } else if (kind === 'income') field(form, 'account', 'Dove hai ricevuto il denaro?', { options: fundingOptions() })
@@ -479,7 +482,7 @@ function movementEditor(kind, selectedId) {
     form.append(named('Conto usato per il pagamento', label(model.cash.find(a => a.id === fixedContract.funding))))
     form.append(named('Importo da pagare', euro(fixedContract.due)))
   }
-  if (kind === 'settlement' || kind === 'capture') field(form, 'confirmExcess',
+  if (kind === 'capture' || kind === 'settlement' && fixedContract.state !== 'closed') field(form, 'confirmExcess',
     kind === 'settlement' ? 'Ho già pagato un importo superiore' : 'L’addebito è arrivato dopo la scadenza o con un importo maggiore', { type: 'checkbox' })
   if (expense || kind === 'income') field(form, 'category', 'Categoria', {
     options: [[expense ? 'expense' : 'income', expense ? 'Spese generali' : 'Entrate generali']]
