@@ -155,7 +155,16 @@ test('Cloudflare 308: RC1 conserva redirected=true, RC2 recupera dal worker prec
     assert.equal(new URL(page.url()).pathname, '/wealth-os/qa-recovery')
     assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null)
     await page.getByRole('button', { name: 'Aggiorna il worker QA' }).click()
-    await page.getByText('Worker RC2 attivo.', { exact: false }).waitFor()
+    // Known flaky (FLAKY-001): on failure, record what the page and the worker were doing.
+    try { await page.getByText('Worker RC2 attivo.', { exact: false }).waitFor() } catch (error) {
+      const state = await page.evaluate(async () => ({
+        status: document.querySelector('#status')?.textContent,
+        registrations: (await navigator.serviceWorker.getRegistrations()).map(r => ({ scope: r.scope,
+          active: r.active?.state, waiting: r.waiting?.state, installing: r.installing?.state }))
+      })).catch(failure => ({ evaluate: String(failure) }))
+      error.message += '\nFLAKY-001 diagnostics: ' + JSON.stringify({ ...state, lastRequests: options.requests.slice(-15) })
+      throw error
+    }
     await page.getByRole('link', { name: 'Apri V5 CORE QA' }).click()
     await page.waitForURL(url)
     assert.equal(await page.locator('article').count(), 18)
