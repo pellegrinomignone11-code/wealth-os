@@ -10,6 +10,7 @@
   --obsidian: #080A0D;
   --gold: #C4A875;
   --ivory: #E8DFCD;
+  --money: #F5F5F5;
   --sage: #91B5A0;
   --muted: #A7A49F;
   --line: #FFFFFF23;
@@ -62,7 +63,7 @@ h1 { font-weight: 300; font-size: 29px; margin: 14px 0; }
 h2 { font-size: 21px; margin: 4px 0; }
 p { margin: .45rem 0; overflow-wrap: anywhere; }
 .panel, form { background: linear-gradient(145deg,#15191E70,#11151A); border: 1px solid var(--line); border-radius: 15px; padding: 14px; margin: 10px 0; }
-.amount { color: var(--ivory); font-size: 34px; font-weight: 200; line-height: 1.2; letter-spacing: -.035em; }
+.amount { color: var(--money); font-size: 34px; font-weight: 200; line-height: 1.2; letter-spacing: -.035em; }
 .meta { color: var(--muted); font-size: 13px; }
 .actions,.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .title-row { justify-content: space-between; }
@@ -77,7 +78,21 @@ input[type=checkbox] { width: 24px; min-height: 24px; }
 button { transition: background .16s ease, color .16s ease; }
 @media(prefers-reduced-motion: reduce) { button { transition: none; } }
 .signature-hero { position: relative; isolation: isolate; overflow: hidden; margin-inline: calc(-1 * var(--gutter)); padding: 19px var(--gutter) 15px; }
-.signature-hero { background: url("./assets/signature/textures/signature-gold-wave.webp") top right / auto 100% no-repeat; }
+.signature-hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  top: 0;
+  right: 0;
+  width: min(64%, 350px);
+  height: 94px;
+  background: url("./assets/signature/textures/signature-gold-wave.webp") right -9px top -7px / auto 95px no-repeat;
+  opacity: .84;
+  mask-image: radial-gradient(ellipse at 74% 27%, #000 19%, #000c 42%, transparent 76%),
+    linear-gradient(to bottom, transparent, #000 21%, #000 60%, transparent);
+  mask-composite: intersect;
+}
 .signature-hero .amount { font-size: clamp(34px,8.5vw,47px); margin-block: 4px 14px; }
 .eyebrow { font-size: 12px; letter-spacing: .095em; color: var(--muted); text-transform: uppercase; }
 .liquidity-bar { height: 8px; border-radius: 12px; overflow: hidden; background: #232A31; display: flex; margin-top: 8px; }
@@ -94,7 +109,7 @@ button { transition: background .16s ease, color .16s ease; }
 .account-label, .account-caption { display: block; overflow-wrap: anywhere; }
 .account-label { font-size: 14px; font-weight: 400; }
 .account-caption { font-size: 11px; color: var(--muted); }
-.account-value { font-size: clamp(12px,3.55vw,16px); font-weight: 300; white-space: nowrap; }
+.account-value { color: var(--money); font-size: clamp(12px,3.55vw,16px); font-weight: 300; white-space: nowrap; }
 .account-row > .glyph { width: 14px; height: 14px; color: var(--muted); }
 .signature-cards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 11px; }
 .signature-card {
@@ -109,14 +124,15 @@ button { transition: background .16s ease, color .16s ease; }
 .card-line .glyph { height: 16px; width: 16px; }
 .card-kind { color: var(--gold); font-size: 11px; letter-spacing: .17em; }
 .card-digits { font-size: clamp(16px,4.55vw,25px); line-height: 1.15; font-weight: 300; letter-spacing: .035em; }
+.money-value, .amount.balance-amount { color: var(--money); font-weight: 300; }
 .card-caption { font-size: 11px; line-height: 1.2; }
 .card-detail-banner { margin-bottom: 14px; padding: clamp(12px,4vw,25px); }
 .intent-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin-block: 8px 13px; }
 .intent-tabs button { display: grid; justify-items: center; gap: 4px; text-align: center; min-height: 61px; padding: 7px 3px; font-size: 12px; }
 .intent-tabs [aria-pressed=true] { color: var(--gold); background: #332C21; border-color: #806442; }
 .movement-form label:has(input[name=amount]) { color: var(--muted); }
-.movement-form input[name=amount] { color: var(--gold); font-size: 29px; font-weight: 300; min-height: 54px; }
-.history-amount { font-weight: 300; white-space: nowrap; }
+.movement-form input[name=amount] { color: var(--money); font-size: 29px; font-weight: 300; min-height: 54px; }
+.history-amount { color: var(--money); font-weight: 300; white-space: nowrap; }
 @media(max-width:350px) { .account-row { gap: 5px; } .account-type { width:30px; height:30px; } }
 .signature-hero h1 { font-weight: 400; margin: 0; }
 .liquidity-info { font-size: 13px; }

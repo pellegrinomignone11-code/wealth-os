@@ -61,11 +61,24 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
     assert.equal(await page.locator('.signature-hero .amount').evaluate(e => getComputedStyle(e).fontWeight), '200')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
     assert.equal(await page.locator('.account-value').first().evaluate(e => getComputedStyle(e).fontWeight), '300')
-    assert.match(await page.locator('.signature-hero').evaluate(e => getComputedStyle(e).backgroundImage), /signature-gold-wave\.webp/)
+    assert.match(await page.locator('.signature-hero').evaluate(e => getComputedStyle(e, '::before').backgroundImage), /signature-gold-wave\.webp/)
     assert.equal(await page.locator('.signature-card .card-digits').first().evaluate(e => getComputedStyle(e).fontWeight), '300')
     assert.match(await page.locator('.signature-card[data-type=debit]').first().evaluate(e => getComputedStyle(e).backgroundImage), /signature-titanium-blue\.webp/)
     assert.match(await page.locator('.signature-card[data-type=credit]').first().evaluate(e => getComputedStyle(e).backgroundImage), /signature-champagne-bronze\.webp/)
+    const neutral = 'rgb(245, 245, 245)'
+    for (const selector of ['.signature-hero .amount', '.account-value', '.signature-card[data-type=credit] .money-value']) {
+      assert.equal(await page.locator(selector).first().evaluate(e => getComputedStyle(e).color), neutral)
+    }
+    assert.equal(await page.locator('.signature-hero').evaluate(e =>
+      parseFloat(getComputedStyle(e, '::before').width) < e.clientWidth &&
+      getComputedStyle(e, '::before').maskImage !== 'none'), true)
     await capture('00-Confronto-Conti')
+    await nav('Nuovo')
+    assert.deepEqual(await page.locator('input[name=amount]').evaluate(e => {
+      const style = getComputedStyle(e)
+      return [style.color, style.fontWeight]
+    }), [neutral, '300'])
+    await capture('24-Importo-nuovo-movimento')
     await nav('Home')
     await page.getByText('Questa sezione sarà disponibile in una fase successiva.').waitFor()
     await capture('12-Home-futura')
@@ -85,6 +98,8 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
     await capture('17-Nuovo-conto')
     await nav('Conti')
     await click('Carta di credito · •••• 7290 Da pagare € 350,00')
+    assert.equal(await page.locator('.balance-amount').evaluate(e => getComputedStyle(e).color), neutral)
+    assert.equal(await page.locator('.money-value').evaluate(e => getComputedStyle(e).color), neutral)
     await capture('18-Carta-di-credito-confronto')
     await click('Gestisci carta')
     await capture('19-Gestisci-carta')

@@ -112,6 +112,11 @@ function panel(title, ...children) {
   return area
 }
 const named = (description, value) => make('p', description + ' · ' + value)
+const moneyLine = (description, value) => {
+  const line = make('p', description + ' · ')
+  line.append(make('span', euro(value), 'money-value'))
+  return line
+}
 const note = text => make('p', text, 'meta')
 const go = (text, next, id, primary) => button(text, () => { feedback(''); show(next, id) }, primary)
 function item(container, primary, secondary, next, id) {
@@ -215,8 +220,8 @@ function accountList() {
 function accountDetail(account) {
   heading(label(account), go('Modifica conto', 'account-edit', account.id))
   const verified = model.reconciliations.filter(row => row.accountId === account.id && ['matched', 'adjusted'].includes(row.decision) && !row.superseded && !row.reversed).at(-1)
-  panel('Saldo registrato', make('p', euro(account.booked), 'amount'),
-    named('Pagamenti in sospeso', euro(account.committed)), named('Quanto puoi usare (stima)', euro(account.estimatedAvailable)),
+  panel('Saldo registrato', make('p', euro(account.booked), 'amount balance-amount'),
+    named('Pagamenti in sospeso', euro(account.committed)), moneyLine('Quanto puoi usare (stima)', account.estimatedAvailable),
     named('Fido accordato', euro(account.overdraft)), note(verified ? 'Saldo verificato per il ' + verified.date : 'Saldo da verificare.'),
     ...(BigInt(account.booked) < 0n ? [note('Il conto è in negativo.')] : []))
   panel(null, group(go('Sposta denaro', 'transfer', account.id, true), go('Verifica saldo', 'reconcile', account.id),
@@ -306,7 +311,9 @@ function cardSurface(card, owner, funding, clickable = true) {
   const caption = owner.type === 'credit' && clickable ? 'Da pagare: ' + displayEuro(owner.due) : label(funding)
   if (clickable) tile.setAttribute('aria-label', card.label + (card.lastFour ? ' · ' + digits : '') +
     (owner.type === 'credit' ? ' Da pagare ' + euro(owner.due) : ' ' + label(funding)))
-  tile.append(line, make('span', digits, 'card-digits'), make('span', caption, 'card-caption'))
+  const captionLine = make('span', owner.type === 'credit' && clickable ? 'Da pagare: ' : caption, 'card-caption')
+  if (owner.type === 'credit' && clickable) captionLine.append(make('span', displayEuro(owner.due), 'money-value'))
+  tile.append(line, make('span', digits, 'card-digits'), captionLine)
   return tile
 }
 
@@ -333,10 +340,10 @@ function cardDetail(card) {
   screen.append(cardSurface(card, owner, funding, false))
   const details = [note((card.medium === 'physical' ? 'Fisica' : 'Virtuale') +
     ' · ' + (expired ? 'Scaduta' : stateLabel[card.state]) + ' · ' + label(funding))]
-  if (owner.type === 'credit') details.push(make('p', euro(owner.due), 'amount'),
-    named('Pagamenti in sospeso', euro(owner.committed)), named('Credito ancora utilizzabile (stima)', euro(owner.estimatedLimit)),
+  if (owner.type === 'credit') details.push(make('p', euro(owner.due), 'amount balance-amount'),
+    named('Pagamenti in sospeso', euro(owner.committed)), moneyLine('Credito ancora utilizzabile (stima)', owner.estimatedLimit),
     ...(owner.credit !== '0' ? [named('Somma a tuo favore sulla carta', euro(owner.credit)), note('Questa somma non è disponibile sul conto bancario.')] : []))
-  else details.push(make('p', euro(funding.booked), 'amount'), named('Pagamenti in sospeso', euro(owner.committed)))
+  else details.push(make('p', euro(funding.booked), 'amount balance-amount'), named('Pagamenti in sospeso', euro(owner.committed)))
   panel(owner.type === 'credit' ? 'Importo da pagare' : 'Saldo del conto collegato', ...details)
   panel(null, group(go('Registra spesa', 'expense', card.id, true),
     ...(owner.type === 'credit' ? [go('Registra pagamento carta', 'settlement', card.id),
