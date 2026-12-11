@@ -63,7 +63,9 @@ fingerprints = {
 }
 worker = (SOURCE / 'worker.js').read_bytes()
 if PHASE02:
-    worker = worker.replace(b'/wealth-os/phase01/', b'/wealth-os/phase02/').replace(b'wealth-v5-core-qa-', CACHE_PREFIX.encode())
+    worker = (worker.replace(b'/wealth-os/phase01/', b'/wealth-os/phase02/')
+              .replace(b'wealth-v5-core-qa-', CACHE_PREFIX.encode())
+              .replace(b"postMessage('RC2')", b'postMessage(CACHE)'))
 
 cache_id = hashlib.sha256(json.dumps(fingerprints).encode() + b'\0' + worker).hexdigest()[:20]
 assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "{CACHE_PREFIX}{cache_id}"\n'
@@ -71,7 +73,12 @@ assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "{CACHE_PREFIX}{cache_id}"\n'
 for filename in ('qa-recovery.html', 'qa-recovery.js'):
     if PHASE02:
         content = (SOURCE / filename).read_text().replace('phase01/', 'phase02/').replace('V5 CORE QA', 'V5 ACCOUNTS QA')
-        assets[f'wealth-os/accounts-{filename}'] = content.replace('./qa-recovery.js', './accounts-qa-recovery.js').encode()
+        content = (content.replace('./qa-recovery.js', './accounts-qa-recovery.js')
+                   .replace("event.data === 'RC2'", f"event.data === '{CACHE_PREFIX}{cache_id}'")
+                   .replace('Worker RC2 attivo', 'Worker Conti e carte attivo')
+                   .replace('RC2 non risulta attivo', 'La versione richiesta non risulta attiva')
+                   .replace('caricamento di RC2', 'caricamento della nuova versione'))
+        assets[f'wealth-os/accounts-{filename}'] = content.encode()
     else:
         assets[f'wealth-os/{filename}'] = (SOURCE / filename).read_bytes()
 assets['_redirects'] = f'/ /{SCOPE}/ 302\n'.encode()

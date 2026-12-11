@@ -33,7 +33,8 @@ export async function serveAccountsZip(zipPath) {
         const bytes = await readFile(path)
         res.setHeader('content-type', mime[extname(pathname)] ?? 'application/octet-stream')
         res.setHeader('cache-control', 'no-store')
-        res.end(pathname === HOME + 'sw.js' && revision !== 'original' ?
+        const versioned = [HOME + 'sw.js', '/wealth-os/accounts-qa-recovery.js'].includes(pathname)
+        res.end(versioned && revision !== 'original' ?
           Buffer.from(bytes.toString().replace('wealth-v5-accounts-qa-', 'wealth-v5-accounts-qa-' + revision + '-')) : bytes)
       } catch {
         res.writeHead(404)
