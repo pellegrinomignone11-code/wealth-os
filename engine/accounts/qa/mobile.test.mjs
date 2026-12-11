@@ -102,3 +102,35 @@ test('UX01–UX06: schermate, intenti in italiano, T14, service worker e offline
     assert.deepEqual(errors, [])
   } finally { await browser?.close(); await site.close() }
 })
+
+test('DB04/07: preparazione V1, riapertura, copia compatibile e cancellazione sintetica', { timeout: 60000 }, async () => {
+  const site = await serveAccountsZip(process.env.WEALTH_ACCOUNTS_ZIP)
+  let browser
+  try {
+    browser = await chromium.launch()
+    const ctx = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: 'chromium' })
+    const page = await ctx.newPage()
+    await page.goto(site.url)
+    const click = name => page.getByRole('button', { name, exact: true }).click()
+    await click('Carica dati di prova')
+    await page.getByRole('heading', { name: 'Conti', exact: true }).waitFor()
+    await click('Copie di prova e ripristino')
+    await click('Prepara copia di prova Phase 01')
+    await page.getByRole('button', { name: 'Attiva copia preparata' }).waitFor()
+    await page.reload()
+    await page.getByRole('heading', { name: 'Conti', exact: true }).waitFor()
+    await click('Copie di prova e ripristino')
+    await click('Attiva copia preparata')
+    await page.getByRole('heading', { name: 'Conti', exact: true }).waitFor()
+    await click('Copie di prova e ripristino')
+    await click('Prepara copia compatibile')
+    await click('Attiva copia preparata')
+    await page.getByRole('heading', { name: 'Conti', exact: true }).waitFor()
+    await click('Copie di prova e ripristino')
+    page.once('dialog', dialog => dialog.accept())
+    await click('Cancella dati di prova')
+    await page.getByText('Dati di prova cancellati.').waitFor()
+    await click('Carica dati di prova')
+    await page.getByRole('button', { name: 'bank € 100,00' }).waitFor()
+  } finally { await browser?.close(); await site.close() }
+})

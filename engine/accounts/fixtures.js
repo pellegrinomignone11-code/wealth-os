@@ -13,9 +13,9 @@ export const instrument = (id, contractId, medium = 'virtual') => ({ id, contrac
 
 export async function send(engine, cmd) { return engine.dispatch(cmd, await engine.context()) }
 
-export async function seed(engine) {
+export async function seed(engine, bookId = 'sample-accounts') {
   const expected = await engine.context()
-  const candidate = await engine.stageEmpty('sample-accounts', 'Europe/Rome', expected)
+  const candidate = await engine.stageEmpty(bookId, 'Europe/Rome', expected)
   await engine.activate(candidate.bookId, expected, candidate.checksum)
   for (const [id, type] of [['equity', 'equity'], ['expense', 'expense'], ['income', 'income']]) {
     await send(engine, command('technical-' + id, 'account', {

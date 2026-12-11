@@ -161,3 +161,33 @@ test('DB03/04/07: candidato V2 offline, verifica ripristino, purge dopo la riape
     assert.deepEqual(recovered.final.books, [])
   } finally { await context.close() }
 })
+
+test('CC05: cattura e rilascio concorrenti condividono la stessa revisione', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page)
+    const race = await page.evaluate(async () => {
+      const qa = window.qa
+      const one = await qa.openAccountsIndexedDB({ name: 'hold-race' })
+      const two = await qa.openAccountsIndexedDB({ name: 'hold-race' })
+      const a = qa.createEngine(one, { accountsEnabled: true, clock: qa.clock })
+      const b = qa.createEngine(two, { accountsEnabled: true, clock: qa.clock })
+      await qa.seed(a)
+      await qa.credit(a)
+      await qa.send(a, qa.command('hold', 'hold.create', { cardId: 'credit-card', minor: '1000', expiresAt: '2026-06-03T11:00:00.000Z' }))
+      const expected = await a.context()
+      const settled = await Promise.allSettled([
+        a.dispatch(qa.movement('capture', 'expense', { cardId: 'credit-card', holdId: 'hold', minor: '600', categoryId: 'expense' }), expected),
+        b.dispatch(qa.command('release', 'hold.release', { holdId: 'hold' }), expected)
+      ])
+      const view = await b.accountsView()
+      const result = await a.verify()
+      one.close()
+      two.close()
+      return { codes: settled.map(x => x.status === 'fulfilled' ? 'OK' : x.reason.code).sort(),
+        remaining: view.holds[0].remaining, expenses: result.totals.expenses }
+    })
+    assert.deepEqual(race.codes, ['OK', 'STALE_CONTEXT'])
+    assert.ok(race.remaining === '400' && race.expenses === '600' || race.remaining === '0' && race.expenses === '0')
+  } finally { await page.context().close() }
+})

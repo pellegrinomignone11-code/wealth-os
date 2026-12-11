@@ -3,6 +3,8 @@ import { deleteTrial, percentiles, runTrial } from '../engine/accounts/qa/perfor
 import { createEngine } from '../engine/application/engine.js'
 import { openAccountsIndexedDB } from '../engine/persistence/indexed-db.js'
 import { reconciliationToken } from '../engine/accounts/commands.js'
+import { encodeBackup } from '../engine/application/snapshot.js'
+import { generatedSnapshot } from '../engine/qa/fixtures.js'
 import { seed } from '../engine/accounts/fixtures.js'
 import { byId, button, cents, euro, field, group, make, today } from './forms.js'
 import { COMMIT } from './build-info.js'
@@ -555,15 +557,59 @@ function recovery() {
     const details = make('div')
     details.dataset.restore = ''
     details.append(named('Patrimonio nella copia', euro(restore.totals.netWorth)), note(restore.counts.events + ' movimenti nella copia.'),
-      button('Conferma ripristino', () => void guarded(async () => {
-        const candidate = await engine.stageRestore({ raw, bookId: newId(), expected: restore.expected, confirmation: restore.confirmation })
-        await engine.activate(candidate.bookId, restore.expected, candidate.checksum)
+      button('Prepara ripristino', () => void guarded(async () => {
+        await engine.stageRestore({ raw, bookId: newId(), expected: restore.expected, confirmation: restore.confirmation })
         await refresh()
-        show('accounts')
-        feedback('Copia ripristinata. I dati precedenti sono conservati.')
+        show('recovery')
+        feedback('Copia preparata. I dati attivi sono ancora quelli precedenti.')
       }), true))
     form.append(details)
   })
+  const prepared = catalog.books.filter(book => book.status === 'candidate')
+  if (prepared.length && !catalog.control.purge) {
+    const section = panel('Copie preparate', note('Quando attivi una copia, i dati attivi restano come copia precedente.'))
+    for (const candidate of prepared) {
+      const current = candidate.preparedRevision === catalog.control.revision &&
+        candidate.preparedGeneration === catalog.control.generation
+      section.append(group(current ? button('Attiva copia preparata', () => void guarded(async () => {
+        await engine.activate(candidate.id, catalog.control, candidate.checksum)
+        await refresh()
+        show('accounts')
+        feedback('Copia attivata. I dati precedenti sono conservati.')
+      }), true) : note('I dati sono cambiati dopo la preparazione. Prepara una nuova copia.'),
+      button('Scarta copia preparata', () => void guarded(async () => {
+        await engine.discardCandidate(candidate.id, catalog.control, candidate.checksum)
+        await refresh()
+        show('recovery')
+        feedback('Copia preparata scartata.')
+      }))))
+    }
+  }
+  if (catalog.control.datasetVersion === 1) {
+    const section = panel('Copia della versione precedente', note('Puoi consultarla. Per registrare nuovi movimenti, prepara una copia compatibile.'))
+    section.append(button('Prepara copia compatibile', () => void guarded(async () => {
+      await engine.stagePromotion(newId(), catalog.control)
+      await refresh()
+      show('recovery')
+    })))
+  }
+  const fixture = panel('Prova una copia precedente', note('Prepara una copia inventata della versione certificata. Il libro attivo resta disponibile.'))
+  fixture.append(button('Prepara copia di prova Phase 01', () => void guarded(async () => {
+    const raw = await encodeBackup(generatedSnapshot(10))
+    const preview = await engine.previewRestore(raw)
+    await engine.stageRestore({ raw, bookId: newId(), expected: preview.expected, confirmation: preview.confirmation })
+    await refresh()
+    show('recovery')
+  })))
+  const purge = panel('Cancella dati di prova', note('Rimuove libri e copie conservate in questa app di collaudo. I file scaricati restano in File.'))
+  purge.append(button(catalog.control.purge ? 'Riprendi cancellazione di prova' : 'Cancella dati di prova', () => void guarded(async () => {
+    if (!window.confirm('Vuoi cancellare tutti i libri sintetici di questa app di collaudo?')) return
+    const active = catalog.control.purge ? catalog.control : await engine.beginPurge(catalog.control, 'PURGE', newId())
+    while (!(await engine.continuePurge(active.purge, active.generation)).complete) { /* resumable */ }
+    await refresh()
+    show('accounts')
+    feedback('Dati di prova cancellati.')
+  })))
   if (catalog.books.some(book => book.status === 'retained')) {
     const history = panel('Copie precedenti conservate')
     history.append(note(catalog.books.filter(book => book.status === 'retained').length + ' copie nel dispositivo.'))
@@ -621,15 +667,23 @@ function show(next = route, id = detailId) {
     else nav.removeAttribute('aria-current')
   }
   if (!model) {
+    if (catalog.control.purge) {
+      recovery()
+      return
+    }
     heading('Conti e carte')
     panel('Dati di prova', note('Inizia con conti sintetici. Usa esclusivamente importi inventati.'),
       button('Carica dati di prova', () => void guarded(async () => {
-        await seed(engine)
+        await seed(engine, newId())
         await refresh()
         show('accounts')
         feedback('Dati di prova pronti.')
       }), true))
   } else {
+    if (catalog.control.datasetVersion === 1 && !['accounts', 'account', 'history', 'recovery'].includes(next)) {
+      recovery()
+      return
+    }
     const account = model.cash.find(row => row.id === id)
     const card = model.cards.find(row => row.id === id)
     switch (next) {
