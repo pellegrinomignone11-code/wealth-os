@@ -10,7 +10,7 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
   let browser
   try {
     browser = await chromium.launch()
-    const ctx = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: 'chromium' })
+    const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, defaultBrowserType: 'chromium' })
     const page = await ctx.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
@@ -51,7 +51,8 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
       const folder = process.env.WEALTH_ACCOUNTS_SCREENSHOTS
       if (!folder) return
       await mkdir(folder, { recursive: true })
-      await page.screenshot({ path: join(folder, name + '.png'), fullPage: true })
+      await page.screenshot({ path: join(folder, name + '.png'), fullPage: name !== '00-Confronto-Conti',
+        ...(name === '00-Confronto-Conti' ? {} : { style: '.signature-nav{position:absolute} body{position:relative}' }) })
     }
     const click = name => page.getByRole('button', { name, exact: true }).click()
     const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click()

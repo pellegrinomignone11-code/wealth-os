@@ -23,7 +23,7 @@ test('UX01–UX06: schermate, intenti in italiano, T14, service worker e offline
     const capture = async (label) => {
       if (!process.env.WEALTH_ACCOUNTS_SCREENSHOTS) return
       await mkdir(process.env.WEALTH_ACCOUNTS_SCREENSHOTS, { recursive: true })
-      await page.screenshot({ path: join(process.env.WEALTH_ACCOUNTS_SCREENSHOTS, label + '.png'), fullPage: true })
+      await page.screenshot({ path: join(process.env.WEALTH_ACCOUNTS_SCREENSHOTS, label + '.png'), fullPage: true, style: '.signature-nav{position:absolute} body{position:relative}' })
     }
     const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click()
     const click = name => page.getByRole('button', { name, exact: true }).click()
