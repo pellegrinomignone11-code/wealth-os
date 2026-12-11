@@ -104,11 +104,15 @@ test('UX01–UX06: schermate, intenti in italiano, T14, service worker e offline
     await click('Conferma registrazione')
     await page.getByRole('button', { name: 'bank € 31,00' }).waitFor()
     assert.deepEqual(errors, [])
-    await page.evaluate(() => document.fonts.load('300 32px Manrope'))
+    await page.evaluate(() => document.fonts.load('200 32px Manrope'))
     assert.equal(await page.evaluate(() => [...document.fonts].some(font => font.family === 'Manrope' && font.status === 'loaded')), true)
     assert.equal(await page.evaluate(async () => {
       const qaCache = (await caches.keys()).find(key => key.startsWith('wealth-v5-accounts-qa-'))
-      return Boolean(await (await caches.open(qaCache)).match('/wealth-os/phase02/fonts/Manrope-Variable.ttf'))
+      const cache = await caches.open(qaCache)
+      const paths = ['fonts/Manrope-Variable.woff2', 'fonts/OFL.txt', ...[
+        'signature-gold-wave.webp', 'signature-titanium-blue.webp', 'signature-champagne-bronze.webp'
+      ].map(name => 'assets/signature/textures/' + name)]
+      return (await Promise.all(paths.map(path => cache.match('/wealth-os/phase02/' + path)))).every(Boolean)
     }), true)
   } finally { await browser?.close(); await site.close() }
 })

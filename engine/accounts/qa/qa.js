@@ -7,7 +7,7 @@ import { encodeBackup } from '../engine/application/snapshot.js'
 import { generatedSnapshot } from '../engine/qa/fixtures.js'
 import { seed } from '../engine/accounts/fixtures.js'
 import { byId, button, cents, euro, field, group, make, today } from './forms.js'
-import { icon, wave } from './signature.js'
+import { icon } from './signature.js'
 import { COMMIT } from './build-info.js'
 
 const screen = byId('screen')
@@ -161,7 +161,7 @@ function accountList() {
   summary.append(icon('info'))
   info.append(summary, named('Quanto puoi usare con denaro tuo', access.includes(null) ? 'Stima incompleta' :
     euro(access.reduce((sum, amount) => sum + BigInt(amount), 0n))), named('Debiti', euro(totals.liabilities)))
-  hero.append(wave(), group(title, info), make('p', displayEuro(totals.cash), 'amount'))
+  hero.append(group(title, info), make('p', displayEuro(totals.cash), 'amount'))
   const current = model.cash.filter(row => row.profile?.state !== 'archived').sort((a, b) => {
     const difference = BigInt(b.booked) - BigInt(a.booked)
     return difference < 0n ? -1 : difference > 0n ? 1 : 0
@@ -306,7 +306,7 @@ function cardSurface(card, owner, funding, clickable = true) {
   const caption = owner.type === 'credit' && clickable ? 'Da pagare: ' + displayEuro(owner.due) : label(funding)
   if (clickable) tile.setAttribute('aria-label', card.label + (card.lastFour ? ' · ' + digits : '') +
     (owner.type === 'credit' ? ' Da pagare ' + euro(owner.due) : ' ' + label(funding)))
-  tile.append(wave(), line, make('span', digits, 'card-digits'), make('span', caption, 'card-caption'))
+  tile.append(line, make('span', digits, 'card-digits'), make('span', caption, 'card-caption'))
   return tile
 }
 
@@ -587,7 +587,9 @@ async function history(accountId, currentScreen) {
   for (const row of rows) {
     const magnitude = row.postings.filter(p => p.accountId === accountId).reduce((sum, p) => sum + BigInt(p.minor), 0n)
     const data = make('details')
-    data.append(make('summary', row.date + ' · ' + (movementLabel[row.kind] ?? 'Movimento') + ' · ' + euro(magnitude)))
+    const summary = make('summary', row.date + ' · ' + (movementLabel[row.kind] ?? 'Movimento') + ' · ')
+    summary.append(make('span', euro(magnitude), 'history-amount'))
+    data.append(summary)
     if (row.reason) data.append(note(row.reason))
     if (['expense', 'cardPurchase'].includes(row.kind)) data.append(button('Registra rimborso', () => refundForm(row, accountId)))
     if (['expense', 'income', 'transfer', 'cardPurchase', 'cardSettlement'].includes(row.kind)) {

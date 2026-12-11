@@ -35,13 +35,3 @@ export function icon(name) {
   shape.append(path(paths[name]))
   return shape
 }
-export function wave() {
-  const shape = svg('0 0 360 128')
-  shape.classList.add('wave')
-  shape.setAttribute('preserveAspectRatio', 'none')
-  for (let i = 0; i < 22; i++) {
-    shape.append(path('M-16 ' + (36+i*2) + ' C110 ' + (6+i*2) + ' 187 ' + (120-i*2.7) +
-      ' 263 ' + (97+i*.35) + ' S340 ' + (58+i*1.6) + ' 376 ' + (47+i*3.1)))
-  }
-  return shape
-}

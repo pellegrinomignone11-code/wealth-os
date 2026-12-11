@@ -1,6 +1,6 @@
 @font-face {
   font-family: Manrope;
-  src: url("./fonts/Manrope-Variable.ttf") format("truetype");
+  src: url("./fonts/Manrope-Variable.woff2") format("woff2");
   font-weight: 200 800;
   font-style: normal;
   font-display: swap;
@@ -18,7 +18,7 @@
   --nav-height: 76px;
   color: var(--ivory);
   background: var(--obsidian);
-  font: 400 15px/1.45 Manrope, -apple-system, system-ui, sans-serif;
+  font: 400 15px/1.45 Manrope, sans-serif;
   font-variant-numeric: tabular-nums lining-nums;
 }
 * { box-sizing: border-box; }
@@ -37,7 +37,7 @@ body {
 button, input, select, textarea, a[download] { font: inherit; }
 button, a[download] {
   min-height: 44px; padding: 8px 13px; color: var(--ivory); background: var(--panel);
-  border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font-weight: 400;
+  border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font-weight: 500;
 }
 .brand, .icon-button, .section-action, .signature-nav button {
   background: transparent; border: 0; padding: 0;
@@ -50,7 +50,7 @@ button, a[download] {
   min-height: var(--nav-height); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center;
   background: var(--obsidian); border-top: 1px solid var(--line);
 }
-.signature-nav button { display: grid; justify-items: center; align-content: center; gap: 5px; font-size: clamp(10px, 3vw, 13px); color: var(--muted); min-width: 0; }
+.signature-nav button { font-weight: 400; display: grid; justify-items: center; align-content: center; gap: 5px; font-size: clamp(10px, 3vw, 13px); color: var(--muted); min-width: 0; }
 .signature-nav [aria-current] { color: var(--gold); }
 .signature-nav .glyph { width: 23px; height: 23px; }
 .signature-nav .signature-new .glyph { width: 40px; height: 40px; padding: 10px; border-radius: 50%; color: #141412; background: linear-gradient(145deg, #E9D1A4, var(--gold) 68%, #AF895B); }
@@ -58,11 +58,11 @@ button:disabled { opacity: .60; cursor: default; }
 .primary { background: linear-gradient(135deg,#DFC298,var(--gold)); border-color: var(--gold); color: var(--obsidian); font-weight: 500; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 h1,h2 { font-weight: 400; line-height: 1.18; letter-spacing: -.025em; }
-h1 { font-size: 29px; margin: 14px 0; }
+h1 { font-weight: 300; font-size: 29px; margin: 14px 0; }
 h2 { font-size: 21px; margin: 4px 0; }
 p { margin: .45rem 0; overflow-wrap: anywhere; }
 .panel, form { background: linear-gradient(145deg,#15191E70,#11151A); border: 1px solid var(--line); border-radius: 15px; padding: 14px; margin: 10px 0; }
-.amount { color: var(--ivory); font-size: 34px; font-weight: 300; line-height: 1.2; letter-spacing: -.035em; }
+.amount { color: var(--ivory); font-size: 34px; font-weight: 200; line-height: 1.2; letter-spacing: -.035em; }
 .meta { color: var(--muted); font-size: 13px; }
 .actions,.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .title-row { justify-content: space-between; }
@@ -77,8 +77,7 @@ input[type=checkbox] { width: 24px; min-height: 24px; }
 button { transition: background .16s ease, color .16s ease; }
 @media(prefers-reduced-motion: reduce) { button { transition: none; } }
 .signature-hero { position: relative; isolation: isolate; overflow: hidden; margin-inline: calc(-1 * var(--gutter)); padding: 19px var(--gutter) 15px; }
-.signature-hero .wave, .signature-card .wave { position: absolute; z-index: -1; pointer-events: none; fill: none; stroke: currentColor; stroke-width: .54; }
-.signature-hero .wave { color: #B88D56; opacity: .36; width: 80%; height: 88px; top: -13px; right: -14%; mask-image: linear-gradient(90deg, transparent, black 68%); }
+.signature-hero { background: url("./assets/signature/textures/signature-gold-wave.webp") top right / auto 100% no-repeat; }
 .signature-hero .amount { font-size: clamp(34px,8.5vw,47px); margin-block: 4px 14px; }
 .eyebrow { font-size: 12px; letter-spacing: .095em; color: var(--muted); text-transform: uppercase; }
 .liquidity-bar { height: 8px; border-radius: 12px; overflow: hidden; background: #232A31; display: flex; margin-top: 8px; }
@@ -98,19 +97,20 @@ button { transition: background .16s ease, color .16s ease; }
 .account-value { font-size: clamp(12px,3.55vw,16px); font-weight: 300; white-space: nowrap; }
 .account-row > .glyph { width: 14px; height: 14px; color: var(--muted); }
 .signature-cards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 11px; }
-.signature-card { position: relative; isolation: isolate; overflow: hidden; display: grid; align-content: space-between; gap: 9px; text-align: left;
-  width: 100%; min-height: 109px; padding: 11px 12px; border-color: #8195A350; border-radius: 15px;
-  background: radial-gradient(ellipse at 0% 0%, #344554 0%, #1D2933 49%, #14191E 95%); }
-.signature-card[data-type=credit] { border-color: #BA98624A; background: radial-gradient(ellipse at 3% 0%,#483B27,#30291F 55%,#17191B 94%); }
-.signature-card[data-type=prepaid] { border-color: #91B5A54A; background: radial-gradient(ellipse at 3% 0%,#2A3D38,#182523 55%,#17191B 94%); }
-.signature-card .wave { color: #9EB4C8; width: 125%; height: 83px; right: -22%; bottom: -34%; opacity: .44; transform: rotate(-15deg); }
-.signature-card[data-type=credit] .wave { color: var(--gold); }
+.signature-card {
+  position: relative; overflow: hidden; display: grid; align-content: space-between; gap: 5px; text-align: left;
+  width: 100%; min-height: 0; aspect-ratio: 843 / 431; padding: 8px 11px; border: 0; border-radius: 0;
+  background: #080A0D center / contain no-repeat;
+}
+.signature-card[data-type=debit] { background-image: url("./assets/signature/textures/signature-titanium-blue.webp"); }
+.signature-card[data-type=credit] { aspect-ratio: 839 / 431; background-image: url("./assets/signature/textures/signature-champagne-bronze.webp"); }
+.signature-card[data-type=prepaid] { border-radius: 12px; border: 1px solid var(--line); background-color: var(--panel); }
 .card-line { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .card-line .glyph { height: 16px; width: 16px; }
 .card-kind { color: var(--gold); font-size: 11px; letter-spacing: .17em; }
-.card-digits { font-size: clamp(16px,5vw,25px); font-weight: 300; letter-spacing: .035em; }
-.card-caption { font-size: 11px; }
-.card-detail-banner { margin-bottom: 14px; min-height: 140px; }
+.card-digits { font-size: clamp(16px,4.55vw,25px); line-height: 1.15; font-weight: 300; letter-spacing: .035em; }
+.card-caption { font-size: 11px; line-height: 1.2; }
+.card-detail-banner { margin-bottom: 14px; padding: clamp(12px,4vw,25px); }
 .intent-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin-block: 8px 13px; }
 .intent-tabs button { display: grid; justify-items: center; gap: 4px; text-align: center; min-height: 61px; padding: 7px 3px; font-size: 12px; }
 .intent-tabs [aria-pressed=true] { color: var(--gold); background: #332C21; border-color: #806442; }

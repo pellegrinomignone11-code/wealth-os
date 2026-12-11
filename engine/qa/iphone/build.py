@@ -12,9 +12,11 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = Path(__file__).resolve().parent
-PHASE02 = len(sys.argv) == 3 and sys.argv[2] == '--phase02'
-if len(sys.argv) != (3 if PHASE02 else 2):
-    raise SystemExit('usage: python3 engine/qa/iphone/build.py OUTPUT.zip [--phase02]')
+OPTIONS = set(sys.argv[2:])
+PHASE02 = '--phase02' in OPTIONS
+TEST_DIRECTORY = '--test-directory' in OPTIONS
+if len(sys.argv) < 2 or OPTIONS - {'--phase02', '--test-directory'} or (TEST_DIRECTORY and not PHASE02):
+    raise SystemExit('usage: python3 engine/qa/iphone/build.py OUTPUT.zip [--phase02] or OUTPUT_DIR --phase02 --test-directory')
 SCOPE = 'wealth-os/phase02' if PHASE02 else 'wealth-os/phase01'
 CACHE_PREFIX = 'wealth-v5-accounts-qa-' if PHASE02 else 'wealth-v5-core-qa-'
 RELEASE_SOURCE = ROOT / 'engine/accounts/qa' if PHASE02 else SOURCE
@@ -25,8 +27,11 @@ IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+\.js)['"
 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
 assets = {f'{SCOPE}/{filename}': (RELEASE_SOURCE / filename).read_bytes() for filename in RELEASE_FILES}
 if PHASE02:
-    for filename in ('Manrope-Variable.ttf', 'OFL.txt'):
+    for filename in ('Manrope-Variable.woff2', 'OFL.txt'):
         assets[f'{SCOPE}/fonts/{filename}'] = (RELEASE_SOURCE / 'fonts' / filename).read_bytes()
+    texture_path = Path('assets/signature/textures')
+    for filename in ('signature-gold-wave.webp', 'signature-titanium-blue.webp', 'signature-champagne-bronze.webp'):
+        assets[f'{SCOPE}/{texture_path.as_posix()}/{filename}'] = (ROOT / texture_path / filename).read_bytes()
 assets[f'{SCOPE}/build-info.js'] = f'export const COMMIT = "{commit}"\n'.encode()
 
 
@@ -89,7 +94,13 @@ assets['_headers'] = (
     f'/{SCOPE}/sw.js\n  Cache-Control: no-cache\n/{SCOPE}/*\n  X-Robots-Tag: noindex, nofollow\n'
     f'/wealth-os/{"accounts-" if PHASE02 else ""}qa-recovery*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n'
 ).encode()
-with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+if TEST_DIRECTORY:
     for name, body in sorted(assets.items()):
-        member = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-        archive.writestr(member, body, compress_type=zipfile.ZIP_DEFLATED)
+        member = Path(sys.argv[1]) / name
+        member.parent.mkdir(parents=True, exist_ok=True)
+        member.write_bytes(body)
+else:
+    with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, body in sorted(assets.items()):
+            member = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            archive.writestr(member, body, compress_type=zipfile.ZIP_DEFLATED)

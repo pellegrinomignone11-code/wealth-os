@@ -6,16 +6,15 @@ import { tmpdir } from 'node:os'
 
 export const HOME = '/wealth-os/phase02/'
 const mime = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png',
-  '.ttf': 'font/ttf', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' }
+  '.woff2': 'font/woff2', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' }
 
 export async function serveAccountsZip(zipPath) {
   const stage = await mkdtemp(join(tmpdir(), 'wealth-accounts-qa-'))
   let revision = 'original'
   let server
   try {
-    const zip = zipPath ?? join(stage, 'package.zip')
-    if (!zipPath) execFileSync('python3', ['engine/qa/iphone/build.py', zip, '--phase02'])
-    execFileSync('unzip', ['-q', zip, '-d', stage])
+    if (zipPath) execFileSync('unzip', ['-q', zipPath, '-d', stage])
+    else execFileSync('python3', ['engine/qa/iphone/build.py', stage, '--phase02', '--test-directory'])
     server = createServer(async (req, res) => {
       const url = new URL(req.url, 'http://localhost')
       const aliases = { [HOME + 'index.html']: HOME, [HOME.slice(0, -1)]: HOME,

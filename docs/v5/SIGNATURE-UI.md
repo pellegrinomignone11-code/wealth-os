@@ -1,5 +1,7 @@
 # Wealth OS Signature UI · Phase 02
 
+Per le regole correnti su font, pesi e texture, consultare [Signature Collection](SIGNATURE-COLLECTION.md). Questo documento conserva lo standard della navigazione e il contesto della prima implementazione.
+
 La schermata approvata dal Product Owner il giorno 11 dicembre 2026 governa la composizione. I concept precedenti guidano le funzioni che non compaiono nell’immagine ufficiale. L’implementazione risiede esclusivamente nella shell QA della Phase 02.
 
 | Elemento | Contratto visivo |
