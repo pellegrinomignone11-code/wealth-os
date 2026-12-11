@@ -1,0 +1,383 @@
+import { requireThat, integer } from '../domain/money.js'
+import { identifier, position } from '../domain/ledger.js'
+import { clockIn, civilDate } from '../domain/calendar.js'
+import { VERSIONS } from '../versions.js'
+import { BOOK_STORES, STORE_NAMES } from '../persistence/schema.js'
+import { canonical, copyJSON, sha256 } from './canonical.js'
+import { exactBalance, overview, planCommand } from './journal.js'
+import { compileSnapshot, decodeBackup, emptySnapshot, encodeBackup } from './snapshot.js'
+
+const CONTROL = 'active'
+const INITIAL = Object.freeze({ id: CONTROL, activeBookId: null, revision: 0, generation: 1, purge: null,
+  lastPurge: null, datasetVersion: VERSIONS.dataset })
+const READ = 'readonly'
+const WRITE = 'readwrite'
+
+function bump(number) {
+  requireThat(Number.isSafeInteger(number) && number < Number.MAX_SAFE_INTEGER, 'REVISION_LIMIT')
+  return number + 1
+}
+
+const readControl = async tx => {
+  const value = await tx.get('control', CONTROL) ?? INITIAL
+  requireThat(value.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+  return value
+}
+const sameGeneration = (expected, control) => expected?.generation === control.generation &&
+  expected?.activeBookId === control.activeBookId
+
+function compare(expected, control) {
+  requireThat(sameGeneration(expected, control) && expected.revision === control.revision, 'STALE_CONTEXT')
+  requireThat(!control.purge, 'PURGE_PENDING')
+}
+
+function withoutBook(rows) {
+  return rows.map(({ bookId, ...row }) => row)
+}
+
+const viewTotals = totals => Object.fromEntries(Object.entries(totals).map(([name, value]) => [name, value.toString()]))
+
+async function addRows(tx, store, bookId, rows) {
+  // Bound memory used by in-flight requests. Each await belongs to this transaction.
+  for (let start = 0; start < rows.length; start += 512) {
+    await Promise.all(rows.slice(start, start + 512).map(row => tx.add(store, { ...row, bookId })))
+  }
+}
+
+function postingRows(events) {
+  return events.flatMap(event => event.postings.map((row, line) => ({
+    ...row, date: event.date, sequence: event.sequence, line
+  })))
+}
+
+async function sourceMatches(tx, book, readLegacy) {
+  if (!book.guardLegacy) return true
+  const archive = await tx.get('archives', [book.id, 'source'])
+  if (!readLegacy || !archive) return false
+  try { return canonical(readLegacy()) === canonical(archive.value.source) } catch { return false }
+}
+
+function diagnostic(code) {
+  return Object.assign(new Error(code), { code })
+}
+
+export function createEngine(port, {
+  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}
+} = {}) {
+  const run = (stores, mode, action) => port.transaction(stores, mode, action)
+  function signal(message) {
+    try { notify(message) } catch { /* Notification does not affect a durable result. */ }
+  }
+
+  async function stage(bookId, snapshot, compiled, checksum, expected, purpose) {
+    identifier(bookId)
+    return run(STORE_NAMES, WRITE, async tx => {
+      const control = await readControl(tx)
+      compare(expected, control)
+      requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', snapshot.lineageId))?.lineage, 'RETIRED_BOOK')
+      if (purpose === 'migration') requireThat(!control.lastPurge, 'LEGACY_AFTER_PURGE')
+      const previous = await tx.get('books', bookId)
+      if (previous) {
+        requireThat(previous.checksum === checksum && previous.status === 'candidate' && previous.purpose === purpose &&
+          previous.preparedGeneration === control.generation && previous.preparedRevision === control.revision, 'BOOK_EXISTS')
+        return { bookId, checksum, resumed: true, totals: viewTotals(compiled.totals) }
+      }
+      if (purpose === 'migration') {
+        const everyBook = await tx.list('books')
+        requireThat(!everyBook.some(book => book.migrationKey === snapshot.archive.migrationKey), 'MIGRATION_EXISTS')
+      }
+      const hasLegacy = snapshot.archive?.type === 'v4.2'
+      // Cross-origin restore from an exported file is explicit. On the original origin, a
+      // present legacy source must still match before restoring a migrated dataset.
+      const existing = hasLegacy && legacyReader ? legacyReader() : []
+      const guardLegacy = purpose === 'migration' || (hasLegacy && existing.some(([, value]) => value !== null))
+      const book = { id: bookId, lineageId: snapshot.lineageId, timezone: snapshot.timezone, status: 'candidate',
+        purpose, checksum, preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
+        migrationKey: hasLegacy ? snapshot.archive.migrationKey : null }
+      if (guardLegacy) requireThat(legacyReader && canonical(existing) === canonical(snapshot.archive.source), 'LEGACY_DIVERGED')
+      await tx.add('books', book)
+      await addRows(tx, 'accounts', bookId, compiled.accounts)
+      await addRows(tx, 'journal', bookId, compiled.events)
+      await addRows(tx, 'postings', bookId, postingRows(compiled.events))
+      await addRows(tx, 'balances', bookId, [...compiled.balances].map(([accountId, minor]) => ({ accountId, minor: exactBalance(minor) })))
+      await addRows(tx, 'audit', bookId, compiled.audit)
+      await addRows(tx, 'claims', bookId, compiled.claims)
+      if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
+      return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
+    })
+  }
+
+  async function readSnapshot(bookId) {
+    return run(['control', 'books', 'audit', 'archives', 'journal', 'postings', 'accounts', 'claims', 'balances'], READ, async tx => {
+      const control = await readControl(tx)
+      requireThat(!control.purge, 'PURGE_PENDING')
+      const resolved = identifier(bookId ?? control.activeBookId)
+      const book = await tx.get('books', resolved)
+      requireThat(book && book.status !== 'candidate', 'BOOK_NOT_AVAILABLE')
+      const audit = withoutBook(await tx.list('audit', [resolved]))
+      const snapshot = emptySnapshot(book.lineageId, book.timezone)
+      snapshot.log = audit.map(({ command, clock }) => ({ command, clock }))
+      snapshot.archive = (await tx.get('archives', [resolved, 'source']))?.value ?? null
+      return { snapshot, audit, book, events: withoutBook(await tx.list('journal', [resolved])),
+        accounts: withoutBook(await tx.list('accounts', [resolved])), postings: withoutBook(await tx.list('postings', [resolved])),
+        claims: withoutBook(await tx.list('claims', [resolved])), balances: withoutBook(await tx.list('balances', [resolved])) }
+    })
+  }
+
+  const sortedRecords = (rows, key) => [...rows].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)
+
+  async function verifiedSnapshot(bookId) {
+    const data = await readSnapshot(bookId)
+    const compiled = await compileSnapshot(data.snapshot)
+    const matches = (a, b) => requireThat(canonical(a) === canonical(b), 'REPLAY_MISMATCH')
+    matches(data.book.meta, compiled.meta)
+    matches(data.events, compiled.events)
+    matches(data.audit, compiled.audit)
+    matches(data.postings, postingRows(compiled.events))
+    matches(data.accounts, sortedRecords(compiled.accounts, row => row.id))
+    matches(data.claims, sortedRecords(compiled.claims, row => canonical([row.type, row.key])))
+    matches(data.balances, sortedRecords([...compiled.balances].map(([accountId, minor]) =>
+      ({ accountId, minor: exactBalance(minor) })), row => row.accountId))
+    return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
+  }
+
+  async function inspectLegacy() {
+    const result = await run(['control', 'books', 'archives'], WRITE, async tx => {
+      const control = await readControl(tx)
+      if (!control.activeBookId) return { compatible: true }
+      const book = await tx.get('books', control.activeBookId)
+      requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
+      if (book.diverged) return { compatible: false }
+      if (await sourceMatches(tx, book, legacyReader)) return { compatible: true }
+      const revision = bump(control.revision)
+      await tx.put('books', { ...book, diverged: true })
+      await tx.put('control', { ...control, revision })
+      return { compatible: false, revision }
+    })
+    if (result.revision !== undefined) signal({ type: 'legacy-divergence', revision: result.revision })
+    return result.compatible
+  }
+
+  return {
+    context: () => run(['control'], READ, readControl),
+    catalog: () => run(['control', 'books'], READ, async tx => ({
+      control: await readControl(tx), books: await tx.list('books')
+    })),
+    async stageEmpty(bookId, timezone, expected) {
+      const context = copyJSON(expected)
+      const snapshot = emptySnapshot(bookId, timezone)
+      return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), context, 'empty')
+    },
+    async previewRestore(raw) {
+      const expected = await run(['control', 'accounts', 'balances'], READ, async tx => {
+        const control = await readControl(tx)
+        requireThat(!control.purge, 'PURGE_PENDING')
+        const id = control.activeBookId
+        const accounts = id ? await tx.list('accounts', [id]) : []
+        const balances = id ? await tx.list('balances', [id]) : []
+        const before = position(accounts, new Map(balances.map(row => [row.accountId, integer(row.minor)])))
+        return { control, totals: viewTotals(before) }
+      })
+      const { checksum, compiled } = await decodeBackup(raw, digest)
+      const totals = viewTotals(compiled.totals)
+      const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
+        [field, (BigInt(amount) - BigInt(expected.totals[field])).toString()]))
+      return { checksum, confirmation: await digest(canonical([checksum, expected.control])), expected: expected.control,
+        counts: { accounts: compiled.accounts.length, events: compiled.events.length },
+        before: expected.totals, totals, changes }
+    },
+    async stageRestore({ bookId, raw, expected, confirmation }) {
+      const context = copyJSON(expected)
+      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest)
+      requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
+      return stage(bookId, snapshot, compiled, checksum, context, 'restore')
+    },
+    async stageMigration({ bookId, snapshot, expected, confirmedChecksum }) {
+      const context = copyJSON(expected)
+      snapshot = copyJSON(snapshot)
+      const { validateMigrationSnapshot } = await import('./migration.js')
+      const compiled = await validateMigrationSnapshot(snapshot, digest)
+      const checksum = await digest(canonical(snapshot))
+      requireThat(checksum === confirmedChecksum, 'MIGRATION_CONFIRMATION_MISMATCH')
+      return stage(bookId, snapshot, compiled, checksum, context, 'migration')
+    },
+    async activate(bookId, expected, checksum) {
+      identifier(bookId)
+      const context = copyJSON(expected)
+      const control = await run(['control', 'books', 'archives', 'retired'], WRITE, async tx => {
+        const current = await readControl(tx)
+        compare(context, current)
+        const book = await tx.get('books', bookId)
+        requireThat(book?.status === 'candidate' && book.preparedGeneration === current.generation &&
+          book.preparedRevision === current.revision &&
+          book.checksum === checksum, 'INVALID_CANDIDATE')
+        requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', book.lineageId))?.lineage, 'RETIRED_BOOK')
+        requireThat(await sourceMatches(tx, book, legacyReader), 'LEGACY_DIVERGED')
+        if (current.activeBookId) {
+          const previous = await tx.get('books', current.activeBookId)
+          requireThat(previous?.status === 'active', 'INTEGRITY_ERROR')
+          requireThat(!previous.diverged && await sourceMatches(tx, previous, legacyReader), 'LEGACY_DIVERGED')
+          await tx.put('books', { ...previous, status: 'retained' })
+        }
+        await tx.put('books', { ...book, status: 'active' })
+        const next = { ...current, activeBookId: bookId, generation: bump(current.generation), revision: bump(current.revision) }
+        await tx.put('control', next)
+        return next
+      })
+      signal({ type: 'activation', revision: control.revision, generation: control.generation })
+      // Activation is already durable. A failed post-check must not look like a rolled-back activation.
+      const compatible = await inspectLegacy().catch(() => null)
+      return { control, compatible }
+    },
+    inspectLegacy,
+    async dispatch(input, expected) {
+      const command = copyJSON(input)
+      identifier(command.id)
+      const context = copyJSON(expected)
+      const result = await run(STORE_NAMES, WRITE, async tx => {
+        const control = await readControl(tx)
+        requireThat(sameGeneration(context, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
+        const id = control.activeBookId
+        const book = await tx.get('books', id)
+        requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
+        const getClaim = async (type, key) => (await tx.get('claims', [id, type, key]))?.value
+        if (book.diverged) throw diagnostic('LEGACY_DIVERGED')
+        if (!await sourceMatches(tx, book, legacyReader)) {
+          const revision = bump(control.revision)
+          await tx.put('books', { ...book, diverged: true })
+          await tx.put('control', { ...control, revision })
+          return { divergence: true, revision }
+        }
+        const claimed = await getClaim('command', command.id)
+        if (claimed !== undefined) {
+          const existing = await tx.get('audit', [id, claimed])
+          requireThat(existing && canonical(existing.command) === canonical(command), 'COMMAND_PAYLOAD_MISMATCH')
+          return { ...existing.result, retry: true }
+        }
+        compare(context, control)
+        const change = await planCommand(book.meta, command, copyJSON(clock(book.timezone)), {
+          getEvent: key => tx.get('journal', [id, key], 'eventId'),
+          getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key]))))
+            .filter(Boolean).map(row => [row.id, row])),
+          getBalances: async keys => new Map(await Promise.all(keys.map(async key =>
+            [key, integer((await tx.get('balances', [id, key]))?.minor ?? '0')]))),
+          getClaim, listEvents: () => tx.list('journal', [id])
+        })
+        if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
+        await addRows(tx, 'journal', id, change.events)
+        await addRows(tx, 'postings', id, postingRows(change.events))
+        for (const [accountId, minor] of change.balances) {
+          await tx.put('balances', { bookId: id, accountId, minor: exactBalance(minor) })
+        }
+        for (const claim of change.claims) {
+          const row = { ...claim, bookId: id }
+          if (['posted', 'refund-total'].includes(row.type)) await tx.put('claims', row)
+          else await tx.add('claims', row)
+        }
+        await tx.add('audit', { ...change.audit, bookId: id })
+        await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
+        const revision = bump(control.revision)
+        await tx.put('books', { ...book, meta: change.next })
+        await tx.put('control', { ...control, revision })
+        return { ...change.audit.result, revision, retry: false }
+      })
+      if (result.divergence) {
+        signal({ type: 'legacy-divergence', revision: result.revision })
+        throw diagnostic('LEGACY_DIVERGED')
+      }
+      if (!result.retry) signal({ type: 'commit', revision: result.revision })
+      return result
+    },
+    async query({ through } = {}) {
+      if (through !== undefined) civilDate(through)
+      return run(['control', 'books', 'accounts', 'journal', 'balances'], READ, async tx => {
+        const control = await readControl(tx)
+        requireThat(control.activeBookId && !control.purge, 'NO_ACTIVE_BOOK')
+        const book = await tx.get('books', control.activeBookId)
+        requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
+        const accounts = await tx.list('accounts', [book.id])
+        let totals
+        let eventCount = book.meta.events
+        if (through === undefined) {
+          const balances = await tx.list('balances', [book.id])
+          totals = position(accounts, new Map(balances.map(row => [row.accountId, integer(row.minor)])))
+        } else {
+          const events = (await tx.list('journal', [book.id], 'date')).filter(event => event.date <= through)
+          totals = overview(accounts, events, through)
+          eventCount = events.length
+        }
+        return { totals: viewTotals(totals), eventCount, control, closed: book.meta.closed, diverged: book.diverged }
+      })
+    },
+    async verify(bookId) {
+      const { totals, events } = await verifiedSnapshot(bookId)
+      return { totals, events }
+    },
+    async exportBackup(bookId) {
+      const { snapshot } = await verifiedSnapshot(bookId)
+      return encodeBackup(snapshot, digest)
+    },
+    async discardCandidate(bookId, expected, checksum) {
+      identifier(bookId)
+      const context = copyJSON(expected)
+      const revision = await run(STORE_NAMES, WRITE, async tx => {
+        const control = await readControl(tx)
+        compare(context, control)
+        const book = await tx.get('books', bookId)
+        requireThat(book?.status === 'candidate' && book.checksum === checksum, 'INVALID_CANDIDATE')
+        for (const store of BOOK_STORES) await tx.removePrefix(store, [bookId])
+        await tx.remove('books', bookId)
+        await tx.add('retired', { id: bookId })
+        const revision = bump(control.revision)
+        await tx.put('control', { ...control, revision })
+        return revision
+      })
+      signal({ type: 'candidate-discard', revision })
+      return { revision }
+    },
+    async beginPurge(expected, confirmation, purgeId) {
+      requireThat(confirmation === 'PURGE', 'PURGE_CONFIRMATION_REQUIRED')
+      identifier(purgeId)
+      const context = copyJSON(expected)
+      const next = await run(['control'], WRITE, async tx => {
+        const control = await readControl(tx)
+        compare(context, control)
+        requireThat(purgeId !== control.lastPurge, 'PURGE_ID_REUSE')
+        const next = { ...control, activeBookId: null, revision: bump(control.revision), generation: bump(control.generation),
+          purge: purgeId, lastPurge: purgeId }
+        await tx.put('control', next)
+        return next
+      })
+      signal({ type: 'purge', revision: next.revision, generation: next.generation })
+      return next
+    },
+    async continuePurge(purgeId, generation) {
+      identifier(purgeId)
+      return run(STORE_NAMES, WRITE, async tx => {
+        const control = await readControl(tx)
+        requireThat(control.purge === purgeId && control.generation === generation, 'STALE_PURGE')
+        const [book] = await tx.list('books')
+        if (book) {
+          await tx.put('retired', { id: book.id, lineage: book.id === book.lineageId ||
+            (await tx.get('retired', book.id))?.lineage === true })
+          await tx.put('retired', { id: book.lineageId, lineage: true })
+          for (const store of BOOK_STORES) await tx.removePrefix(store, [book.id])
+          await tx.remove('books', book.id)
+          return { complete: false }
+        }
+        for (const store of BOOK_STORES) requireThat((await tx.list(store)).length === 0, 'PURGE_RESIDUE')
+        await tx.put('control', { ...control, purge: null, revision: bump(control.revision) })
+        return { complete: true }
+      })
+    }
+  }
+}
+
+export function crossTabNotifications(name, onChange, factory = globalThis.BroadcastChannel) {
+  if (!factory) return { notify() {}, close() {} }
+  const channel = new factory(name)
+  channel.onmessage = ({ data }) => {
+    if (data && Number.isSafeInteger(data.revision)) onChange(data)
+  }
+  return { notify: message => channel.postMessage(message), close: () => channel.close() }
+}
