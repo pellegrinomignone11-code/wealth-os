@@ -148,7 +148,7 @@ export function replay(events, through = '9999-12-31') {
   return balances
 }
 
-export function position(accounts, balances) {
+export function position(accounts, balances, cardLiabilities = new Set()) {
   let cash = 0n
   let assets = 0n
   let liabilities = 0n
@@ -158,7 +158,10 @@ export function position(accounts, balances) {
     const value = balances.get(account.id) ?? 0n
     if (account.monetary) cash += value
     if (account.class === 'asset') assets += value
-    if (account.class === 'liability') liabilities -= value
+    if (account.class === 'liability') {
+      if (value > 0n && cardLiabilities.has(account.id)) assets += value
+      else liabilities -= value
+    }
     if (account.class === 'expense') expenses += value
     if (account.class === 'income') income -= value
   }

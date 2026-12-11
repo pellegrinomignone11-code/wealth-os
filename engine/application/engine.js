@@ -1,5 +1,8 @@
+import { ACCOUNT_STORE_NAMES, ACCOUNT_VERSIONS } from '../accounts/schema.js'
+import { planAccounts, reconciliationEvidence } from '../accounts/commands.js'
+import { pending, positivePart } from '../accounts/domain.js'
 import { requireThat, integer } from '../domain/money.js'
-import { identifier, position } from '../domain/ledger.js'
+import { identifier, position, replay } from '../domain/ledger.js'
 import { clockIn, civilDate } from '../domain/calendar.js'
 import { VERSIONS } from '../versions.js'
 import { BOOK_STORES, STORE_NAMES } from '../persistence/schema.js'
@@ -18,11 +21,6 @@ function bump(number) {
   return number + 1
 }
 
-const readControl = async tx => {
-  const value = await tx.get('control', CONTROL) ?? INITIAL
-  requireThat(value.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
-  return value
-}
 const sameGeneration = (expected, control) => expected?.generation === control.generation &&
   expected?.activeBookId === control.activeBookId
 
@@ -36,6 +34,8 @@ function withoutBook(rows) {
 }
 
 const viewTotals = totals => Object.fromEntries(Object.entries(totals).map(([name, value]) => [name, value.toString()]))
+
+const creditAccounts = async (tx, id) => new Set((await tx.list('cardContracts', [id])).map(row => row.liability))
 
 async function addRows(tx, store, bookId, rows) {
   // Bound memory used by in-flight requests. Each await belongs to this transaction.
@@ -62,16 +62,31 @@ function diagnostic(code) {
 }
 
 export function createEngine(port, {
-  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}
+  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false
 } = {}) {
   const run = (stores, mode, action) => port.transaction(stores, mode, action)
+  const stores = accountsEnabled ? [...STORE_NAMES, ...ACCOUNT_STORE_NAMES] : STORE_NAMES
+  const bookStores = accountsEnabled ? [...BOOK_STORES, ...ACCOUNT_STORE_NAMES] : BOOK_STORES
+  async function readControl(tx) {
+    const value = await tx.get('control', CONTROL) ?? INITIAL
+    requireThat(value.datasetVersion === VERSIONS.dataset ||
+      accountsEnabled && value.datasetVersion === ACCOUNT_VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+    return value
+  }
+
+  const accountReader = (tx, id) => ({
+    getExtra: (store, key) => tx.get(store, [id, key]),
+    listExtra: async store => withoutBook(await tx.list(store, [id])),
+    accountRows: accountId => tx.list('postings', [id, accountId], 'accountDate')
+  })
   function signal(message) {
     try { notify(message) } catch { /* Notification does not affect a durable result. */ }
   }
 
   async function stage(bookId, snapshot, compiled, checksum, expected, purpose) {
     identifier(bookId)
-    return run(STORE_NAMES, WRITE, async tx => {
+    requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+    return run(stores, WRITE, async tx => {
       const control = await readControl(tx)
       compare(expected, control)
       requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', snapshot.lineageId))?.lineage, 'RETIRED_BOOK')
@@ -92,7 +107,7 @@ export function createEngine(port, {
       const existing = hasLegacy && legacyReader ? legacyReader() : []
       const guardLegacy = purpose === 'migration' || (hasLegacy && existing.some(([, value]) => value !== null))
       const book = { id: bookId, lineageId: snapshot.lineageId, timezone: snapshot.timezone, status: 'candidate',
-        purpose, checksum, preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
+        purpose, checksum, ...(accountsEnabled ? { datasetVersion: snapshot.datasetVersion } : {}), preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
         migrationKey: hasLegacy ? snapshot.archive.migrationKey : null }
       if (guardLegacy) requireThat(legacyReader && canonical(existing) === canonical(snapshot.archive.source), 'LEGACY_DIVERGED')
       await tx.add('books', book)
@@ -102,23 +117,26 @@ export function createEngine(port, {
       await addRows(tx, 'balances', bookId, [...compiled.balances].map(([accountId, minor]) => ({ accountId, minor: exactBalance(minor) })))
       await addRows(tx, 'audit', bookId, compiled.audit)
       await addRows(tx, 'claims', bookId, compiled.claims)
+      if (accountsEnabled) for (const store of ACCOUNT_STORE_NAMES) await addRows(tx, store, bookId, compiled.extras[store])
       if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
       return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
     })
   }
 
   async function readSnapshot(bookId) {
-    return run(['control', 'books', 'audit', 'archives', 'journal', 'postings', 'accounts', 'claims', 'balances'], READ, async tx => {
+    return run(stores, READ, async tx => {
       const control = await readControl(tx)
       requireThat(!control.purge, 'PURGE_PENDING')
       const resolved = identifier(bookId ?? control.activeBookId)
       const book = await tx.get('books', resolved)
       requireThat(book && book.status !== 'candidate', 'BOOK_NOT_AVAILABLE')
       const audit = withoutBook(await tx.list('audit', [resolved]))
-      const snapshot = emptySnapshot(book.lineageId, book.timezone)
+      const snapshot = emptySnapshot(book.lineageId, book.timezone, book.datasetVersion ?? VERSIONS.dataset)
       snapshot.log = audit.map(({ command, clock }) => ({ command, clock }))
       snapshot.archive = (await tx.get('archives', [resolved, 'source']))?.value ?? null
-      return { snapshot, audit, book, events: withoutBook(await tx.list('journal', [resolved])),
+      const extras = accountsEnabled ? Object.fromEntries(await Promise.all(ACCOUNT_STORE_NAMES.map(async store =>
+        [store, withoutBook(await tx.list(store, [resolved]))]))) : {}
+      return { snapshot, audit, book, extras, events: withoutBook(await tx.list('journal', [resolved])),
         accounts: withoutBook(await tx.list('accounts', [resolved])), postings: withoutBook(await tx.list('postings', [resolved])),
         claims: withoutBook(await tx.list('claims', [resolved])), balances: withoutBook(await tx.list('balances', [resolved])) }
     })
@@ -138,6 +156,8 @@ export function createEngine(port, {
     matches(data.claims, sortedRecords(compiled.claims, row => canonical([row.type, row.key])))
     matches(data.balances, sortedRecords([...compiled.balances].map(([accountId, minor]) =>
       ({ accountId, minor: exactBalance(minor) })), row => row.accountId))
+    if (accountsEnabled) for (const store of ACCOUNT_STORE_NAMES) matches(data.extras[store],
+      sortedRecords(compiled.extras[store], row => row.id))
     return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
   }
 
@@ -165,20 +185,30 @@ export function createEngine(port, {
     })),
     async stageEmpty(bookId, timezone, expected) {
       const context = copyJSON(expected)
-      const snapshot = emptySnapshot(bookId, timezone)
+      const snapshot = emptySnapshot(bookId, timezone, accountsEnabled ? ACCOUNT_VERSIONS.dataset : VERSIONS.dataset)
       return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), context, 'empty')
     },
+    async stagePromotion(bookId, expected) {
+      requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
+      expected = copyJSON(expected)
+      const { snapshot } = await verifiedSnapshot(expected.activeBookId)
+      requireThat(snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+      snapshot.datasetVersion = ACCOUNT_VERSIONS.dataset
+      return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), expected, 'promotion')
+    },
     async previewRestore(raw) {
-      const expected = await run(['control', 'accounts', 'balances'], READ, async tx => {
+      const expected = await run(['control', 'accounts', 'balances', ...(accountsEnabled ? ['cardContracts'] : [])], READ, async tx => {
         const control = await readControl(tx)
         requireThat(!control.purge, 'PURGE_PENDING')
         const id = control.activeBookId
         const accounts = id ? await tx.list('accounts', [id]) : []
         const balances = id ? await tx.list('balances', [id]) : []
-        const before = position(accounts, new Map(balances.map(row => [row.accountId, integer(row.minor)])))
+        const before = position(accounts, new Map(balances.map(row => [row.accountId, integer(row.minor)])),
+          id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled } = await decodeBackup(raw, digest)
+      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest)
+      requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
         [field, (BigInt(amount) - BigInt(expected.totals[field])).toString()]))
@@ -220,7 +250,7 @@ export function createEngine(port, {
           await tx.put('books', { ...previous, status: 'retained' })
         }
         await tx.put('books', { ...book, status: 'active' })
-        const next = { ...current, activeBookId: bookId, generation: bump(current.generation), revision: bump(current.revision) }
+        const next = { ...current, activeBookId: bookId, ...(accountsEnabled ? { datasetVersion: book.datasetVersion ?? VERSIONS.dataset } : {}), generation: bump(current.generation), revision: bump(current.revision) }
         await tx.put('control', next)
         return next
       })
@@ -230,11 +260,11 @@ export function createEngine(port, {
       return { control, compatible }
     },
     inspectLegacy,
-    async dispatch(input, expected) {
+    async dispatch(input, expected, token) {
       const command = copyJSON(input)
       identifier(command.id)
       const context = copyJSON(expected)
-      const result = await run(STORE_NAMES, WRITE, async tx => {
+      const result = await run(stores, WRITE, async tx => {
         const control = await readControl(tx)
         requireThat(sameGeneration(context, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
         const id = control.activeBookId
@@ -255,15 +285,22 @@ export function createEngine(port, {
           return { ...existing.result, retry: true }
         }
         compare(context, control)
-        const change = await planCommand(book.meta, command, copyJSON(clock(book.timezone)), {
+        if (accountsEnabled) {
+          requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+          if (command.action === 'reconcile.record') {
+            requireThat(token === canonical([context, command.observation, command.evidence]), 'INVALID_RECONCILIATION_TOKEN')
+          }
+        }
+        const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
           timezone: book.timezone,
+          ...(accountsEnabled ? accountReader(tx, id) : {}),
           getEvent: key => tx.get('journal', [id, key], 'eventId'),
           getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key]))))
             .filter(Boolean).map(row => [row.id, row])),
           getBalances: async keys => new Map(await Promise.all(keys.map(async key =>
             [key, integer((await tx.get('balances', [id, key]))?.minor ?? '0')]))),
           getClaim, listEvents: () => tx.list('journal', [id])
-        })
+        }, true)
         if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
         await addRows(tx, 'journal', id, change.events)
         await addRows(tx, 'postings', id, postingRows(change.events))
@@ -275,6 +312,7 @@ export function createEngine(port, {
           if (['posted', 'refund-total'].includes(row.type)) await tx.put('claims', row)
           else await tx.add('claims', row)
         }
+        for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
         await tx.add('audit', { ...change.audit, bookId: id })
         await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
         const revision = bump(control.revision)
@@ -289,22 +327,87 @@ export function createEngine(port, {
       if (!result.retry) signal({ type: 'commit', revision: result.revision })
       return result
     },
+    async previewReconciliation(input) {
+      requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
+      const observation = copyJSON(input)
+      return run(['control', 'books', 'accounts', 'postings'], READ, async tx => {
+        const expected = await readControl(tx)
+        requireThat(expected.activeBookId && !expected.purge, 'NO_ACTIVE_BOOK')
+        const id = expected.activeBookId
+        const book = await tx.get('books', id)
+        requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+        const evidence = await reconciliationEvidence(book.meta, observation, {
+          ...accountReader(tx, id),
+          getAccounts: async ids => new Map(await Promise.all(ids.map(async key => [key, await tx.get('accounts', [id, key])])))
+        }, clock(book.timezone).today)
+        return { observation, evidence, expected, token: canonical([expected, observation, evidence]) }
+      })
+    },
+    async accountsView({ through, watermark } = {}) {
+      requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
+      if (through !== undefined) civilDate(through)
+      if (watermark !== undefined) requireThat(through && Number.isSafeInteger(watermark) && watermark >= 0, 'INVALID_WATERMARK')
+      return run(stores, READ, async tx => {
+        const control = await readControl(tx)
+        const id = control.activeBookId
+        requireThat(id && !control.purge, 'NO_ACTIVE_BOOK')
+        const book = await tx.get('books', id)
+        const date = clock(book.timezone)
+        const [accounts, profiles, cards, contracts, holds, reconciliations, balances] = await Promise.all(
+          ['accounts', ...ACCOUNT_STORE_NAMES, 'balances'].map(store => tx.list(store, [id]).then(withoutBook))
+        ).then(([a, p, c, i, h, r, b]) => [a, p, i, c, h, r, b])
+        const rows = await tx.list('postings', [id], 'accountDate')
+        const current = new Map(balances.map(row => [row.accountId, integer(row.minor)]))
+        const booked = through ? new Map() : current
+        if (through) for (const row of rows) {
+          if (row.date <= through && row.sequence <= (watermark ?? book.meta.events))
+            booked.set(row.accountId, (booked.get(row.accountId) ?? 0n) + integer(row.minor))
+        }
+        const money = accountId => current.get(accountId) ?? 0n
+        const reserved = predicate => holds.filter(predicate).reduce((sum, hold) => sum + pending(hold, date.timestamp), 0n)
+        const cash = accounts.filter(account => account.monetary).map(account => {
+          const profile = profiles.find(row => row.id === account.id) ?? null
+          const amount = money(account.id)
+          const committed = reserved(hold => hold.funding === account.id && contracts.some(c => c.id === hold.contractId && c.type !== 'credit'))
+          const access = profile?.terms.access
+          const overdraft = profile?.terms.overdraftMinor
+          const estimatedAvailable = access === 'available' ? amount - committed + integer(overdraft ?? '0') : null
+          return { ...account, profile, booked: (booked.get(account.id) ?? 0n).toString(), committed: committed.toString(),
+            overdraft: overdraft ?? null, estimatedAvailable: estimatedAvailable?.toString() ?? null,
+            accessibleOwn: access === 'available' ? positivePart(amount - committed).toString() : access === 'restricted' ? '0' : null }
+        })
+        const credit = contracts.map(contract => {
+          const value = money(contract.liability)
+          const committed = reserved(hold => hold.contractId === contract.id)
+          const due = positivePart(-value)
+          return { ...contract, due: due.toString(), credit: positivePart(value).toString(), committed: committed.toString(),
+            estimatedLimit: contract.limitMinor == null ? null : (integer(contract.limitMinor) - due - committed).toString() }
+        })
+        const verification = reconciliations.map(row => ({ ...row, superseded: rows.some(posting =>
+          posting.accountId === row.accountId && posting.date <= row.date && posting.sequence > row.evidence.throughSequence &&
+          (row.eventId === null || posting.sequence !== row.evidence.throughSequence + 1)) }))
+        return { control, throughSequence: Math.min(watermark ?? book.meta.events, book.meta.events), cash, contracts: credit, cards,
+          holds: holds.map(hold => ({ ...hold, effectiveState: ['open', 'partial'].includes(hold.state) &&
+            hold.expiresAt <= date.timestamp ? 'expired' : hold.state })), reconciliations: verification }
+      })
+    },
     async query({ through } = {}) {
       if (through !== undefined) civilDate(through)
-      return run(['control', 'books', 'accounts', 'journal', 'balances'], READ, async tx => {
+      return run(['control', 'books', 'accounts', 'journal', 'balances', ...(accountsEnabled ? ['cardContracts'] : [])], READ, async tx => {
         const control = await readControl(tx)
         requireThat(control.activeBookId && !control.purge, 'NO_ACTIVE_BOOK')
         const book = await tx.get('books', control.activeBookId)
         requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
         const accounts = await tx.list('accounts', [book.id])
+        const credit = accountsEnabled ? await creditAccounts(tx, book.id) : undefined
         let totals
         let eventCount = book.meta.events
         if (through === undefined) {
           const balances = await tx.list('balances', [book.id])
-          totals = position(accounts, new Map(balances.map(row => [row.accountId, integer(row.minor)])))
+          totals = position(accounts, new Map(balances.map(row => [row.accountId, integer(row.minor)])), credit)
         } else {
           const events = (await tx.list('journal', [book.id], 'date')).filter(event => event.date <= through)
-          totals = overview(accounts, events, through)
+          totals = accountsEnabled ? position(accounts, replay(events, through), credit) : overview(accounts, events, through)
           eventCount = events.length
         }
         return { totals: viewTotals(totals), eventCount, control, closed: book.meta.closed, diverged: book.diverged }
@@ -321,12 +424,12 @@ export function createEngine(port, {
     async discardCandidate(bookId, expected, checksum) {
       identifier(bookId)
       const context = copyJSON(expected)
-      const revision = await run(STORE_NAMES, WRITE, async tx => {
+      const revision = await run(stores, WRITE, async tx => {
         const control = await readControl(tx)
         compare(context, control)
         const book = await tx.get('books', bookId)
         requireThat(book?.status === 'candidate' && book.checksum === checksum, 'INVALID_CANDIDATE')
-        for (const store of BOOK_STORES) await tx.removePrefix(store, [bookId])
+        for (const store of bookStores) await tx.removePrefix(store, [bookId])
         await tx.remove('books', bookId)
         await tx.add('retired', { id: bookId })
         const revision = bump(control.revision)
@@ -354,7 +457,7 @@ export function createEngine(port, {
     },
     async continuePurge(purgeId, generation) {
       identifier(purgeId)
-      return run(STORE_NAMES, WRITE, async tx => {
+      return run(stores, WRITE, async tx => {
         const control = await readControl(tx)
         requireThat(control.purge === purgeId && control.generation === generation, 'STALE_PURGE')
         const [book] = await tx.list('books')
@@ -362,11 +465,11 @@ export function createEngine(port, {
           await tx.put('retired', { id: book.id, lineage: book.id === book.lineageId ||
             (await tx.get('retired', book.id))?.lineage === true })
           await tx.put('retired', { id: book.lineageId, lineage: true })
-          for (const store of BOOK_STORES) await tx.removePrefix(store, [book.id])
+          for (const store of bookStores) await tx.removePrefix(store, [book.id])
           await tx.remove('books', book.id)
           return { complete: false }
         }
-        for (const store of BOOK_STORES) requireThat((await tx.list(store)).length === 0, 'PURGE_RESIDUE')
+        for (const store of bookStores) requireThat((await tx.list(store)).length === 0, 'PURGE_RESIDUE')
         await tx.put('control', { ...control, purge: null, revision: bump(control.revision) })
         return { complete: true }
       })

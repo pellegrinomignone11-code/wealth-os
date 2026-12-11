@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createEngine } from '../application/engine.js'
+import { decodeBackup, encodeBackup } from '../application/snapshot.js'
+import { memoryStore } from '../persistence/memory.js'
+import { account, freshEngine } from '../qa/fixtures.js'
+import { clock, command, credit, date, instrument, movement, openAccount, seed, send } from './fixtures.js'
+
+async function fresh(port = memoryStore(), options = {}) {
+  const engine = createEngine(port, { accountsEnabled: true, clock, ...options })
+  await seed(engine)
+  return engine
+}
+const expense = (id, fields = {}) => movement(id, 'expense', { accountId: 'bank', categoryId: 'expense', minor: '1000', ...fields })
+const matchError = code => ({ code })
+
+async function reconcile(engine, id, fields = {}) {
+  const preview = await engine.previewReconciliation({ accountId: 'bank', date, minor: '5000', source: 'Estratto sintetico',
+    kind: 'statement-eod', ...fields })
+  return { preview, confirm: command(id, 'reconcile.record', { observation: preview.observation, evidence: preview.evidence,
+    decision: 'adjusted', effectiveDate: date, equityId: 'equity', reason: 'Saldo da estratto' }) }
+}
+
+test('AC01/02 aperture bilanciate, zero, race, CAS e retry', async () => {
+  const port = memoryStore()
+  const e = await fresh(port)
+  assert.equal((await e.query()).eventCount, 1)
+  const other = createEngine(port, { accountsEnabled: true, clock })
+  const expected = await e.context()
+  const draft = openAccount('wallet', 'cash', '3000')
+  const results = await Promise.allSettled([e.dispatch(draft, expected), other.dispatch({ ...draft, id: 'alternate' }, expected)])
+  assert.equal(results.filter(row => row.status === 'fulfilled').length, 1)
+  assert.equal(results.find(row => row.status === 'rejected').reason.code, 'STALE_CONTEXT')
+  assert.equal((await other.dispatch(draft, expected)).retry, true)
+  assert.equal((await e.verify()).totals.cash, '13000')
+})
+
+test('AC03/04/05/06 saldi derivati, spostamento, prepagata, fido e costi', async () => {
+  const e = await fresh()
+  await send(e, movement('transfer', 'transfer', { accountId: 'bank', to: 'saving', minor: '4000', feeMinor: '200', feeAccountId: 'expense' }))
+  await send(e, movement('topup', 'transfer', { accountId: 'bank', to: 'prepaid', minor: '3000' }))
+  await send(e, expense('purchase', { minor: '5800' }))
+  await send(e, command('terms', 'account.terms', { accountId: 'bank', terms: { access: 'available', overdraftMinor: '10000', fee: '0',
+    verifiedOn: date, source: 'Scheda sintetica' } }))
+  const view = await e.accountsView()
+  const bank = view.cash.find(a => a.id === 'bank')
+  assert.equal(bank.booked, '-3000')
+  assert.equal(bank.estimatedAvailable, '7000')
+  assert.equal(bank.accessibleOwn, '0')
+  assert.equal(bank.profile.terms.fee, '0')
+  assert.equal(bank.profile.terms.transferFee, undefined)
+  assert.equal(view.cash.find(a => a.id === 'prepaid').booked, '3000')
+  assert.deepEqual((await e.query()).totals, (await e.verify()).totals)
+  await assert.rejects(send(e, movement('self', 'transfer', { accountId: 'bank', to: 'bank', minor: '1' })), matchError('INVALID_TRANSFER'))
+})
+
+test('AC07/08 archivio, riattivazione e confini dei metadati', async () => {
+  const e = await fresh()
+  const archive = id => command('archive-' + id, 'account.state', { accountId: id, state: 'archived' })
+  await assert.rejects(send(e, archive('bank')), matchError('ACCOUNT_HAS_COMMITMENTS'))
+  await send(e, archive('saving'))
+  await assert.rejects(send(e, expense('archived-expense', { accountId: 'saving' })), matchError('ACCOUNT_NOT_AVAILABLE'))
+  await send(e, command('reactivate', 'account.state', { accountId: 'saving', state: 'active' }))
+  await send(e, expense('savings-expense', { accountId: 'saving' }))
+  await assert.rejects(send(e, { ...openAccount('invalid'), lastFour: '12345' }), matchError('INVALID_PARTIAL_IDENTIFIER'))
+  await assert.rejects(send(e, expense('note', { reason: 'CVV: test' })), matchError('SENSITIVE_TEXT'))
+  await assert.rejects(send(e, { ...openAccount('invalid-terms'), terms: { password: 'synthetic' } }), matchError('INVALID_RECORD'))
+})
+
+test('CC01/11 conto di debito condiviso e aggregazione hold', async () => {
+  const e = await fresh()
+  await send(e, command('contract-debit', 'card.contract', { contract: {
+    id: 'debit', label: 'Debito', type: 'debit', funding: 'bank', liability: null, limitMinor: null
+  }, openingMinor: '0' }))
+  for (const id of ['debit-a', 'debit-b']) {
+    await send(e, command('add-' + id, 'card.add', { instrument: instrument(id, 'debit') }))
+    await send(e, command('hold-' + id, 'hold.create', { cardId: id, minor: '100', expiresAt: '2026-06-03T10:00:00.000Z' }))
+  }
+  await send(e, expense('spesa-debito', { cardId: 'debit-a' }))
+  const view = await e.accountsView()
+  assert.equal(view.cash.find(a => a.id === 'bank').committed, '200')
+  assert.equal((await e.query()).totals.cash, '9000')
+  assert.equal((await e.query()).totals.expenses, '1000')
+})
+
+test('CC02/07/09/10 credito positivo, pagamento parziale, cambio conto e rimborso dopo sostituzione', async () => {
+  const e = await fresh()
+  await credit(e)
+  await send(e, expense('charge', { cardId: 'credit-card', minor: '5000' }))
+  await send(e, movement('pay-20', 'settlement', { contractId: 'credit', minor: '2000' }))
+  await send(e, command('funding', 'card.funding', { contractId: 'credit', funding: 'saving' }))
+  await send(e, movement('pay-30', 'settlement', { contractId: 'credit', minor: '3000' }))
+  await assert.rejects(send(e, movement('over', 'settlement', { contractId: 'credit', minor: '1' })), matchError('EXCESS_SETTLEMENT'))
+  await send(e, command('replace', 'card.replace', { cardId: 'credit-card', instrument: instrument('successor', 'credit', 'physical') }))
+  await send(e, movement('refund', 'refund', { originalId: 'charge', minor: '1200', categoryId: 'expense' }))
+  await assert.rejects(send(e, movement('refund-excess', 'refund', { originalId: 'charge', minor: '3801', categoryId: 'expense' })),
+    matchError('REFUND_EXCEEDS_ORIGINAL'))
+  assert.deepEqual((await e.query()).totals, { cash: '5000', assets: '6200', liabilities: '0', netWorth: '6200', expenses: '3800', income: '0' })
+  const restored = await decodeBackup(await e.exportBackup())
+  assert.equal(restored.compiled.totals.assets, 6200n)
+  assert.equal(restored.compiled.extras.cardContracts[0].funding, 'saving')
+  const view = await e.accountsView()
+  assert.equal(view.contracts[0].credit, '1200')
+  assert.equal(view.contracts[0].estimatedLimit, '100000')
+  const match = await e.previewReconciliation({ accountId: 'credit-debt', date, minor: '1200',
+    kind: 'statement-eod', source: 'Estratto sintetico' })
+  assert.equal(match.evidence.delta, '0')
+})
+
+test('CC03/04/05/06/08 hold con catture, release obsoleto, scadenza esatta e storno con dipendenza', async () => {
+  let instant = '2026-06-02T10:00:00.000Z'
+  const e = await fresh(memoryStore(), { clock: () => ({ ...clock(), timestamp: instant }) })
+  await credit(e)
+  await send(e, command('hold', 'hold.create', { cardId: 'credit-card', minor: '7000', expiresAt: '2026-06-02T11:00:00.000Z' }))
+  const expected = await e.context()
+  await e.dispatch(expense('capture', { cardId: 'credit-card', holdId: 'hold', minor: '5000' }), expected)
+  await assert.rejects(e.dispatch(command('release', 'hold.release', { holdId: 'hold' }), expected), matchError('STALE_CONTEXT'))
+  assert.equal((await e.accountsView()).contracts[0].committed, '2000')
+  instant = '2026-06-02T11:00:00.000Z'
+  assert.equal((await e.accountsView()).holds[0].effectiveState, 'expired')
+  await assert.rejects(send(e, expense('late', { cardId: 'credit-card', holdId: 'hold', minor: '1' })), matchError('HOLD_CONFIRMATION_REQUIRED'))
+  await send(e, expense('late', { cardId: 'credit-card', holdId: 'hold', minor: '1', confirmExcess: true, reason: 'Addebito arrivato dopo' }))
+  await assert.rejects(send(e, command('reverse-capture', 'money.reverse', { date, originalId: 'capture', reason: 'Correzione' })),
+    matchError('CORRECTION_REQUIRES_DOMAIN_WORKFLOW'))
+  assert.equal((await e.verify()).totals.expenses, '5001')
+})
+
+test('RC01/02/03/04/05/07: T14 nessuna preview mutante, conferma atomica e storico riproducibile', async () => {
+  const e = await fresh()
+  const expected = await e.context()
+  const { preview, confirm } = await reconcile(e, 't14')
+  assert.equal(preview.evidence.delta, '-5000')
+  assert.deepEqual(await e.context(), expected)
+  await assert.rejects(e.dispatch(confirm, expected, 'not-a-token'), matchError('INVALID_RECONCILIATION_TOKEN'))
+  await e.dispatch(confirm, expected, preview.token)
+  assert.equal((await e.dispatch(confirm, expected, preview.token)).retry, true)
+  assert.equal((await e.verify()).totals.expenses, '0')
+  const old = await e.accountsView({ through: date, watermark: preview.evidence.throughSequence })
+  assert.equal(old.cash.find(a => a.id === 'bank').booked, '10000')
+  const next = await reconcile(e, 'review', { minor: '3000' })
+  await send(e, expense('new-expense'))
+  await assert.rejects(e.dispatch(next.confirm, next.preview.expected, next.preview.token), matchError('STALE_CONTEXT'))
+  assert.equal((await e.accountsView()).reconciliations[0].superseded, true)
+  await assert.rejects(e.previewReconciliation({ ...preview.observation, kind: 'available' }), matchError('INVALID_OBSERVATION'))
+})
+
+test('RC06/08 periodo chiuso e abort dell’aggiornamento della riconciliazione', async () => {
+  let fail = false
+  const port = memoryStore({ beforeOperation: ({ name, action }) => {
+    if (fail && name === 'reconciliations' && action === 'put') throw new Error('injected')
+  } })
+  const e = await fresh(port, { clock: () => ({ today: '2026-07-02', timestamp: '2026-07-02T10:00:00.000Z' }) })
+  await send(e, command('close-june', 'close', { month: '2026-06', anomalies: [], reason: '' }))
+  const { preview, confirm } = await reconcile(e, 'closed-adjust')
+  await assert.rejects(e.dispatch(confirm, preview.expected, preview.token), matchError('PERIOD_CLOSED'))
+  fail = true
+  const open = { ...confirm, effectiveDate: '2026-07-02' }
+  await assert.rejects(e.dispatch(open, preview.expected, preview.token), /injected/)
+  fail = false
+  assert.deepEqual(await e.context(), preview.expected)
+  assert.equal((await e.verify()).totals.cash, '10000')
+  await e.dispatch(open, preview.expected, preview.token)
+  assert.equal((await e.verify()).totals.cash, '5000')
+})
+
+test('DB04/05/07 restauro V1, promozione, replay V2 e purge dei nuovi store', async () => {
+  const legacy = await freshEngine(memoryStore())
+  const raw = await legacy.exportBackup()
+  const engine = createEngine(memoryStore(), { accountsEnabled: true, clock })
+  const preview = await engine.previewRestore(raw)
+  const candidate = await engine.stageRestore({ raw, bookId: 'legacy', expected: preview.expected, confirmation: preview.confirmation })
+  await engine.activate(candidate.bookId, preview.expected, candidate.checksum)
+  await assert.rejects(send(engine, account('new-account', 'asset')), matchError('PROMOTION_REQUIRED'))
+  const expected = await engine.context()
+  const staged = await engine.stagePromotion('promoted', expected)
+  await engine.activate(staged.bookId, expected, staged.checksum)
+  await send(engine, command('profile', 'account.profile', { accountId: 'cash', type: 'current', terms: {} }))
+  const exported = await engine.exportBackup()
+  const decoded = await decodeBackup(exported)
+  assert.equal(decoded.snapshot.datasetVersion, 2)
+  decoded.snapshot.log.at(-1).command.accountId = 'absent'
+  await assert.rejects(decodeBackup(await encodeBackup(decoded.snapshot)), matchError('INVALID_ACCOUNT_PROFILE'))
+  const deleting = await engine.beginPurge(await engine.context(), 'PURGE', 'purge-v2')
+  while (!(await engine.continuePurge('purge-v2', deleting.generation)).complete) { /* resumable */ }
+  assert.equal((await engine.catalog()).books.length, 0)
+  const stale = await engine.previewRestore(exported)
+  await assert.rejects(engine.stageRestore({ bookId: 'old', raw: exported, expected: stale.expected, confirmation: stale.confirmation }),
+    matchError('RETIRED_BOOK'))
+})

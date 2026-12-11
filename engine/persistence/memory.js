@@ -1,5 +1,9 @@
 import { requireThat } from '../domain/money.js'
-import { STORES, STORE_NAMES } from './schema.js'
+import { ACCOUNT_STORES } from '../accounts/schema.js'
+import { STORES as CORE_STORES } from './schema.js'
+
+const STORES = { ...CORE_STORES, ...ACCOUNT_STORES }
+const STORE_NAMES = Object.keys(STORES)
 
 const valuesFor = (data, path) => Array.isArray(path) ? path.map(key => data[key]) : data[path]
 const id = value => JSON.stringify(value)

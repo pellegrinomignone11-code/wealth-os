@@ -1,5 +1,6 @@
 import { requireThat } from '../domain/money.js'
 import { VERSIONS } from '../versions.js'
+import { ACCOUNT_STORES, ACCOUNT_VERSIONS } from '../accounts/schema.js'
 import { STORES } from './schema.js'
 
 function storageError(error) {
@@ -19,19 +20,28 @@ function requestResult(request) {
   })
 }
 
-export function openIndexedDB({
+export function openAccountsIndexedDB(options = {}) {
+  return openDatabase({ ...options, version: ACCOUNT_VERSIONS.database }, ACCOUNT_VERSIONS.database, ACCOUNT_STORES)
+}
+
+export function openIndexedDB(options = {}) {
+  return openDatabase(options, VERSIONS.database, {})
+}
+
+function openDatabase({
   factory = globalThis.indexedDB, range = globalThis.IDBKeyRange,
   name = 'wealth-os-phase01', version = VERSIONS.database, storage = globalThis.navigator?.storage,
   onBlocked = () => {}, onVersionChange = () => {}
-} = {}) {
+} = {}, supportedVersion, extraStores) {
   requireThat(factory && range, 'INDEXEDDB_UNAVAILABLE')
   // Only versions known to this adapter are writable. Upgrade tests seed a separate older DB.
-  requireThat(version === VERSIONS.database, 'INCOMPATIBLE_DATABASE')
+  requireThat(version === supportedVersion, 'INCOMPATIBLE_DATABASE')
   const opening = factory.open(name, version)
   opening.onblocked = () => onBlocked({ name, version })
   opening.onupgradeneeded = () => {
     const db = opening.result
-    for (const [store, { key, indexes = [] }] of Object.entries(STORES)) {
+    for (const [store, { key, indexes = [] }] of Object.entries({ ...STORES, ...extraStores })) {
+      if (db.objectStoreNames.contains(store)) continue
       const objectStore = db.createObjectStore(store, { keyPath: key })
       for (const [index, path, unique] of indexes) objectStore.createIndex(index, path, { unique })
     }
