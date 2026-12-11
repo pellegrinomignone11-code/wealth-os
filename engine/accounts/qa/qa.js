@@ -71,11 +71,17 @@ async function refresh() {
 
 async function guarded(action) {
   if (busy || blocked) return
+  const navigation = [...document.querySelectorAll('[data-route]')]
   busy = true
   screen.setAttribute('aria-busy', 'true')
+  for (const control of navigation) control.disabled = true
   try { await action() }
   catch (error) { fail(error) }
-  finally { busy = false; screen.setAttribute('aria-busy', 'false') }
+  finally {
+    busy = false
+    screen.setAttribute('aria-busy', 'false')
+    for (const control of navigation) control.disabled = blocked
+  }
 }
 
 async function save(cmd, expected, token, next = route, id = detailId) {
