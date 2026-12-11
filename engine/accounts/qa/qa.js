@@ -1,3 +1,4 @@
+import { renderCertification } from './certification.js'
 import { deleteTrial, percentiles, runTrial } from '../engine/accounts/qa/performance.js'
 
 import { createEngine } from '../engine/application/engine.js'
@@ -336,16 +337,17 @@ function cardDetail(card) {
   heading(card.label, go('Gestisci carta', 'card-edit', card.id))
   screen.append(cardSurface(card, owner, funding, false))
   const details = [note((card.medium === 'physical' ? 'Fisica' : 'Virtuale') +
-    ' · ' + (expired ? 'Scaduta' : stateLabel[card.state]) + ' · ' + label(funding))]
+    ' · ' + (owner.operationalState === 'closed-unsettled' ? 'Chiusa · Da regolarizzare' : owner.state === 'closed' ? 'Chiusa' : expired ? 'Scaduta' : stateLabel[card.state]) + ' · ' + label(funding))]
   if (owner.type === 'credit') details.push(make('p', euro(owner.due), 'amount balance-amount'),
     named('Pagamenti in sospeso', euro(owner.committed)), moneyLine('Credito ancora utilizzabile (stima)', owner.estimatedLimit),
     ...(owner.credit !== '0' ? [named('Somma a tuo favore sulla carta', euro(owner.credit)), note('Questa somma non è disponibile sul conto bancario.')] : []))
   else details.push(make('p', euro(funding.booked), 'amount balance-amount'), named('Pagamenti in sospeso', euro(owner.committed)))
   panel(owner.type === 'credit' ? 'Importo da pagare' : 'Saldo del conto collegato', ...details)
-  panel(null, group(go('Registra spesa', 'expense', card.id, true),
-    ...(owner.type === 'credit' ? [go('Registra pagamento carta', 'settlement', card.id),
+  panel(null, group(...(owner.state !== 'closed' ? [go('Registra spesa', 'expense', card.id, true)] : []),
+    ...(owner.type === 'credit' ? [
+      ...(owner.state !== 'closed' || BigInt(owner.due) > 0n ? [go('Registra pagamento carta', 'settlement', card.id)] : []),
       go('Verifica saldo', 'reconcile', accountId)] : []),
-    ...(owner.type === 'prepaid' ? [go('Registra ricarica', 'topup', funding.id)] : []),
+    ...(owner.type === 'prepaid' && owner.state !== 'closed' ? [go('Registra ricarica', 'topup', funding.id)] : []),
     go('Pagamenti in sospeso', 'pending', card.id), go('Storico', 'history', accountId)))
 }
 function addCard(replacing) {
@@ -402,7 +404,7 @@ function manageCard(card) {
     ...(['active', 'suspended'].includes(card.state) ? [button(card.state === 'active' ? 'Sospendi carta' : 'Riattiva carta',
       () => void guarded(() => save(command('card.state', { cardId: card.id, state: card.state === 'active' ? 'suspended' : 'active' }),
         model.control, undefined, 'card', card.id)))] : [])))
-  if (owner.type === 'credit' && owner.state !== 'closed') {
+  if (owner.type === 'credit' && (owner.state !== 'closed' || BigInt(owner.due) > 0n)) {
     const form = formFor()
     field(form, 'funding', 'Conto usato per pagare la carta', { options: fundingOptions(), value: owner.funding })
     configureForm(form, 'Salva nuovo conto per i prossimi pagamenti', input => save(command('card.funding', {
@@ -787,7 +789,7 @@ function diagnostics() {
   panel('Versione', note('Commit ' + COMMIT), note(currentMode), note(connectionText()))
   if (!model && !catalog.control.purge) panel('Dati sintetici', loadSample())
   if (model || catalog.control.purge) panel('Dati sintetici', go('Copie di prova e ripristino', 'recovery'))
-  panel('Prestazioni', go('Prova tempi', 'performance'))
+  panel('Prestazioni', go('Prova tempi', 'performance'), go('Certificazione iPhone', 'certification'))
 }
 function future(name) {
   heading(name)
@@ -801,7 +803,7 @@ function show(next = route, id = detailId) {
   const sequence = ++viewSequence
   screen.replaceChildren()
   const activeSection = ['entry','expense','income','transfer','topup','capture','settlement'].includes(next) ? 'entry' :
-    ['settings','qa','recovery','performance'].includes(next) ? 'settings' : ['home','wealth'].includes(next) ? next : 'accounts'
+    ['settings','qa','recovery','performance','certification'].includes(next) ? 'settings' : ['home','wealth'].includes(next) ? next : 'accounts'
   for (const nav of document.querySelectorAll('.signature-nav button')) {
     if (nav.dataset.route === activeSection) nav.setAttribute('aria-current', 'page')
     else nav.removeAttribute('aria-current')
@@ -810,6 +812,11 @@ function show(next = route, id = detailId) {
   else if (next === 'qa') diagnostics()
   else if (next === 'home' || next === 'wealth') future(next === 'home' ? 'Home' : 'Patrimonio')
   else if (next === 'performance') performancePanel()
+  else if (next === 'certification') {
+    heading('Certificazione iPhone')
+    const container = panel(null, note('Usa esclusivamente dati sintetici nelle prove e nelle annotazioni.'))
+    void renderCertification(container, COMMIT).catch(fail)
+  }
   else if (!model) {
     if (catalog.control.purge) {
       recovery()

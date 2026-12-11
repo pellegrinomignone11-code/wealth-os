@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Build a static Cloudflare Pages ZIP. Requires Inkscape for the static PNG icons."""
 from pathlib import Path
+import datetime
 import hashlib
+import os
 import json
 import posixpath
 import re
@@ -20,7 +22,7 @@ if len(sys.argv) < 2 or OPTIONS - {'--phase02', '--test-directory'} or (TEST_DIR
 SCOPE = 'wealth-os/phase02' if PHASE02 else 'wealth-os/phase01'
 CACHE_PREFIX = 'wealth-v5-accounts-qa-' if PHASE02 else 'wealth-v5-core-qa-'
 RELEASE_SOURCE = ROOT / 'engine/accounts/qa' if PHASE02 else SOURCE
-RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js', 'signature.js'] if PHASE02 else [
+RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js', 'signature.js', 'certification.js'] if PHASE02 else [
     'index.html', 'qa.css', 'icon.svg', 'qa.js', 'cases.js'
 ]
 IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+\.js)['"]""")
@@ -71,9 +73,21 @@ fingerprints = {
 }
 worker = (SOURCE / 'worker.js').read_bytes()
 if PHASE02:
+    generated = datetime.datetime.fromtimestamp(
+        int(os.environ.get('SOURCE_DATE_EPOCH', datetime.datetime.now(datetime.timezone.utc).timestamp())),
+        datetime.timezone.utc).isoformat()
+    manifest_id = hashlib.sha256(json.dumps(fingerprints, sort_keys=True).encode()).hexdigest()
+    metadata = {'commit': commit, 'generatedAt': generated, 'assetManifestSha256': manifest_id}
     worker = (worker.replace(b'/wealth-os/phase01/', b'/wealth-os/phase02/')
               .replace(b'wealth-v5-core-qa-', CACHE_PREFIX.encode())
               .replace(b"postMessage('RC2')", b'postMessage(CACHE)'))
+
+    worker += (
+        '\nself.addEventListener("message", event => {\n'
+        '  if (event.data === "qa-build-info") event.ports[0]?.postMessage('
+        '{ ...' + json.dumps(metadata) + ', serviceWorker: CACHE })\n'
+        '})\n'
+    ).encode()
 
 cache_id = hashlib.sha256(json.dumps(fingerprints).encode() + b'\0' + worker).hexdigest()[:20]
 assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "{CACHE_PREFIX}{cache_id}"\n'
