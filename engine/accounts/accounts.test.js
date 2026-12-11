@@ -239,3 +239,39 @@ test('RC09: due spese uguali, suggerimenti, storno compensativo della correzione
   assert.equal(view.reconciliations[1].decision, 'reversed')
   assert.equal((await e.verify()).totals.cash, '8000')
 })
+
+test('CC13: pagamento eccedente già eseguito conserva il credito in backup/restore e nel saldo as-of', async () => {
+  const e = await fresh()
+  await credit(e)
+  await send(e, expense('credit-purchase', { cardId: 'credit-card', minor: '1000' }))
+  const excess = movement('payment', 'settlement', { contractId: 'credit', minor: '1300', date: '2026-06-02' })
+  await assert.rejects(send(e, excess), matchError('EXCESS_SETTLEMENT'))
+  await send(e, { ...excess, movement: { ...excess.movement, confirmExcess: true, reason: 'Pagamento già avvenuto' } })
+  const before = await e.query({ through: date })
+  const after = await e.query()
+  assert.equal(before.totals.liabilities, '1000')
+  assert.deepEqual(after.totals, { cash: '8700', assets: '9000', liabilities: '0', netWorth: '9000', expenses: '1000', income: '0' })
+  const raw = await e.exportBackup()
+  const preview = await e.previewRestore(raw)
+  const staged = await e.stageRestore({ raw, bookId: 'excess-copy', expected: preview.expected, confirmation: preview.confirmation })
+  await e.activate(staged.bookId, preview.expected, staged.checksum)
+  const view = await e.accountsView()
+  assert.equal(view.contracts[0].credit, '300')
+  assert.equal(view.contracts[0].estimatedLimit, '100000')
+  const observed = await e.previewReconciliation({ accountId: 'credit-debt', date: '2026-06-02', minor: '300',
+    source: 'Estratto di prova', kind: 'statement-eod' })
+  assert.equal(observed.evidence.delta, '0')
+})
+
+test('RC04: verifica quadrata e discrepanza lasciata aperta conservano i saldi', async () => {
+  const e = await fresh()
+  const baseline = (await e.query()).totals
+  const aligned = await reconcile(e, 'matched', { minor: '10000' })
+  const cmd = { ...aligned.confirm, decision: 'matched', reason: '' }
+  await e.dispatch(cmd, aligned.preview.expected, reconciliationToken(aligned.preview.expected, cmd))
+  const different = await reconcile(e, 'review')
+  const review = { ...different.confirm, decision: 'review', reason: '' }
+  await e.dispatch(review, different.preview.expected, reconciliationToken(different.preview.expected, review))
+  assert.deepEqual((await e.verify()).totals, baseline)
+  assert.deepEqual((await e.accountsView()).reconciliations.map(row => row.decision), ['matched', 'review'])
+})
