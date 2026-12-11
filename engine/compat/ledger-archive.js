@@ -13,6 +13,8 @@ import { verifyLedger } from './kernel.js'
 
 export const ARCHIVE_FORMAT = 'wealth-os.ledger-archive'
 export const ARCHIVE_VERSION = 1
+// Datasets whose journal this prototype can stage. A newer dataset is refused before anything is written.
+export const KNOWN_DATASETS = Object.freeze([1, 2])
 const PAYLOAD_FIELDS = ['datasetVersion', 'lineageId', 'timezone', 'producer', 'meta', 'accounts', 'events', 'audit',
   'claims', 'extras', 'archive', 'totals']
 const strip = rows => rows.map(({ bookId, ...row }) => row)
@@ -46,6 +48,17 @@ export async function exportArchive(port, { bookId, producer = 'prototype', dige
     checksum: await digest(body), payload: JSON.parse(body) })
 }
 
+// Builds the same archive from a compiled snapshot (no storage). Used by benchmarks and, after approval, by migration tools.
+export async function archiveFromCompiled(snapshot, compiled, { producer = 'prototype', digest = sha256 } = {}) {
+  const payload = { datasetVersion: snapshot.datasetVersion, lineageId: snapshot.lineageId, timezone: snapshot.timezone, producer,
+    meta: compiled.meta, accounts: byId(compiled.accounts), events: compiled.events, audit: compiled.audit,
+    claims: byClaim(compiled.claims), extras: Object.fromEntries(ACCOUNT_STORE_NAMES.map(store => [store, byId(compiled.extras[store] ?? [])])),
+    archive: snapshot.archive }
+  payload.totals = verifyLedger(payload).totals
+  const body = canonical(copyJSON(payload))
+  return canonical({ format: ARCHIVE_FORMAT, formatVersion: ARCHIVE_VERSION, algorithm: 'SHA-256', checksum: await digest(body), payload: JSON.parse(body) })
+}
+
 export function isArchive(raw) {
   try { return JSON.parse(raw)?.format === ARCHIVE_FORMAT } catch { return false }
 }
@@ -57,10 +70,19 @@ export async function decodeArchive(raw, digest = sha256) {
   try { envelope = JSON.parse(raw) } catch { requireThat(false, 'INVALID_JSON') }
   requireThat(envelope && envelope.format === ARCHIVE_FORMAT && envelope.algorithm === 'SHA-256', 'INCOMPATIBLE_BACKUP')
   requireThat(Number.isSafeInteger(envelope.formatVersion) && envelope.formatVersion <= ARCHIVE_VERSION, 'BACKUP_FROM_NEWER_RELEASE')
-  requireThat(typeof envelope.checksum === 'string' && envelope.checksum === await digest(canonical(envelope.payload)), 'CHECKSUM_MISMATCH')
-  requireThat(raw.trim() === canonical(envelope), 'NON_CANONICAL_BACKUP')
-  const payload = copyJSON(envelope.payload)
+  // One serialization only: in canonical form the payload is the tail of the envelope ("payload" sorts last).
+  const text = raw.trim()
+  const head = canonical({ ...envelope, payload: null })
+  let canonicalForm = false
+  try { canonicalForm = text.startsWith(head.slice(0, -5)) && text === head.slice(0, -5) + canonical(envelope.payload) + '}' } catch (error) {
+    if (error.code) throw error
+  }
+  const body = text.slice(head.length - 5, -1)
+  requireThat(canonicalForm, 'NON_CANONICAL_BACKUP')
+  requireThat(typeof envelope.checksum === 'string' && envelope.checksum === await digest(body), 'CHECKSUM_MISMATCH')
+  const payload = envelope.payload // fresh objects from JSON.parse: no further copy needed
   requireThat(Object.keys(payload).every(key => PAYLOAD_FIELDS.includes(key)) && PAYLOAD_FIELDS.every(key => key in payload), 'INVALID_RECORD')
+  requireThat(KNOWN_DATASETS.includes(payload.datasetVersion), 'BACKUP_FROM_NEWER_RELEASE')
   const { balances, rows, totals } = verifyLedger(payload)
   requireThat(canonical(totals) === canonical(payload.totals), 'ARCHIVE_TOTALS_MISMATCH')
   return { payload, checksum: envelope.checksum, balances, rows, totals }
@@ -95,4 +117,26 @@ export async function stageArchive(port, { bookId, raw, expected, digest = sha25
     if (payload.archive !== null) await tx.add('archives', { bookId, id: 'source', value: payload.archive })
     return { bookId, checksum, totals: payload.totals }
   })
+}
+
+// D22 — optional legacy export during the transition. The legacy file is the command log; it is produced only if the
+// release that reads legacy files (the frozen decoder) rebuilds EXACTLY the archived book from it. Otherwise it refuses
+// with LEGACY_EXPORT_LOSSY and names what would differ: never a silently incomplete conversion.
+export async function exportLegacyIfLossless(raw, { decoder, digest = sha256 } = {}) {
+  const { payload } = await decodeArchive(raw, digest)
+  const legacy = decoder ?? await import('./frozen/r245bf7e/engine/application/snapshot.js')
+  const snapshot = { datasetVersion: payload.datasetVersion, metricsVersion: 1, lineageId: payload.lineageId,
+    timezone: payload.timezone, archive: payload.archive, log: payload.audit.map(({ command, clock }) => ({ command, clock })) }
+  let compiled
+  try { compiled = await legacy.compileSnapshot(copyJSON(snapshot)) } catch (error) {
+    throw Object.assign(new Error('LEGACY_EXPORT_LOSSY'), { code: 'LEGACY_EXPORT_LOSSY', differences: ['replay: ' + (error.code ?? error.message)] })
+  }
+  const same = (a, b) => canonical(a) === canonical(b)
+  const differences = Object.entries({
+    meta: same(compiled.meta, payload.meta), events: same(compiled.events, payload.events), audit: same(compiled.audit, payload.audit),
+    accounts: same(byId(compiled.accounts), payload.accounts), claims: same(byClaim(compiled.claims), payload.claims),
+    extras: Object.keys(payload.extras).every(store => same(byId(compiled.extras[store] ?? []), payload.extras[store]))
+  }).filter(([, equal]) => !equal).map(([part]) => part)
+  if (differences.length) throw Object.assign(new Error('LEGACY_EXPORT_LOSSY'), { code: 'LEGACY_EXPORT_LOSSY', differences })
+  return legacy.encodeBackup(snapshot, digest)
 }

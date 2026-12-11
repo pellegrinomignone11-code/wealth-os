@@ -1,7 +1,16 @@
 # ADR-001 — Backup indipendente dal planner
 
-Stato: **proposta, prototipo funzionante, in attesa di approvazione del Product Owner**.
+Stato: **direzione approvata (D19–D22, 11 dicembre 2026); integrazione subordinata alla revisione indipendente di Codex e ai test di compatibilità**.
 Baseline: `245bf7e`. Mandato 001, Workstream A.
+
+## Decisioni del Product Owner
+
+| ID | Decisione |
+|---|---|
+| D19 | Architettura ibrida approvata come direzione. Il verificatore controlla quadratura, coerenza semantica, integrità referenziale, identità, sequenze, audit trail e compatibilità delle operazioni successive. |
+| D20 | Raccolta permanente di backup sintetici con checksum e risultati attesi. Decoder legacy isolati, documentati, versionati e coperti da regressioni; il congelamento non impedisce correzioni di sicurezza. |
+| D21 | Un solo file di backup principale nell'uso ordinario. Nessuna doppia esportazione obbligatoria. |
+| D22 | Esportazione legacy opzionale durante la transizione, solo se senza perdita; altrimenti rifiuto esplicito. Nessuna conversione silenziosamente incompleta. |
 
 ## Decisione richiesta
 
@@ -29,9 +38,9 @@ Risultato con la copia modificata: il backup `dataset2` viene rifiutato con `SEN
 | Correzioni future del planner | Ogni versione resta per sempre nel bundle | Nessun vincolo | Nessun vincolo per i nuovi backup |
 | Verifica al ripristino | Replay completo con regole d'epoca | Invarianti strutturali | Invarianti strutturali; replay solo per legacy |
 | Codice da mantenere | Cresce a ogni release | Kernel stabile | Kernel stabile + 1 copia congelata per release legacy |
-| Dimensione backup (10.000 eventi) | 3,3 MB | 7,4 MB | 7,4 MB |
-| Export (10.000 eventi, Node) | 1.300 ms | 690 ms | 690 ms |
-| Decodifica (10.000 eventi, Node) | 587 ms | 696 ms | 696 ms |
+| Dimensione backup (50.000 eventi) | 15,6 MB | 35,8 MB | 35,8 MB |
+| Decodifica e verifica (50.000 eventi, Node) | 2.332 ms | 1.482 ms | 1.482 ms |
+| Picco di memoria in decodifica (50.000 eventi, Node) | 180 MB | 270 MB | 270 MB |
 
 Il formato a eventi da solo non basta, perché i backup v1/v2 già esportati devono restare leggibili. I planner versionati da soli costringono a conservare e caricare ogni versione del planner per sempre. L'ibrido limita i decoder congelati alle sole release che hanno prodotto backup a comandi: dopo l'adozione non ne nascono altri.
 
@@ -43,7 +52,20 @@ Il formato a eventi da solo non basta, perché i backup v1/v2 già esportati dev
 | `engine/compat/ledger-archive.js` | `exportArchive`, `decodeArchive`, `stageArchive`. Lo staging scrive le stesse righe dello staging del motore, così `activate()` e i comandi successivi funzionano invariati. |
 | `engine/compat/frozen/r245bf7e/` | Copia byte per byte dei 22 moduli raggiunti da `decodeBackup`, con SHA-256 per file. Generata da `scripts/freeze-planner.mjs`. |
 | `engine/compat/corpus/` | Raccolta permanente: 2 backup generati che coprono ogni famiglia di comandi (D16 e D17 inclusi) e 4 backup sintetici di Codex (Phase 01, migrazione V4.2, 1.000 eventi v1 e v2). Manifest con SHA-256 e totali attesi. |
-| `engine/compat/compat.test.js` | A1 corpus immutabile · A2 riproduzione · A3 decoder congelato · A4 archivio sotto planner modificato · A5 nuovi comandi dopo il ripristino · A6 manomissione, troncamento, riferimenti rotti, squadrature. |
+| `engine/compat/compat.test.js` | A1 corpus immutabile · A2 riproduzione · A3 decoder congelato · A4 archivio sotto planner modificato · A5 nuovi comandi dopo il ripristino · A6 manomissione e troncamento · A7–A8 export legacy senza perdita (D22) · A9 incoerenze semantiche · A10 ripristino interrotto · A11 archivi ostili. |
+| `engine/compat/benchmark.mjs` | Tempi e picco di memoria a 1.000, 10.000 e 50.000 eventi. |
+
+### Cosa verifica il kernel
+
+- **Struttura:** limiti di dimensione, sequenze contigue di eventi e audit, identificativi unici, quadratura e righe non nulle, conti esistenti e aperti alla data, contatori di `meta`.
+- **Audit trail:** ogni evento appartiene a un solo comando, compare nel suo risultato, ha l'orario di creazione del comando e un ordine coerente con l'audit.
+- **Semantica:** storni speculari e unici, mai di uno storno; rimborsi collegati a una spesa e mai oltre l'originale; un'apertura per conto alla sua data; preautorizzazioni con importi e stato coerenti; riconciliazioni con l'evento del tipo giusto.
+- **Claim usati dai comandi successivi:** comandi, storni, rimborsi, aperture, conti movimentati, carte. Se un claim mancasse, un comando futuro potrebbe accettare un doppio storno o un rimborso eccessivo.
+- **Totali:** ricalcolati e confrontati con quelli dichiarati.
+
+### Esportazione legacy opzionale (D22)
+
+`exportLegacyIfLossless` ricostruisce il log dei comandi dall'audit e lo fa rileggere al decoder congelato. Il file viene prodotto solo se il libro ricostruito è identico all'archivio; per i 6 membri del corpus coincide byte per byte con il backup originale (A7). Se un comando non è rappresentabile nel formato precedente il risultato è `LEGACY_EXPORT_LOSSY` con l'elenco delle differenze (A8).
 
 A4 verifica, per ogni membro della raccolta, che journal, audit, claim, posting e saldi ripristinati dall'archivio siano **identici byte per byte** a quelli del ripristino legacy, e che l'archivio riesportato sia identico all'originale.
 
@@ -64,8 +86,9 @@ A4 verifica, per ogni membro della raccolta, che journal, audit, claim, posting 
 ## Limiti e rischi residui
 
 - Il kernel garantisce coerenza strutturale, non la correttezza di business di ogni evento: un archivio costruito a mano, coerente e con checksum ricalcolato, viene accettato. Con la cifratura autenticata (Workstream E) un archivio alterato senza passphrase non supera la verifica.
-- Archivio circa 2,3 volte più grande del log di comandi. A 50.000 eventi si stimano ~37 MB contro 16 MB: entro il limite di 192 MB, ma da misurare su iPhone. Si possono omettere campi ridondanti in una versione successiva.
-- Le misure sono in Node con l'adattatore in memoria; non sostituiscono le misure su IndexedDB e iPhone.
+- Archivio circa 2,3 volte più grande del log di comandi e picco di memoria in decodifica più alto del 50% a 50.000 eventi. Entro il limite di 192 MB per file, ma da misurare su iPhone. Riduzione possibile in una versione successiva del formato omettendo campi ridondanti (`createdAt`, `commandId`, `result`), da valutare con la revisione.
+- Le misure sono in Node senza storage; staging su IndexedDB e misure su iPhone sono ancora da eseguire.
+- La compatibilità con il backup cifrato è progettata (l'archivio cifrato è un involucro attorno allo stesso testo canonico) e sarà provata nella PR del Workstream E.
 - `stageArchive` duplica lo staging del motore solo nel prototipo (punto 1 dell'integrazione).
 
 ## Riproduzione

@@ -11,10 +11,17 @@ const fail = (code, detail) => requireThat(false, code, `${code}: ${detail}`)
 const check = (condition, code, detail) => { if (!condition) fail(code, detail) }
 const id = (value, where) => { check(typeof value === 'string' && ID.test(value), 'KERNEL_ID', where); return value }
 const list = (value, where) => { check(Array.isArray(value), 'KERNEL_SHAPE', where); return value }
+// Hard ceilings against oversized or hostile archives (the engine's own limits; the byte limit is checked earlier).
+export const LIMITS = Object.freeze({ accounts: 1000, events: 200_000, commands: 220_000, postingsPerEvent: 1000,
+  claims: 1_200_000, rowsPerProjection: 100_000 })
 
 // Returns the derived state (balances, posting rows, totals) or throws a KERNEL_* error naming the first violation.
 export function verifyLedger({ meta, accounts, events, audit, claims, extras }) {
   check(meta && typeof meta === 'object', 'KERNEL_SHAPE', 'meta')
+  check(list(accounts, 'accounts').length <= LIMITS.accounts && list(events, 'events').length <= LIMITS.events &&
+    list(audit, 'audit').length <= LIMITS.commands && list(claims, 'claims').length <= LIMITS.claims &&
+    Object.values(extras ?? {}).every(rows => list(rows, 'projection').length <= LIMITS.rowsPerProjection) &&
+    events.every(event => Array.isArray(event?.postings) && event.postings.length <= LIMITS.postingsPerEvent), 'KERNEL_LIMIT', 'size')
   const byAccount = new Map()
   for (const account of list(accounts, 'accounts')) {
     id(account.id, 'account id')
@@ -116,8 +123,93 @@ export function verifyLedger({ meta, accounts, events, audit, claims, extras }) 
   for (const row of rowsOf('reconciliations')) check(byAccount.has(row.accountId) &&
     (row.eventId === null || byEvent.has(row.eventId)), 'KERNEL_REFERENCE', 'reconciliation ' + row.id)
 
+  verifySemantics({ meta, byAccount, byEvent, events, audit, claims, contracts, cards, holds: rowsOf('holds'),
+    reconciliations: rowsOf('reconciliations'), balances })
   return { balances, rows, totals: totals(accounts, balances, new Set([...contracts.values()].map(c => c.liability).filter(Boolean))) }
 }
+
+// Semantic coherence (D19): identities, audit trail, and the claims that later commands rely on.
+// These rules describe what the journal MEANS, not how a command was validated, so they are stable across planners.
+function verifySemantics({ byAccount, byEvent, events, audit, claims, contracts, cards, holds, reconciliations, balances }) {
+  // Audit ↔ journal identity: every event belongs to exactly one command and is listed in that command's result.
+  const byCommand = new Map()
+  for (const event of events) byCommand.set(event.commandId, [...(byCommand.get(event.commandId) ?? []), event])
+  let lastSequence = 0
+  for (const entry of audit) {
+    const own = byCommand.get(entry.command.id) ?? []
+    const listed = entry.result?.eventIds ?? []
+    check(canonicalList(own.map(e => e.id)) === canonicalList(listed), 'KERNEL_AUDIT', 'events of command ' + entry.command.id)
+    for (const event of own) {
+      check(event.createdAt === entry.clock.timestamp, 'KERNEL_AUDIT', 'creation time of ' + event.id)
+      check(event.sequence > lastSequence, 'KERNEL_AUDIT', 'order of ' + event.id)
+      lastSequence = event.sequence
+    }
+    if (own.length && entry.result?.throughSequence !== undefined) check(entry.result.throughSequence === lastSequence,
+      'KERNEL_AUDIT', 'throughSequence of ' + entry.command.id)
+  }
+  const claimOf = (type, key) => claims.find(c => c.type === type && c.key === key)
+
+  // Reversals: one per original, never of a reversal, mirrored by exactly the reversal claims.
+  const reversals = new Map()
+  for (const event of events.filter(e => e.kind === 'reversal')) {
+    check(!reversals.has(event.originalId), 'KERNEL_SEMANTIC', 'second reversal of ' + event.originalId)
+    check(byEvent.get(event.originalId).kind !== 'reversal', 'KERNEL_SEMANTIC', 'reversal of a reversal ' + event.id)
+    reversals.set(event.originalId, event.id)
+  }
+  const reversalClaims = claims.filter(c => c.type === 'reversal')
+  check(reversalClaims.length === reversals.size && reversalClaims.every(c => reversals.get(c.key) === c.value),
+    'KERNEL_SEMANTIC', 'reversal claims')
+
+  // Refunds: linked to an expense or card purchase, never above the original per expense account; claims agree.
+  const refunded = new Map()
+  for (const event of events.filter(e => e.kind === 'refund')) {
+    const original = byEvent.get(event.originalId)
+    check(['expense', 'cardPurchase'].includes(original.kind) && original.date <= event.date, 'KERNEL_SEMANTIC', 'refund ' + event.id)
+    const totals = refunded.get(original.id) ?? {}
+    for (const line of event.postings.filter(l => byAccount.get(l.accountId).class === 'expense')) {
+      const capacity = original.postings.filter(l => l.accountId === line.accountId).reduce((s, l) => s + integer(l.minor), 0n)
+      const next = integer(totals[line.accountId] ?? '0') - integer(line.minor)
+      check(next <= capacity, 'KERNEL_SEMANTIC', 'refund above original ' + event.id)
+      totals[line.accountId] = next.toString()
+    }
+    refunded.set(original.id, totals)
+  }
+  for (const [originalId, totals] of refunded) check(canonicalList(Object.entries(totals)) ===
+    canonicalList(Object.entries(claimOf('refund-total', originalId)?.value ?? {})), 'KERNEL_SEMANTIC', 'refund claim ' + originalId)
+  check(claims.filter(c => c.type === 'refund-total').every(c => refunded.has(c.key)), 'KERNEL_SEMANTIC', 'orphan refund claim')
+
+  // Openings: at most one per account, on its opening date, mirrored by the opening claim.
+  const openings = new Map()
+  for (const event of events.filter(e => e.kind === 'opening')) {
+    const target = event.postings.find(l => byAccount.get(l.accountId).class !== 'equity').accountId
+    check(!openings.has(target) && byAccount.get(target).openingDate === event.date, 'KERNEL_SEMANTIC', 'opening ' + event.id)
+    openings.set(target, event.id)
+    check(claimOf('opening', target)?.value === event.id, 'KERNEL_SEMANTIC', 'opening claim ' + target)
+  }
+  // Every account that carries a posting is marked as posted (later openings rely on it).
+  for (const accountId of balances.keys()) check(claimOf('posted', accountId), 'KERNEL_SEMANTIC', 'posted claim ' + accountId)
+
+  // Cards, holds and reconciliations.
+  for (const claim of claims.filter(c => c.type === 'contract-liability')) check(contracts.get(claim.value)?.liability === claim.key,
+    'KERNEL_SEMANTIC', 'contract liability claim ' + claim.key)
+  for (const claim of claims.filter(c => c.type === 'card-event')) check(contracts.has(claim.value?.contractId) &&
+    (!claim.value.cardId || cards.has(claim.value.cardId)), 'KERNEL_SEMANTIC', 'card event ' + claim.key)
+  for (const hold of holds) {
+    const amount = integer(hold.amount), remaining = integer(hold.remaining)
+    check(amount > 0n && remaining >= 0n && remaining <= amount, 'KERNEL_SEMANTIC', 'hold amounts ' + hold.id)
+    check(({ open: remaining === amount, partial: remaining > 0n && remaining < amount, captured: remaining === 0n,
+      released: remaining === 0n })[hold.state] === true, 'KERNEL_SEMANTIC', 'hold state ' + hold.id)
+  }
+  const reconciliationIds = new Set(reconciliations.map(r => r.id))
+  for (const row of reconciliations) {
+    const expected = { matched: null, review: null, adjusted: 'adjustment', reversed: 'reversal' }[row.decision]
+    check(expected !== undefined, 'KERNEL_SEMANTIC', 'reconciliation decision ' + row.id)
+    check(expected === null ? row.eventId === null : byEvent.get(row.eventId)?.kind === expected, 'KERNEL_SEMANTIC', 'reconciliation event ' + row.id)
+    if (row.decision === 'reversed') check(reconciliationIds.has(row.originalId), 'KERNEL_SEMANTIC', 'reversed reconciliation ' + row.id)
+  }
+}
+
+const canonicalList = list => JSON.stringify([...list].map(x => JSON.stringify(x)).sort())
 
 // Same definitions as the engine's position(): kept here so that a later metric change cannot alter archive checks.
 export function totals(accounts, balances, cardLiabilities) {

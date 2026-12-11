@@ -12,7 +12,8 @@ import { decodeBackup } from '../application/snapshot.js'
 import { canonical } from '../application/canonical.js'
 import { memoryStore } from '../persistence/memory.js'
 import { clock as accountsClock, movement } from '../accounts/fixtures.js'
-import { decodeArchive, exportArchive, stageArchive } from './ledger-archive.js'
+import { decodeArchive, exportArchive, exportLegacyIfLossless, stageArchive } from './ledger-archive.js'
+import { sha256 } from '../application/canonical.js'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const corpusDir = join(root, 'engine/compat/corpus')
@@ -145,3 +146,81 @@ test('A6 archive integrity: tampering, truncation, broken references and imbalan
   assert.equal((await e.catalog()).books.length, 1)
 })
 const ARCHIVE_FORMAT_RE = 'wealth-os.ledger-archive'
+
+async function archiveOf(file) {
+  const { port } = await restoreLegacy(createEngine, read(file), 'legacy')
+  return { port, raw: await exportArchive(port) }
+}
+async function reseal(raw, change) {
+  const envelope = JSON.parse(raw)
+  const payload = structuredClone(envelope.payload)
+  change(payload)
+  return canonical({ ...envelope, payload, checksum: await sha256(canonical(payload)) })
+}
+const accountsFile = () => manifest.members.find(m => m.file.endsWith('dataset2-accounts.backup.json')).file
+
+test('A7 D22: optional legacy export reproduces every released backup byte for byte', async () => {
+  for (const member of manifest.members) {
+    const { raw } = await archiveOf(member.file)
+    assert.equal(await exportLegacyIfLossless(raw), read(member.file), member.file)
+  }
+})
+
+test('A8 D22: a book the legacy release cannot rebuild exactly is refused, never converted partially', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  const future = await reseal(raw, p => {
+    const sequence = p.audit.length + 1
+    p.audit.push({ sequence, command: { id: 'future-command', action: 'budget.allocate', amount: '100' },
+      clock: p.audit.at(-1).clock, result: { id: 'future-command' } })
+    p.claims.push({ type: 'command', key: 'future-command', value: sequence })
+    p.claims.sort((a, b) => canonical([a.type, a.key]) < canonical([b.type, b.key]) ? -1 : 1)
+    p.meta = { ...p.meta, entries: sequence }
+  })
+  await decodeArchive(future) // structurally valid for the kernel: unknown commands are allowed forward
+  await assert.rejects(exportLegacyIfLossless(future), error => error.code === 'LEGACY_EXPORT_LOSSY' &&
+    error.differences.some(d => d.includes('INVALID_COMMAND')))
+})
+
+test('A9 semantic coherence: structurally balanced but meaningless archives are rejected', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  const cases = {
+    'event listed by no command': p => { p.events.at(-1).commandId = p.audit[0].command.id },
+    'double reversal claim': p => { p.claims.find(c => c.type === 'reversal').value = p.events[1].id },
+    'refund above original': p => { const r = p.events.find(e => e.kind === 'refund'); r.postings.forEach(l => { l.minor = String(BigInt(l.minor) * 4n) }) },
+    'hold remaining above amount': p => { p.extras.holds[0].remaining = '999999' },
+    'open hold already captured': p => { const h = p.extras.holds.find(x => x.state === 'open'); h.remaining = '1' },
+    'reconciliation pointing at an expense': p => { p.extras.reconciliations.find(r => r.eventId).eventId = 'coffee' },
+    'creation time rewritten': p => { p.events[4].createdAt = '2030-01-01T00:00:00.000Z' },
+    'unknown dataset': p => { p.datasetVersion = 7 }
+  }
+  for (const [name, change] of Object.entries(cases)) {
+    await assert.rejects(decodeArchive(await reseal(raw, change)), error => /^(KERNEL_|ARCHIVE_|BACKUP_FROM_NEWER)/.test(error.code), name)
+  }
+})
+
+test('A10 interrupted restore: a failure in the middle of staging leaves no candidate and the active book intact', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  let writes = 0
+  const port = memoryStore({ beforeOperation: ({ action }) => { if (action === 'add' && ++writes === 400) throw Object.assign(new Error('ABORTED'), { code: 'ABORTED' }) } })
+  const e = createEngine(port, { accountsEnabled: true, clock: accountsClock })
+  const expected = await e.context()
+  const first = await stageArchive(port, { bookId: 'first', raw, expected })
+  await e.activate('first', expected, first.checksum)
+  const before = { query: await e.query(), catalog: await e.catalog() }
+  await assert.rejects(stageArchive(port, { bookId: 'second', raw, expected: await e.context() }), { code: 'ABORTED' })
+  assert.deepEqual(await e.query(), before.query)
+  assert.deepEqual(await e.catalog(), before.catalog)
+  // The same file can then be staged again from a clean state.
+  writes = -1e9
+  const retry = await stageArchive(port, { bookId: 'second', raw, expected: await e.context() })
+  assert.equal(retry.checksum, first.checksum)
+})
+
+test('A11 hostile archives: oversized collections are refused before staging', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  const many = await reseal(raw, p => { p.extras.holds = Array.from({ length: 100_001 }, (_, i) => ({ ...p.extras.holds[0], id: 'h' + i })) })
+  await assert.rejects(decodeArchive(many), { code: 'KERNEL_LIMIT' })
+  await assert.rejects(decodeArchive('x'.repeat(192 * 1024 * 1024 + 1)), { code: 'BACKUP_SIZE' })
+  const deep = JSON.parse(raw); let node = deep.payload.meta; for (let i = 0; i < 120; i++) node = node.nested = {}
+  await assert.rejects(decodeArchive(JSON.stringify(deep)), { code: 'DOCUMENT_TOO_DEEP' })
+})
