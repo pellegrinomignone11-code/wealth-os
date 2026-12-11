@@ -191,3 +191,60 @@ test('CC05: cattura e rilascio concorrenti condividono la stessa revisione', asy
     assert.ok(race.remaining === '400' && race.expenses === '600' || race.remaining === '0' && race.expenses === '0')
   } finally { await page.context().close() }
 })
+
+test('DH native: pagamento residuo concorrente, reload e ripresa riconciliazione', async () => {
+  const context = await browser.newContext()
+  try {
+    const a = await context.newPage()
+    const b = await context.newPage()
+    await Promise.all([open(a), open(b)])
+    const connect = page => page.evaluate(async () => {
+      const qa = window.qa
+      const port = await qa.openAccountsIndexedDB({ name: 'hardening-native' })
+      window.engine = qa.createEngine(port, { accountsEnabled: true, clock: qa.clock })
+    })
+    await Promise.all([connect(a), connect(b)])
+    const expected = await a.evaluate(async () => {
+      const { engine, qa } = window
+      await qa.seed(engine)
+      await qa.credit(engine)
+      await qa.send(engine, qa.movement('purchase', 'expense', { cardId: 'credit-card', categoryId: 'expense', minor: '2000' }))
+      await qa.send(engine, qa.movement('pay', 'settlement', { contractId: 'credit', minor: '2000' }))
+      await qa.send(engine, qa.command('close', 'card.contractState', { contractId: 'credit', state: 'closed' }))
+      await qa.send(engine, qa.command('reverse', 'money.reverse', { originalId: 'pay', date: qa.date, reason: 'Storno sintetico' }))
+      return engine.context()
+    })
+    const pay = (page, id) => page.evaluate(async ({ id, expected }) => {
+      const { qa, engine } = window
+      try {
+        await engine.dispatch(qa.movement(id, 'settlement', { contractId:'credit', minor:'2000' }), expected)
+        return 'OK'
+      } catch (error) { return error.code }
+    }, { id, expected })
+    assert.deepEqual((await Promise.all([pay(a,'pay-a'), pay(b,'pay-b')])).sort(), ['OK','STALE_CONTEXT'])
+    await open(b)
+    await connect(b)
+    const result = await b.evaluate(async () => {
+      const { qa, engine } = window
+      const card = (await engine.accountsView()).contracts[0]
+      const observation = { accountId:'bank', date:qa.date, minor:'7500', source:'Estratto sintetico', kind:'statement-eod' }
+      const reconcile = async id => {
+        const p = await engine.previewReconciliation(observation)
+        const cmd = qa.command(id, 'reconcile.record', { observation:p.observation, evidence:p.evidence, decision:'adjusted',
+          effectiveDate:qa.date, equityId:'equity', reason:'Verifica sintetica' })
+        return engine.dispatch(cmd,p.expected,qa.reconciliationToken(p.expected,cmd))
+      }
+      await reconcile('reconcile-first')
+      await qa.send(engine, qa.command('reconcile-undo', 'reconcile.reverse', {
+        reconciliationId:'reconcile-first', date:qa.date, reason:'Nuova verifica'
+      }))
+      const second = await reconcile('reconcile-next')
+      return { due:card.due, state:card.operationalState, version:second.observationVersion, ...(await engine.verify()).totals }
+    })
+    assert.equal(result.due,'0')
+    assert.equal(result.state,'closed')
+    assert.equal(result.version,2)
+    assert.equal(result.cash,'7500')
+    assert.equal(result.expenses,'2000')
+  } finally { await context.close() }
+})

@@ -193,7 +193,7 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
     }
     case 'card.funding': {
       const old = await contract(command.contractId)
-      requireThat(old.type === 'credit' && old.state !== 'closed', 'INVALID_CARD_CONTRACT')
+      requireThat(old.type === 'credit' && (old.state !== 'closed' || await balance(old.liability) < 0n), 'INVALID_CARD_CONTRACT')
       await activeMoney(command.funding)
       put('cardContracts', { ...old, funding: command.funding })
       break
@@ -258,12 +258,14 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
           ...(fee === 0n ? [] : [entry(identifier(m.feeAccountId), fee)])], reason)
       } else if (m.type === 'settlement') {
         const owner = await contract(m.contractId)
-        requireThat(owner.type === 'credit' && owner.state !== 'closed', 'CARD_NOT_AVAILABLE')
+        requireThat(owner.type === 'credit', 'CARD_NOT_AVAILABLE')
+        const due = positivePart(-await balance(owner.liability))
+        requireThat(owner.state !== 'closed' || due > 0n, 'CARD_NOT_AVAILABLE')
         await activeMoney(owner.funding)
         const historical = await reconciliationEvidence(meta, { accountId: owner.liability, date: m.date, minor: '0',
           source: 'internal', kind: 'statement-eod' }, reader, clock.today)
-        requireThat(amount <= minimum(positivePart(-await balance(owner.liability)), positivePart(-integer(historical.balance))) ||
-          m.confirmExcess === true && reason.length > 0, 'EXCESS_SETTLEMENT')
+        requireThat(amount <= minimum(due, positivePart(-integer(historical.balance))) ||
+          owner.state !== 'closed' && m.confirmExcess === true && reason.length > 0, 'EXCESS_SETTLEMENT')
         event = posting(id, 'cardSettlement', m.date, [entry(owner.funding, -amount), entry(owner.liability, amount)], reason)
         claims.push({ type: 'card-event', key: id, value: { contractId: owner.id, funding: owner.funding } })
       } else if (m.type === 'refund') {
@@ -354,17 +356,27 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
       const reason = safeText(command.reason, decision === 'adjusted')
       if (decision !== 'review') {
         const key = canonical([observation.accountId, observation.date, observation.minor])
-        requireThat(!await reader.getClaim('reconciliation-resolution', key), 'RECONCILIATION_ALREADY_RESOLVED')
-        claims.push({ type: 'reconciliation-resolution', key, value: id })
+        const first = await reader.getClaim('reconciliation-resolution', key)
+        const latest = await reader.getClaim('reconciliation-head', key) ?? first
+        if (latest) {
+          requireThat(await reader.getClaim('reconciliation-reversal', latest), 'RECONCILIATION_ALREADY_RESOLVED')
+          const previous = await get('reconciliations', latest)
+          requireThat(previous?.decision === 'adjusted', 'INVALID_RECONCILIATION')
+          claims.push({ type: 'reconciliation-head', key, value: id })
+          result = { previousResolutionId: latest, observationVersion: (previous.observationVersion ?? 1) + 1 }
+        } else {
+          claims.push({ type: 'reconciliation-resolution', key, value: id })
+        }
       }
       if (decision === 'adjusted') {
         requireThat(delta !== 0n && civilDate(command.effectiveDate) >= observation.date, 'INVALID_RECONCILIATION')
         aggregate = await post(posting(id, 'adjustment', command.effectiveDate, [entry(observation.accountId, delta),
           entry(identifier(command.equityId), -delta)], reason))
       }
-      put('reconciliations', { id, commandSequence: meta.entries + 1, accountId: observation.accountId, date: observation.date, observation, evidence, decision,
+      const version = result.previousResolutionId ? result : {}
+      put('reconciliations', { ...version, id, commandSequence: meta.entries + 1, accountId: observation.accountId, date: observation.date, observation, evidence, decision,
         reason, eventId: decision === 'adjusted' ? id : null, effectiveDate: decision === 'adjusted' ? command.effectiveDate : null })
-      result = { reconciliationId: id, decision }
+      result = { ...version, reconciliationId: id, decision }
       break
     }
   }

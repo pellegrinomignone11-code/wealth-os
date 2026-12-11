@@ -309,7 +309,7 @@ export function createEngine(port, {
         }
         for (const claim of change.claims) {
           const row = { ...claim, bookId: id }
-          if (['posted', 'refund-total'].includes(row.type)) await tx.put('claims', row)
+          if (['posted', 'refund-total', 'reconciliation-head'].includes(row.type)) await tx.put('claims', row)
           else await tx.add('claims', row)
         }
         for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
@@ -394,7 +394,9 @@ export function createEngine(port, {
           const committed = reserved(hold => hold.contractId === contract.id)
           const due = positivePart(-value)
           return { ...contract, due: due.toString(), credit: positivePart(value).toString(), committed: committed.toString(),
-            estimatedLimit: contract.limitMinor == null ? null : (integer(contract.limitMinor) - due - committed).toString() }
+            operationalState: contract.state === 'closed' && value !== 0n ? 'closed-unsettled' : contract.state,
+            estimatedLimit: contract.state === 'closed' || contract.limitMinor == null ? null :
+              (integer(contract.limitMinor) - due - committed).toString() }
         })
         const reversed = new Set(reconciliations.filter(row => row.decision === 'reversed').map(row => row.originalId))
         const verification = reconciliations.sort((a, b) => a.commandSequence - b.commandSequence).map(row => ({ ...row, reversed: reversed.has(row.id), superseded: rows.some(posting =>
