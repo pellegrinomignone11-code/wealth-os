@@ -84,6 +84,7 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
         sameColor: getComputedStyle(label).color === getComputedStyle(glyph).color }
     })
     assert.deepEqual(geometry, { distance: 6, center: 0, size: [14, 14], target: [44, 44], sameColor: true })
+    await capture('00-Confronto-Conti')
     await information.press('Enter')
     assert.equal(await information.getAttribute('aria-expanded'), 'true')
     assert.equal(await page.locator('#liquidity-information').isVisible(), true)
@@ -93,7 +94,6 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
     assert.equal(await information.getAttribute('aria-expanded'), 'true')
     await information.tap({ position: { x: 40, y: 40 } })
     assert.equal(await page.locator('#liquidity-information').isVisible(), false)
-    await capture('00-Confronto-Conti')
     await nav('Nuovo')
     assert.deepEqual(await page.locator('input[name=amount]').evaluate(e => {
       const style = getComputedStyle(e)

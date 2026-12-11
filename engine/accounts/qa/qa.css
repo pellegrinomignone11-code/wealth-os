@@ -152,6 +152,7 @@ button { transition: background .16s ease, color .16s ease; }
   border: 0;
   background: transparent;
   color: inherit;
+  -webkit-tap-highlight-color: transparent;
 }
 .information-trigger .glyph {
   width: 14px;
