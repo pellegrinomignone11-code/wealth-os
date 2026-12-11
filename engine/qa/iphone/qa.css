@@ -1,0 +1,23 @@
+:root {
+  color-scheme: dark;
+  background: #080a0d;
+  color: #f3eee2;
+  font: 16px/1.5 system-ui, sans-serif;
+  --gold: #c4a875;
+  --border: #51493c;
+}
+body { max-width: 46rem; margin: auto; padding: 1rem 1rem max(2rem, env(safe-area-inset-bottom)); }
+header { margin: 1rem 0 2rem; }
+h1 { font: 2rem/1.1 Georgia, serif; color: var(--gold); letter-spacing: .06em; }
+h2 { font-size: 1.15rem; }
+p { margin: .55rem 0; overflow-wrap: anywhere; }
+section, article { background: #11151a; border: 1px solid var(--border); padding: 1rem; border-radius: .65rem; margin: 0 0 .85rem; }
+button, select, input, a[download] { font: inherit; max-width: 100%; }
+button, a[download] { display: inline-block; min-height: 44px; margin: .25rem .25rem .25rem 0; padding: .5rem .85rem; border: 1px solid var(--gold); border-radius: .35rem; background: #22201a; color: #f9e3b4; }
+button:disabled { opacity: .55; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+output { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+progress { width: 100%; accent-color: var(--gold); }
+[data-status="PASS"] { color: #a7e4ba; }
+[data-status="FAIL"] { color: #ffb3ae; }
+[data-status="BLOCKED"] { color: #f3d28d; }

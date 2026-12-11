@@ -50,7 +50,7 @@ test('T10/T11: storno e sostituzione atomici, guardie chiusura e invalidazione a
   const e = await engine()
   await send(e, expense('original', 8000))
   const correction = { id: 'correct', action: 'correct', originalId: 'original', reversalId: 'reverse',
-    replacement: expense('replacement', 6000).event, date: '2026-03-02', reason: 'Importo corretto' }
+    replacement: expense('replacement', 6000).event, date: '2026-03-01', reason: 'Importo corretto' }
   await send(e, correction)
   assert.equal((await e.query()).totals.expenses, '6000')
   await assert.rejects(send(e, { ...correction, id: 'second', reversalId: 'reverse2' }), code('ALREADY_REVERSED'))

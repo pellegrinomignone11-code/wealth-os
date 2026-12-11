@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#080a0d">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="stylesheet" href="./qa.css">
+<title>Wealth OS V5 Core QA</title>
+</head>
+<body>
+<header>
+<h1>V5 CORE QA</h1>
+<p>Wealth OS · laboratorio per dati sintetici</p>
+<p id="build"></p>
+</header>
+<section aria-label="Dashboard">
+<h2>Risultati</h2>
+<p id="stats" aria-live="polite"></p>
+<p id="storage"></p>
+<p id="platform" aria-live="polite"></p>
+<button id="export" type="button">Esporta report JSON</button>
+<button id="reset" type="button">Azzera dati sintetici QA</button>
+<p id="action" role="status"></p>
+</section>
+<main id="cases"></main>
+<noscript>Per avviare i test abilita JavaScript in Safari.</noscript>
+<script type="module" src="./qa.js"></script>
+</body>
+</html>

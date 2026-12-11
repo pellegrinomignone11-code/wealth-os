@@ -282,3 +282,45 @@ test('T31: errore quota iniettato durante la transazione IDB reale, nessun candi
     assert.equal(result.verify.events, 2)
   } finally { await context.close() }
 })
+
+test('ADV09 native: abort dopo scrittura del puntatore e retry da connessione indipendente', async () => {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async () => {
+      const qa = window.qa
+      const first = await qa.openIndexedDB({ name: 'activation-fault' })
+      const second = await qa.openIndexedDB({ name: 'activation-fault' })
+      try {
+        const writer = await qa.freshEngine(first)
+        const observer = qa.createEngine(second, { clock: qa.fixed })
+        const raw = await writer.exportBackup()
+        const preview = await writer.previewRestore(raw)
+        const staged = await writer.stageRestore({ raw, bookId: 'staged', expected: preview.expected,
+          confirmation: preview.confirmation })
+        const before = await observer.catalog()
+        const failure = qa.createEngine({
+          transaction: (names, mode, action) => first.transaction(names, mode, tx => action({
+            ...tx, put: async (name, value) => {
+              await tx.put(name, value)
+              if (name === 'control') throw new DOMException('interruzione simulata al commit', 'AbortError')
+            }
+          }))
+        }, { clock: qa.fixed })
+        let errorCode
+        try { await failure.activate(staged.bookId, preview.expected, staged.checksum) }
+        catch (error) { errorCode = error.code }
+        const unchanged = JSON.stringify(await observer.catalog()) === JSON.stringify(before)
+        const attempt = await observer.activate(staged.bookId, preview.expected, staged.checksum)
+        let stale
+        try { await writer.dispatch(qa.expense('after-switch'), preview.expected) }
+        catch (error) { stale = error.code }
+        return { errorCode, unchanged, active: attempt.control.activeBookId, stale,
+          events: (await observer.verify()).events }
+      } finally { first.close(); second.close() }
+    })
+    assert.deepEqual(result, { errorCode: 'ABORTED', unchanged: true, active: 'staged',
+      stale: 'STALE_CONTEXT', events: 2 })
+  } finally { await context.close() }
+})

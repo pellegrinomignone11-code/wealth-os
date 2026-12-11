@@ -256,6 +256,7 @@ export function createEngine(port, {
         }
         compare(context, control)
         const change = await planCommand(book.meta, command, copyJSON(clock(book.timezone)), {
+          timezone: book.timezone,
           getEvent: key => tx.get('journal', [id, key], 'eventId'),
           getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key]))))
             .filter(Boolean).map(row => [row.id, row])),

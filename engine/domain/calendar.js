@@ -27,8 +27,7 @@ export function clockIn(zone, now = () => new Date()) {
   const format = new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit'
   })
-  return () => {
-    const instant = now()
+  return (instant = now()) => {
     const parts = Object.fromEntries(format.formatToParts(instant).map(x => [x.type, x.value]))
     return { timestamp: instant.toISOString(), today: civilDate(parts.year.padStart(4, '0') + '-' + parts.month + '-' + parts.day) }
   }

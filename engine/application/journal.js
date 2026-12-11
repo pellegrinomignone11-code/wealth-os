@@ -1,16 +1,17 @@
 import { accountRecord, applyPostings, eventInput, identifier, note, opposite, position, record, replay } from '../domain/ledger.js'
 import { bounded, integer, requireThat } from '../domain/money.js'
-import { civilDate, monthlyDate, timestamp } from '../domain/calendar.js'
+import { civilDate, clockIn, monthlyDate, timestamp } from '../domain/calendar.js'
 import { canonical } from './canonical.js'
 
 export const MAX_ACCOUNTS = 1000
 export const MAX_EVENTS = 200_000
 export const MAX_COMMANDS = 220_000
 
-export function validateClock(clock) {
+export function validateClock(clock, bookClock) {
   record(clock, ['today', 'timestamp'])
   civilDate(clock.today)
   timestamp(clock.timestamp)
+  if (bookClock) requireThat(bookClock(new Date(clock.timestamp)).today === clock.today, 'CLOCK_DATE_MISMATCH')
   return clock
 }
 
@@ -67,7 +68,7 @@ function reopenMonth(next, command) {
 
 // Reader methods only use the current unit of work. They work with IDB and with offline replay.
 export async function planCommand(meta, command, clock, reader) {
-  validateClock(clock)
+  validateClock(clock, reader.bookClock ?? clockIn(reader.timezone))
   normalize(command)
   const { getEvent, getAccounts, getBalances, getClaim, listEvents } = reader
   const next = { ...meta, entries: meta.entries + 1, closed: [...meta.closed] }
@@ -108,6 +109,7 @@ export async function planCommand(meta, command, clock, reader) {
     if (command.replacement !== null) {
       requireThat(!last || original.date.slice(0, 7) > last, 'CLOSED_ORIGINAL')
       requireThat(command.replacement?.kind === original.kind, 'INVALID_REPLACEMENT_KIND')
+      requireThat(command.date === original.date, 'REPLACEMENT_REVERSAL_DATE')
     }
     eventsToPost.push(opposite(original, identifier(command.reversalId), command.date, command.reason))
     if (command.replacement !== null) eventsToPost.push(command.replacement)

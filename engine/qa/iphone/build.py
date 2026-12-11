@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Build a static Cloudflare Pages ZIP. Requires Inkscape for the static PNG icons."""
+from pathlib import Path
+import hashlib
+import json
+import posixpath
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = Path(__file__).resolve().parent
+SCOPE = 'wealth-os/phase01'
+IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+\.js)['"]""")
+commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+if len(sys.argv) != 2:
+    raise SystemExit('usage: python3 engine/qa/iphone/build.py OUTPUT.zip')
+assets = {f'{SCOPE}/{filename}': (SOURCE / filename).read_bytes()
+          for filename in ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'cases.js']}
+assets[f'{SCOPE}/build-info.js'] = f'export const COMMIT = "{commit}"\n'.encode()
+
+
+def add_dependencies(path, body):
+    for relative in IMPORT.findall(body):
+        resolved = Path(posixpath.normpath(posixpath.join(posixpath.dirname(path), relative)))
+        key = resolved.as_posix()
+        if key in assets:
+            continue
+        if not key.startswith(('wealth-os/engine/', 'wealth-os/js/')):
+            raise RuntimeError(f'Unexpected runtime dependency: {key}')
+        data = (ROOT / resolved.relative_to('wealth-os')).read_bytes()
+        assets[key] = data
+        add_dependencies(key, data.decode())
+
+
+for key in (f'{SCOPE}/qa.js', f'{SCOPE}/cases.js'):
+    add_dependencies(key, assets[key].decode())
+with tempfile.TemporaryDirectory() as work:
+    for size in (180, 192, 512):
+        png = Path(work) / f'icon-{size}.png'
+        subprocess.run(['inkscape', str(SOURCE / 'icon.svg'), f'--export-width={size}',
+                        f'--export-filename={png}'], check=True, capture_output=True)
+        assets[f'{SCOPE}/{png.name}'] = png.read_bytes()
+assets[f'{SCOPE}/manifest.webmanifest'] = json.dumps({
+    'id': './', 'start_url': './', 'scope': './', 'display': 'standalone', 'lang': 'it',
+    'name': 'Wealth OS V5 Core QA', 'short_name': 'V5 CORE QA',
+    'background_color': '#080a0d', 'theme_color': '#080a0d',
+    'icons': [{'src': f'./icon-{size}.png', 'sizes': f'{size}x{size}', 'type': 'image/png'}
+              for size in (192, 512)],
+}, separators=(',', ':')).encode()
+fingerprints = {f'/{key}': hashlib.sha256(body).hexdigest() for key, body in sorted(assets.items())}
+cache_id = hashlib.sha256(json.dumps(fingerprints).encode()).hexdigest()[:20]
+assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "wealth-v5-core-qa-{cache_id}"\n'
+                           f'const FILES = {json.dumps(fingerprints, indent=2)}\n'
+                           + (SOURCE / 'worker.js').read_text()).encode()
+assets['_redirects'] = f'/ /{SCOPE}/ 302\n'.encode()
+assets['_headers'] = f'/{SCOPE}/sw.js\n  Cache-Control: no-cache\n/{SCOPE}/*\n  X-Robots-Tag: noindex, nofollow\n'.encode()
+with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+    for name, body in sorted(assets.items()):
+        member = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+        archive.writestr(member, body, compress_type=zipfile.ZIP_DEFLATED)

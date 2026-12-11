@@ -10,7 +10,7 @@ export async function compileSnapshot(snapshot) {
   requireThat(snapshot.datasetVersion === VERSIONS.dataset && snapshot.metricsVersion === VERSIONS.metrics, 'INCOMPATIBLE_DATASET')
   identifier(snapshot.lineageId)
   requireThat(typeof snapshot.timezone === 'string' && snapshot.timezone.length > 0 && snapshot.timezone.length <= 64, 'INVALID_TIMEZONE')
-  clockIn(snapshot.timezone)
+  const bookClock = clockIn(snapshot.timezone)
   requireThat(Array.isArray(snapshot.log) && snapshot.log.length <= MAX_COMMANDS, 'JOURNAL_LIMIT')
   // An archive is retained as opaque JSON; its contents never become ledger events.
   requireThat(snapshot.archive === null || (snapshot.archive && typeof snapshot.archive === 'object' &&
@@ -22,6 +22,7 @@ export async function compileSnapshot(snapshot) {
   const audit = []
   let meta = counters()
   const reader = {
+    bookClock,
     getEvent: id => byId.get(id),
     getAccounts: ids => new Map(ids.filter(id => accounts.has(id)).map(id => [id, accounts.get(id)])),
     getBalances: ids => new Map(ids.map(id => [id, balances.get(id) ?? 0n])),

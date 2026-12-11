@@ -69,10 +69,16 @@ function validateShape(kind, accounts, amounts) {
       requireThat(accounts.length === 2 && accounts.filter(x => x.class === 'equity').length === 1 &&
         accounts.some(x => ['asset', 'liability'].includes(x.class)), 'INVALID_OPENING')
       break
-    case 'transfer':
-      requireThat(all((account, i) => account.monetary || matching(i, 'expense', true)) &&
-        accounts.some((_, i) => cash(i, true)) && accounts.some((_, i) => cash(i, false)), 'INVALID_TRANSFER')
+    case 'transfer': {
+      requireThat(all((account, i) => account.monetary || matching(i, 'expense', true)), 'INVALID_TRANSFER')
+      const netCash = new Map()
+      accounts.forEach((account, i) => {
+        if (account.monetary) netCash.set(account.id, (netCash.get(account.id) ?? 0n) + amounts[i])
+      })
+      const deltas = [...netCash.values()]
+      requireThat(deltas.some(value => value > 0n) && deltas.some(value => value < 0n), 'INVALID_TRANSFER')
       break
+    }
     case 'cardPurchase':
       requireThat(all((_, i) => matching(i, 'expense', true) || matching(i, 'liability', false)) &&
         has('expense', true) && has('liability', false), 'INVALID_CARD_PURCHASE')

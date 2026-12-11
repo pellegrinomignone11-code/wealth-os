@@ -30,3 +30,9 @@ An explicit purge first writes a nonfinancial marker, clears active pointer and 
 **Phase 01**: no integration with production. Stop the QA harness and keep the branch and artifacts. If a synthetic dataset is needed, export before disposing of the QA browser profile. V4.2 operation does not require the QA database.
 
 **V5 release design**: before new V5 postings, use the intact V4 original plus the external backup. After new V5 postings, first export and verify V5 and preserve V4 original independently. A later explicit conversion must enumerate unsupported quantities, rights/obligations, postings, audit and periods, compare deltas and get consent; restoring only the older V4 copy does not carry forward V5 changes. Never lower IndexedDB schema in-place to perform an asset rollback. Actual V4/V5 runtime compatibility beyond the QA harness remains a release gate.
+
+## Quality Gate recovery evidence
+
+The native adversarial suite injects an abort after IndexedDB reports the individual control pointer request successful, before transaction completion. A second connection observes the original catalog and can retry activation. After its activation, the first connection cannot write with the prior generation. The stress suite injects quota after the 500th journal add in a native staging transaction. Catalog, active book and retained copies remain unchanged after reopen. This demonstrates transaction rollback under the injected fault. Physical quota and abrupt device shutdown require independent evidence.
+
+At 50,000 synthetic events the desktop prototype used about 127 MB per book by origin estimate and took around 15 seconds per full staging transaction. Three copies accumulated about 382 MB. Consider bounded, resumable candidate staging with manifests, a durable cursor and an atomic final activation for a later approved iteration. Retain the single-transaction architecture for this gate.
