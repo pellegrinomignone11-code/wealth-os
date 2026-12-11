@@ -19,8 +19,10 @@ Un test instabile resta un difetto finché la causa non è dimostrata. Superarlo
 | Test isolato, macchina scarica | 3 su 3 superati |
 | Test isolato con 3 processi che saturano la CPU | 1 fallimento su 2 |
 | Test isolato con 3–6 processi che saturano la CPU, con diagnostica | 5 su 5 superati, RC2 attivo in circa 1,8 s |
+| Test isolato dopo l'aggiunta della diagnostica | 1 fallimento su 15, motivo non catturato dal filtro dei log |
+| Test isolato con 4 processi che saturano la CPU | 8 su 8 superati |
 
-Frequenza stimata: bassa ma non trascurabile (2 fallimenti su 13 esecuzioni). Quando il test passa, RC2 risulta attivo in meno di 2 s, ben sotto la scadenza di 15 s della pagina di recupero.
+Frequenza osservata: 3 fallimenti su 29 esecuzioni (circa 10%), senza correlazione chiara con il carico. Quando il test passa, RC2 risulta attivo in meno di 2 s, ben sotto la scadenza di 15 s della pagina di recupero.
 
 ### Ipotesi
 
