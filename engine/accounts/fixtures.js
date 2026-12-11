@@ -13,7 +13,7 @@ export const instrument = (id, contractId, medium = 'virtual') => ({ id, contrac
 
 export async function send(engine, cmd) { return engine.dispatch(cmd, await engine.context()) }
 
-export async function seed(engine, bookId = 'sample-accounts') {
+export async function seed(engine, bookId = 'sample-accounts', openingMinor = '10000') {
   const expected = await engine.context()
   const candidate = await engine.stageEmpty(bookId, 'Europe/Rome', expected)
   await engine.activate(candidate.bookId, expected, candidate.checksum)
@@ -22,7 +22,7 @@ export async function seed(engine, bookId = 'sample-accounts') {
       account: { id, class: type, label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false }
     }))
   }
-  await send(engine, openAccount('bank', 'current', '10000'))
+  await send(engine, openAccount('bank', 'current', openingMinor))
   await send(engine, openAccount('saving', 'savings'))
   await send(engine, openAccount('prepaid', 'prepaid'))
 }

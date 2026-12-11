@@ -818,7 +818,9 @@ function show(next = route, id = detailId) {
   else if (next === 'certification') {
     heading('Certificazione iPhone')
     const container = panel(null, note('Usa esclusivamente dati sintetici nelle prove e nelle annotazioni.'))
-    void renderCertification(container, COMMIT).catch(fail)
+    void renderCertification(container, COMMIT, {
+      context: () => engine.context(), query: () => engine.query(), exportBackup: () => engine.exportBackup()
+    }).catch(fail)
   }
   else if (!model) {
     if (catalog.control.purge) {

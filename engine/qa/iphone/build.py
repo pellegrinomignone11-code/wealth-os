@@ -22,7 +22,7 @@ if len(sys.argv) < 2 or OPTIONS - {'--phase02', '--test-directory'} or (TEST_DIR
 SCOPE = 'wealth-os/phase02' if PHASE02 else 'wealth-os/phase01'
 CACHE_PREFIX = 'wealth-v5-accounts-qa-' if PHASE02 else 'wealth-v5-core-qa-'
 RELEASE_SOURCE = ROOT / 'engine/accounts/qa' if PHASE02 else SOURCE
-RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js', 'signature.js', 'certification.js'] if PHASE02 else [
+RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js', 'signature.js', 'certification.js', 'automated.js'] if PHASE02 else [
     'index.html', 'qa.css', 'icon.svg', 'qa.js', 'cases.js'
 ]
 IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+\.js)['"]""")
@@ -43,9 +43,12 @@ def add_dependencies(path, body):
         key = resolved.as_posix()
         if key in assets:
             continue
-        if not key.startswith(('wealth-os/engine/', 'wealth-os/js/')):
+        if PHASE02 and key.startswith(f'{SCOPE}/runner/'):
+            data = (RELEASE_SOURCE / resolved.relative_to(SCOPE)).read_bytes()
+        elif key.startswith(('wealth-os/engine/', 'wealth-os/js/')):
+            data = (ROOT / resolved.relative_to('wealth-os')).read_bytes()
+        else:
             raise RuntimeError(f'Unexpected runtime dependency: {key}')
-        data = (ROOT / resolved.relative_to('wealth-os')).read_bytes()
         assets[key] = data
         add_dependencies(key, data.decode())
 
@@ -76,7 +79,7 @@ if PHASE02:
     generated = datetime.datetime.fromtimestamp(
         int(os.environ.get('SOURCE_DATE_EPOCH', datetime.datetime.now(datetime.timezone.utc).timestamp())),
         datetime.timezone.utc).isoformat()
-    manifest_id = hashlib.sha256(json.dumps(fingerprints, sort_keys=True).encode()).hexdigest()
+    manifest_id = hashlib.sha256(json.dumps(fingerprints, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     metadata = {'commit': commit, 'generatedAt': generated, 'assetManifestSha256': manifest_id}
     worker = (worker.replace(b'/wealth-os/phase01/', b'/wealth-os/phase02/')
               .replace(b'wealth-v5-core-qa-', CACHE_PREFIX.encode())
@@ -86,6 +89,7 @@ if PHASE02:
         '\nself.addEventListener("message", event => {\n'
         '  if (event.data === "qa-build-info") event.ports[0]?.postMessage('
         '{ ...' + json.dumps(metadata) + ', serviceWorker: CACHE })\n'
+        '  if (event.data === "qa-asset-manifest") event.ports[0]?.postMessage(FILES)\n'
         '})\n'
     ).encode()
 

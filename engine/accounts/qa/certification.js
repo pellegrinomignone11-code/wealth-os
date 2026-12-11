@@ -1,6 +1,7 @@
 import { ACCOUNT_VERSIONS } from '../engine/accounts/schema.js'
 import { deleteTrial, percentiles, runTrial } from '../engine/accounts/qa/performance.js'
 import { button, make } from './forms.js'
+import { renderAutomated } from './automated.js'
 
 const cases = [
   'Installazione e aggiornamento', 'Persistenza', 'Conti', 'Carte', 'Movimenti',
@@ -40,7 +41,7 @@ export function newCertification(info, context) {
   }
 }
 
-export async function renderCertification(container, commit) {
+export async function renderCertification(container, commit, probe) {
   const status = make('p', 'Verifica della build in corso…')
   status.setAttribute('role', 'status')
   container.append(status)
@@ -98,6 +99,7 @@ export async function renderCertification(container, commit) {
   for (const [field, title] of [['model', 'Modello iPhone dichiarato'], ['ios', 'Versione iOS dichiarata'], ['notes', 'Osservazioni del collaudatore']]) {
     input(container, title, report.operator[field], value => { report.operator[field] = value })
   }
+  const updateAutomated = renderAutomated(container,{ info,mode:detectedMode,controller,commit,probe,getManual:() => report })
   const summary = make('p')
   container.append(summary)
   function summarize() {
@@ -119,6 +121,7 @@ export async function renderCertification(container, commit) {
       test.timestamp = time()
       persist()
       summarize()
+      updateAutomated?.()
     })
     label.append(select)
     details.append(label)
