@@ -5,7 +5,7 @@ import { serveAccountsZip } from './static-server.mjs'
 
 const repetitions = Number(process.env.WEALTH_BENCH_REPETITIONS ?? '3')
 if (!Number.isSafeInteger(repetitions) || repetitions < 2 || repetitions > 20) throw new Error('Use 2–20 repetitions.')
-const site = await serveAccountsZip()
+const site = await serveAccountsZip(process.env.WEALTH_ACCOUNTS_ZIP)
 let browser
 try {
   browser = await chromium.launch()
@@ -27,6 +27,11 @@ try {
         await page.reload()
         await page.getByRole('heading', { name: 'Conti', exact: true }).waitFor()
         row.warmScreenMs = Math.round((performance.now() - start) * 100) / 100
+        await session.setOffline(true)
+        const offline = performance.now()
+        await page.reload()
+        await page.getByRole('heading', { name: 'Conti', exact: true }).waitFor()
+        row.offlineScreenMs = Math.round((performance.now() - offline) * 100) / 100
         samples.push(row)
         console.log(JSON.stringify({ size, trial: trial + 1, ...row }))
       } finally { await session.close() }
