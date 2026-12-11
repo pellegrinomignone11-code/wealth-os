@@ -7,11 +7,15 @@ import { encodeBackup } from '../engine/application/snapshot.js'
 import { generatedSnapshot } from '../engine/qa/fixtures.js'
 import { seed } from '../engine/accounts/fixtures.js'
 import { byId, button, cents, euro, field, group, make, today } from './forms.js'
+import { icon, wave } from './signature.js'
 import { COMMIT } from './build-info.js'
 
 const screen = byId('screen')
 const status = byId('feedback')
-const build = byId('build')
+const displayEuro = value => euro(value).replace(/^(−?)€ (.+)$/, (_, sign, amount) => {
+  const [whole, fraction] = amount.split(',')
+  return sign + whole.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + fraction + ' €'
+})
 const newId = () => 'qa-' + crypto.randomUUID()
 const command = (action, data) => ({ id: newId(), action, ...data })
 let engine
@@ -131,18 +135,81 @@ const formFor = () => { const form = make('form'); screen.append(form); return f
 const amountField = (form, key, title, required = true, value) => field(form, key, title, { inputmode: 'decimal', required, value })
 const optionalCents = value => normalizeEmpty(value) ? cents(value) : null
 
+const accountColor = index => ['#C4A875', '#91B5A0', '#7892AF', '#A4A5A5'][index % 4]
+
+function section(title, actionText, destination) {
+  const block = make('section', undefined, 'signature-section')
+  const heading = make('div', undefined, 'title-row')
+  const action = go(actionText, destination)
+  action.classList.add('section-action')
+  action.append(icon('add'))
+  heading.append(make('h2', title), action)
+  block.append(heading)
+  screen.append(block)
+  return block
+}
+
 function accountList() {
-  heading('Conti', go('Aggiungi conto', 'account-new', null, true))
-  const accessible = model.cash.map(row => row.accessibleOwn)
-  panel('Denaro sui tuoi conti', make('p', euro(totals.cash), 'amount'),
-    named('Quanto puoi usare con denaro tuo', accessible.includes(null) ? 'Stima incompleta' :
-      euro(accessible.reduce((sum, amount) => sum + BigInt(amount), 0n))),
-    named('Debiti', euro(totals.liabilities)))
-  for (const [title, subset] of [['Conti attivi', model.cash.filter(a => a.profile?.state !== 'archived')],
-    ['Conti archiviati', model.cash.filter(a => a.profile?.state === 'archived')]]) {
-    if (!subset.length && title === 'Conti archiviati') continue
-    const list = panel(title)
-    for (const account of subset) item(list, label(account), euro(account.booked), 'account', account.id)
+  const hero = make('section', undefined, 'signature-hero')
+  const title = make('h1', 'Liquidità complessiva', 'eyebrow')
+  title.setAttribute('aria-label', 'Conti')
+  title.tabIndex = -1
+  const access = model.cash.map(row => row.accessibleOwn)
+  const info = make('details', undefined, 'liquidity-info')
+  const summary = make('summary')
+  summary.setAttribute('aria-label', 'Dettagli della liquidità')
+  summary.append(icon('info'))
+  info.append(summary, named('Quanto puoi usare con denaro tuo', access.includes(null) ? 'Stima incompleta' :
+    euro(access.reduce((sum, amount) => sum + BigInt(amount), 0n))), named('Debiti', euro(totals.liabilities)))
+  hero.append(wave(), group(title, info), make('p', displayEuro(totals.cash), 'amount'))
+  const current = model.cash.filter(row => row.profile?.state !== 'archived').sort((a, b) => {
+    const difference = BigInt(b.booked) - BigInt(a.booked)
+    return difference < 0n ? -1 : difference > 0n ? 1 : 0
+  })
+  const archived = model.cash.filter(row => row.profile?.state === 'archived')
+  const visible = [...current, ...archived]
+  const positive = visible.filter(row => BigInt(row.booked) > 0n)
+  const totalPositive = positive.reduce((sum, row) => sum + BigInt(row.booked), 0n)
+  if (totalPositive > 0n) {
+    const bar = make('div', undefined, 'liquidity-bar')
+    bar.setAttribute('role', 'img')
+    bar.setAttribute('aria-label', 'Distribuzione dei saldi positivi: ' +
+      positive.map(row => label(row) + ' ' + displayEuro(row.booked)).join(', '))
+    for (const row of positive) {
+      const segment = make('span')
+      segment.style.flexGrow = String(BigInt(row.booked) * 1000000n / totalPositive)
+      segment.style.backgroundColor = accountColor(visible.indexOf(row))
+      bar.append(segment)
+    }
+    hero.append(bar)
+  }
+  screen.append(hero)
+  const list = section('I miei conti', 'Aggiungi conto', 'account-new')
+  const rows = make('div', undefined, 'account-rows')
+  list.append(rows)
+  function appendRow(container, account) {
+    const tint = accountColor(visible.indexOf(account))
+    const row = go('', 'account', account.id)
+    row.className = 'account-row'
+    row.setAttribute('aria-label', label(account) + ' ' + euro(account.booked))
+    const tile = make('span', undefined, 'account-type')
+    const kind = account.profile?.type
+    tile.style.setProperty('--account-color', tint)
+    tile.append(icon(kind === 'cash' ? 'cash' : ['savings', 'deposit'].includes(kind) ? 'savings' : 'bank'))
+    const text = make('span')
+    text.append(make('span', label(account), 'account-label'), make('span',
+      (accountTypes.find(([value]) => value === kind)?.[1] ?? 'Conto') +
+      (account.profile?.state === 'archived' ? ' · Archiviato' : ''), 'account-caption'))
+    row.append(tile, text, make('span', displayEuro(account.booked), 'account-value'), icon('chevron'))
+    container.append(row)
+  }
+  for (const account of current) appendRow(rows, account)
+  populateCards(section('Le mie carte', 'Aggiungi carta', 'card-new'))
+  if (archived.length) {
+    const disclosure = make('details', undefined, 'archived-accounts')
+    disclosure.append(make('summary', 'Conti archiviati'))
+    for (const account of archived) appendRow(disclosure, account)
+    screen.append(disclosure)
   }
 }
 function accountDetail(account) {
@@ -229,15 +296,33 @@ function confirmBox(form, description, cmd, next, id, token, expected = model.co
   holder.querySelector('button').focus()
 }
 
-function cardList() {
-  heading('Carte', go('Aggiungi carta', 'card-new', null, true))
-  const list = panel('Le tue carte')
-  if (!model.cards.length) list.append(note('Aggiungi una carta per registrare i pagamenti di prova.'))
-  for (const card of model.cards) {
-    const owner = model.contracts.find(row => row.id === card.contractId)
-    const description = owner.type === 'credit' ? 'Da pagare ' + euro(owner.due) : label(model.cash.find(row => row.id === owner.funding))
-    item(list, card.label + (card.lastFour ? ' · •••• ' + card.lastFour : ''), description, 'card', card.id)
+function cardSurface(card, owner, funding, clickable = true) {
+  const tile = clickable ? go('', 'card', card.id) : make('div')
+  tile.className = 'signature-card' + (clickable ? '' : ' card-detail-banner')
+  tile.dataset.type = owner.type
+  const digits = card.lastFour ? '•••• ' + card.lastFour : card.label
+  const line = make('span', undefined, 'card-line')
+  line.append(make('span', { debit: 'DEBIT', credit: 'CREDIT', prepaid: 'PREPAGATA' }[owner.type], 'card-kind'), icon('contactless'))
+  const caption = owner.type === 'credit' && clickable ? 'Da pagare: ' + displayEuro(owner.due) : label(funding)
+  if (clickable) tile.setAttribute('aria-label', card.label + (card.lastFour ? ' · ' + digits : '') +
+    (owner.type === 'credit' ? ' Da pagare ' + euro(owner.due) : ' ' + label(funding)))
+  tile.append(wave(), line, make('span', digits, 'card-digits'), make('span', caption, 'card-caption'))
+  return tile
+}
+
+function populateCards(section) {
+  if (!model.cards.length) {
+    section.append(note('Nessuna carta aggiunta.'))
+    return
   }
+  const grid = make('div', undefined, 'signature-cards')
+  for (const type of ['debit', 'credit', 'prepaid']) {
+    for (const card of model.cards) {
+      const owner = model.contracts.find(row => row.id === card.contractId)
+      if (owner.type === type) grid.append(cardSurface(card, owner, model.cash.find(row => row.id === owner.funding)))
+    }
+  }
+  section.append(grid)
 }
 function cardDetail(card) {
   const owner = model.contracts.find(row => row.id === card.contractId)
@@ -245,6 +330,7 @@ function cardDetail(card) {
   const accountId = owner.liability ?? owner.funding
   const expired = card.expiresMonth !== null && card.expiresMonth < today().slice(0, 7)
   heading(card.label, go('Gestisci carta', 'card-edit', card.id))
+  screen.append(cardSurface(card, owner, funding, false))
   const details = [note((card.medium === 'physical' ? 'Fisica' : 'Virtuale') +
     ' · ' + (expired ? 'Scaduta' : stateLabel[card.state]) + ' · ' + label(funding))]
   if (owner.type === 'credit') details.push(make('p', euro(owner.due), 'amount'),
@@ -345,20 +431,30 @@ function pendingList(card) {
   }), model.control, undefined, 'pending', card.id))
 }
 
-function entry() {
-  heading('Cosa vuoi registrare?')
-  panel(null, group(go('Spesa', 'expense', null, true), go('Entrata', 'income'), go('Sposta denaro', 'transfer')))
+function intentTabs(active) {
+  const tabs = make('div', undefined, 'intent-tabs')
+  tabs.setAttribute('role', 'group')
+  tabs.setAttribute('aria-label', 'Tipo di movimento')
+  for (const [kind, title, glyph] of [['expense', 'Spesa', 'up'], ['income', 'Entrata', 'down'], ['transfer', 'Sposta denaro', 'move']]) {
+    const control = go(title, kind)
+    control.prepend(icon(glyph))
+    control.setAttribute('aria-pressed', String(kind === active))
+    tabs.append(control)
+  }
+  return tabs
 }
 function movementEditor(kind, selectedId) {
   const title = { expense: 'Spesa', income: 'Entrata', transfer: 'Sposta denaro', topup: 'Registra ricarica',
     capture: 'Registra addebito', settlement: 'Registra pagamento carta' }[kind]
-  heading(title)
+  const standardIntent = ['expense', 'income', 'transfer'].includes(kind) && !selectedId
+  heading(standardIntent ? 'Nuovo movimento' : title)
+  if (standardIntent) screen.append(intentTabs(kind))
   const form = formFor()
+  form.className = 'movement-form'
   const selectedHold = kind === 'capture' && model.holds.find(h => h.id === selectedId)
   const selectedCard = model.cards.find(c => c.id === (selectedHold ? selectedHold.cardId : selectedId))
   const fixedContract = selectedCard && model.contracts.find(c => c.id === selectedCard.contractId)
   amountField(form, 'amount', 'Importo', true, selectedHold ? euro(selectedHold.remaining).slice(2) : undefined)
-  field(form, 'date', 'Data del movimento già avvenuto', { type: 'date', required: true, value: today() })
   const transfer = kind === 'transfer' || kind === 'topup'
   const expense = kind === 'expense' || kind === 'capture'
   if (transfer) {
@@ -379,6 +475,10 @@ function movementEditor(kind, selectedId) {
   }
   if (kind === 'settlement' || kind === 'capture') field(form, 'confirmExcess',
     kind === 'settlement' ? 'Ho già pagato un importo superiore' : 'L’addebito è arrivato dopo la scadenza o con un importo maggiore', { type: 'checkbox' })
+  if (expense || kind === 'income') field(form, 'category', 'Categoria', {
+    options: [[expense ? 'expense' : 'income', expense ? 'Spese generali' : 'Entrate generali']]
+  })
+  field(form, 'date', 'Data del movimento già avvenuto', { type: 'date', required: true, value: today() })
   field(form, 'reason', 'Nota (facoltativa)', { maxlength: '120' })
   configureForm(form, 'Controlla registrazione', data => {
     const minor = cents(data.amount)
@@ -395,7 +495,7 @@ function movementEditor(kind, selectedId) {
         '. ' + label(to) + ' passa a ' + euro(BigInt(to.booked) + BigInt(minor)) + '. Commissione ' + euro(feeMinor) + '.'
     } else if (expense) {
       const [method, target] = data.method.split('/')
-      movement = { ...common, type: 'expense', categoryId: 'expense', ...(method === 'card' ? { cardId: target } : { accountId: target }),
+      movement = { ...common, type: 'expense', categoryId: data.category, ...(method === 'card' ? { cardId: target } : { accountId: target }),
         ...(selectedHold ? { holdId: selectedHold.id, confirmExcess: data.confirmExcess === 'on' } : {}) }
       const card = model.cards.find(x => x.id === target)
       const owner = card && model.contracts.find(x => x.id === card.contractId)
@@ -404,7 +504,7 @@ function movementEditor(kind, selectedId) {
           'L’importo da pagare diventa ' + euro(BigInt(owner.due) + BigInt(minor) - BigInt(owner.credit))) + '.' :
         'Spesa · ' + euro(minor) + '. Il saldo del conto collegato diminuisce.'
     } else if (kind === 'income') {
-      movement = { ...common, type: 'income', accountId: data.account, categoryId: 'income' }
+      movement = { ...common, type: 'income', accountId: data.account, categoryId: data.category }
       description = 'Entrata · ' + euro(minor) + '. Il saldo aumenterà su ' + label(model.cash.find(a => a.id === data.account)) + '.'
     } else {
       movement = { ...common, type: 'settlement', contractId: fixedContract.id, confirmExcess: data.confirmExcess === 'on' }
@@ -662,29 +762,55 @@ function performancePanel() {
     } finally { cancel.remove() }
   })
 }
+const currentMode = navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'Dalla schermata Home' : 'Da browser'
+function loadSample() {
+  return button('Carica dati di prova', () => void guarded(async () => {
+    await seed(engine, newId())
+    await refresh()
+    show('accounts')
+    feedback('Dati di prova pronti.')
+  }), true)
+}
+function settings() {
+  heading('Altro')
+  panel('Impostazioni', named('Modalità', currentMode))
+  panel('Collaudo', go('Strumenti QA', 'qa'))
+}
+function diagnostics() {
+  heading('Strumenti QA')
+  panel('Versione', note('Commit ' + COMMIT), note(currentMode), note(connectionText()))
+  if (!model && !catalog.control.purge) panel('Dati sintetici', loadSample())
+  if (model || catalog.control.purge) panel('Dati sintetici', go('Copie di prova e ripristino', 'recovery'))
+  panel('Prestazioni', go('Prova tempi', 'performance'))
+}
+function future(name) {
+  heading(name)
+  panel(null, note('Questa sezione sarà disponibile in una fase successiva.'), go('Vai ai conti', 'accounts'))
+}
 let viewSequence = 0
 function show(next = route, id = detailId) {
+  const initial = viewSequence === 0
   route = next
   detailId = id
   const sequence = ++viewSequence
   screen.replaceChildren()
-  for (const nav of document.querySelectorAll('nav button')) {
-    if (nav.dataset.route === next) nav.setAttribute('aria-current', 'page')
+  const activeSection = ['entry','expense','income','transfer','topup','capture','settlement'].includes(next) ? 'entry' :
+    ['settings','qa','recovery','performance'].includes(next) ? 'settings' : ['home','wealth'].includes(next) ? next : 'accounts'
+  for (const nav of document.querySelectorAll('.signature-nav button')) {
+    if (nav.dataset.route === activeSection) nav.setAttribute('aria-current', 'page')
     else nav.removeAttribute('aria-current')
   }
-  if (!model) {
+  if (next === 'settings') settings()
+  else if (next === 'qa') diagnostics()
+  else if (next === 'home' || next === 'wealth') future(next === 'home' ? 'Home' : 'Patrimonio')
+  else if (next === 'performance') performancePanel()
+  else if (!model) {
     if (catalog.control.purge) {
       recovery()
       return
     }
     heading('Conti e carte')
-    panel('Dati di prova', note('Inizia con conti sintetici. Usa esclusivamente importi inventati.'),
-      button('Carica dati di prova', () => void guarded(async () => {
-        await seed(engine, newId())
-        await refresh()
-        show('accounts')
-        feedback('Dati di prova pronti.')
-      }), true))
+    panel('Nessun conto', go('Strumenti QA', 'qa'))
   } else {
     if (catalog.control.datasetVersion === 1 && !['accounts', 'account', 'history', 'recovery'].includes(next)) {
       recovery()
@@ -698,13 +824,12 @@ function show(next = route, id = detailId) {
       case 'account-new': accountEditor(); break
       case 'account-edit': accountEditor(account); break
       case 'terms': conditions(account); break
-      case 'cards': cardList(); break
       case 'card': cardDetail(card); break
       case 'card-new': addCard(); break
       case 'card-edit': manageCard(card); break
       case 'card-replace': addCard(id); break
       case 'pending': pendingList(card); break
-      case 'entry': entry(); break
+      case 'entry': movementEditor('expense'); break
       case 'reconcile': reconcileEditor(id); break
       case 'history': void history(id, sequence).catch(fail); break
       case 'recovery': recovery(); break
@@ -712,7 +837,7 @@ function show(next = route, id = detailId) {
       default: movementEditor(next, id)
     }
   }
-  screen.querySelector('h1')?.focus()
+  if (!initial) screen.querySelector('h1')?.focus()
 }
 
 for (const nav of document.querySelectorAll('[data-route]')) {
@@ -722,15 +847,11 @@ for (const nav of document.querySelectorAll('[data-route]')) {
     void guarded(async () => { await refresh(); show(nav.dataset.route, null) })
   })
 }
-function connectivity() {
-  const online = navigator.onLine ? 'Online' : 'Senza connessione'
-  byId('connection').textContent = online + (navigator.serviceWorker?.controller ? ' · Disponibile anche offline' : '')
+function connectionText() {
+  return (navigator.onLine ? 'Online' : 'Senza connessione') +
+    (navigator.serviceWorker?.controller ? ' · Disponibile anche offline' : '')
 }
-window.addEventListener('online', connectivity)
-window.addEventListener('offline', connectivity)
-navigator.serviceWorker?.addEventListener('controllerchange', connectivity)
-build.textContent = 'Commit ' + COMMIT + ' · ' +
-  (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'Dalla schermata Home' : 'Da browser')
+for (const control of document.querySelectorAll('[data-icon]')) control.prepend(icon(control.dataset.icon))
 try {
   const port = await openAccountsIndexedDB({ name: 'wealth-os-v5-accounts-qa', onBlocked: () => {
     feedback('Chiudi le altre schede di collaudo per completare l’apertura.', true)
@@ -741,7 +862,7 @@ try {
   engine = createEngine(port, { accountsEnabled: true })
   await refresh()
   show()
-  if (navigator.serviceWorker) void navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(connectivity, () =>
+  if (navigator.serviceWorker) void navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() =>
     feedback('L’apertura senza connessione non è ancora pronta.', true))
 } catch (error) {
   blocked = true
@@ -750,5 +871,4 @@ try {
   fail(error)
 } finally {
   screen.setAttribute('aria-busy', 'false')
-  connectivity()
 }

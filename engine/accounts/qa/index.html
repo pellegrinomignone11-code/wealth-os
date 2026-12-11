@@ -10,18 +10,22 @@
 <title>Wealth OS · Conti e carte QA</title>
 </head>
 <body>
-<header>
-  <div class="brand"><span aria-hidden="true">W</span><div>Wealth OS <small>Collaudo · Conti e carte</small></div></div>
-  <p id="build"></p>
+<header class="signature-header">
+  <button type="button" class="brand" data-route="accounts" aria-label="Wealth OS, Conti">
+    <svg viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg>
+    <span>WEALTH OS</span>
+  </button>
+  <button type="button" class="icon-button" data-route="settings" data-icon="settings" aria-label="Impostazioni"></button>
 </header>
-<nav aria-label="Sezioni">
-  <button type="button" data-route="accounts">Conti</button>
-  <button type="button" data-route="cards">Carte</button>
-  <button type="button" data-route="entry">Registra</button>
-</nav>
 <div id="feedback" role="status" aria-live="polite"></div>
-<main id="screen" aria-busy="true"><p>Apertura dei dati di prova…</p></main>
-<footer><button type="button" data-route="recovery">Copie di prova e ripristino</button><span id="connection"></span></footer>
+<main id="screen" aria-busy="true"><p>Apertura…</p></main>
+<nav class="signature-nav" aria-label="Navigazione Signature">
+  <button type="button" data-route="home" data-icon="home"><span>Home</span></button>
+  <button type="button" data-route="accounts" data-icon="accounts"><span>Conti</span></button>
+  <button type="button" class="signature-new" data-route="entry" data-icon="plus"><span>Nuovo</span></button>
+  <button type="button" data-route="wealth" data-icon="wealth"><span>Patrimonio</span></button>
+  <button type="button" data-route="settings" data-icon="more"><span>Altro</span></button>
+</nav>
 <script type="module" src="./qa.js"></script>
 </body>
 </html>

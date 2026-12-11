@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 
 export const HOME = '/wealth-os/phase02/'
 const mime = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png',
-  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' }
+  '.ttf': 'font/ttf', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' }
 
 export async function serveAccountsZip(zipPath) {
   const stage = await mkdtemp(join(tmpdir(), 'wealth-accounts-qa-'))

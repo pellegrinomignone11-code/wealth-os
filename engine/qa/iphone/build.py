@@ -18,12 +18,15 @@ if len(sys.argv) != (3 if PHASE02 else 2):
 SCOPE = 'wealth-os/phase02' if PHASE02 else 'wealth-os/phase01'
 CACHE_PREFIX = 'wealth-v5-accounts-qa-' if PHASE02 else 'wealth-v5-core-qa-'
 RELEASE_SOURCE = ROOT / 'engine/accounts/qa' if PHASE02 else SOURCE
-RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js'] if PHASE02 else [
+RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js', 'signature.js'] if PHASE02 else [
     'index.html', 'qa.css', 'icon.svg', 'qa.js', 'cases.js'
 ]
 IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+\.js)['"]""")
 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
 assets = {f'{SCOPE}/{filename}': (RELEASE_SOURCE / filename).read_bytes() for filename in RELEASE_FILES}
+if PHASE02:
+    for filename in ('Manrope-Variable.ttf', 'OFL.txt'):
+        assets[f'{SCOPE}/fonts/{filename}'] = (RELEASE_SOURCE / 'fonts' / filename).read_bytes()
 assets[f'{SCOPE}/build-info.js'] = f'export const COMMIT = "{commit}"\n'.encode()
 
 
