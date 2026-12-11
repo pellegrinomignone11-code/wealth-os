@@ -50,13 +50,22 @@ assets[f'{SCOPE}/manifest.webmanifest'] = json.dumps({
     'icons': [{'src': f'./icon-{size}.png', 'sizes': f'{size}x{size}', 'type': 'image/png'}
               for size in (192, 512)],
 }, separators=(',', ':')).encode()
-fingerprints = {f'/{key}': hashlib.sha256(body).hexdigest() for key, body in sorted(assets.items())}
-cache_id = hashlib.sha256(json.dumps(fingerprints).encode()).hexdigest()[:20]
+# Pages serves index.html at the slash-terminated directory URL.
+fingerprints = {
+    (f'/{SCOPE}/' if key == f'{SCOPE}/index.html' else f'/{key}'): hashlib.sha256(body).hexdigest()
+    for key, body in sorted(assets.items())
+}
+worker = (SOURCE / 'worker.js').read_bytes()
+cache_id = hashlib.sha256(json.dumps(fingerprints).encode() + b'\0' + worker).hexdigest()[:20]
 assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "wealth-v5-core-qa-{cache_id}"\n'
-                           f'const FILES = {json.dumps(fingerprints, indent=2)}\n'
-                           + (SOURCE / 'worker.js').read_text()).encode()
+                           f'const FILES = {json.dumps(fingerprints, indent=2)}\n').encode() + worker
+for filename in ('qa-recovery.html', 'qa-recovery.js'):
+    assets[f'wealth-os/{filename}'] = (SOURCE / filename).read_bytes()
 assets['_redirects'] = f'/ /{SCOPE}/ 302\n'.encode()
-assets['_headers'] = f'/{SCOPE}/sw.js\n  Cache-Control: no-cache\n/{SCOPE}/*\n  X-Robots-Tag: noindex, nofollow\n'.encode()
+assets['_headers'] = (
+    f'/{SCOPE}/sw.js\n  Cache-Control: no-cache\n/{SCOPE}/*\n  X-Robots-Tag: noindex, nofollow\n'
+    '/wealth-os/qa-recovery*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n'
+).encode()
 with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_DEFLATED) as archive:
     for name, body in sorted(assets.items()):
         member = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
