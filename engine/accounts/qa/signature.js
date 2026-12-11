@@ -35,3 +35,29 @@ export function icon(name) {
   shape.append(path(paths[name]))
   return shape
 }
+
+// A shared disclosure keeps the visible glyph separate from its touch target.
+export function informationLabel(label, { name, id }, ...content) {
+  const block = document.createElement('div')
+  const row = document.createElement('div')
+  const trigger = document.createElement('button')
+  const panel = document.createElement('div')
+  row.className = 'information-label'
+  trigger.className = 'information-trigger'
+  trigger.type = 'button'
+  trigger.setAttribute('aria-label', name)
+  trigger.setAttribute('aria-expanded', 'false')
+  trigger.setAttribute('aria-controls', id)
+  trigger.append(icon('info'))
+  panel.className = 'information-panel'
+  panel.id = id
+  panel.hidden = true
+  panel.append(...content)
+  trigger.addEventListener('click', () => {
+    panel.hidden = !panel.hidden
+    trigger.setAttribute('aria-expanded', String(!panel.hidden))
+  })
+  row.append(label, trigger)
+  block.append(row, panel)
+  return block
+}

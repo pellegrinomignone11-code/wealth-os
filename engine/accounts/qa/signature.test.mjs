@@ -72,6 +72,27 @@ test('Signature: layout approvato su dati sintetici registrati, font locale e vi
     assert.equal(await page.locator('.signature-hero').evaluate(e =>
       parseFloat(getComputedStyle(e, '::before').width) < e.clientWidth &&
       getComputedStyle(e, '::before').maskImage !== 'none'), true)
+    const information = page.getByRole('button', { name: 'Dettagli della liquidità' })
+    const geometry = await information.evaluate(trigger => {
+      const label = trigger.previousElementSibling
+      const glyph = trigger.querySelector('svg')
+      const a = label.getBoundingClientRect()
+      const b = glyph.getBoundingClientRect()
+      const hit = trigger.getBoundingClientRect()
+      return { distance: b.left - a.right, center: (b.top + b.bottom - a.top - a.bottom) / 2,
+        size: [b.width, b.height], target: [hit.width, hit.height],
+        sameColor: getComputedStyle(label).color === getComputedStyle(glyph).color }
+    })
+    assert.deepEqual(geometry, { distance: 6, center: 0, size: [14, 14], target: [44, 44], sameColor: true })
+    await information.press('Enter')
+    assert.equal(await information.getAttribute('aria-expanded'), 'true')
+    assert.equal(await page.locator('#liquidity-information').isVisible(), true)
+    await information.press('Space')
+    assert.equal(await information.getAttribute('aria-expanded'), 'false')
+    await information.tap({ position: { x: 40, y: 40 } })
+    assert.equal(await information.getAttribute('aria-expanded'), 'true')
+    await information.tap({ position: { x: 40, y: 40 } })
+    assert.equal(await page.locator('#liquidity-information').isVisible(), false)
     await capture('00-Confronto-Conti')
     await nav('Nuovo')
     assert.deepEqual(await page.locator('input[name=amount]').evaluate(e => {

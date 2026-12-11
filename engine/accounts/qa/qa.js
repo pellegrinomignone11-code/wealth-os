@@ -7,7 +7,7 @@ import { encodeBackup } from '../engine/application/snapshot.js'
 import { generatedSnapshot } from '../engine/qa/fixtures.js'
 import { seed } from '../engine/accounts/fixtures.js'
 import { byId, button, cents, euro, field, group, make, today } from './forms.js'
-import { icon } from './signature.js'
+import { icon, informationLabel } from './signature.js'
 import { COMMIT } from './build-info.js'
 
 const screen = byId('screen')
@@ -160,13 +160,10 @@ function accountList() {
   title.setAttribute('aria-label', 'Conti')
   title.tabIndex = -1
   const access = model.cash.map(row => row.accessibleOwn)
-  const info = make('details', undefined, 'liquidity-info')
-  const summary = make('summary')
-  summary.setAttribute('aria-label', 'Dettagli della liquidità')
-  summary.append(icon('info'))
-  info.append(summary, named('Quanto puoi usare con denaro tuo', access.includes(null) ? 'Stima incompleta' :
-    euro(access.reduce((sum, amount) => sum + BigInt(amount), 0n))), named('Debiti', euro(totals.liabilities)))
-  hero.append(group(title, info), make('p', displayEuro(totals.cash), 'amount'))
+  const info = informationLabel(title, { name: 'Dettagli della liquidità', id: 'liquidity-information' },
+    named('Quanto puoi usare con denaro tuo', access.includes(null) ? 'Stima incompleta' :
+      euro(access.reduce((sum, amount) => sum + BigInt(amount), 0n))), named('Debiti', euro(totals.liabilities)))
+  hero.append(info, make('p', displayEuro(totals.cash), 'amount'))
   const current = model.cash.filter(row => row.profile?.state !== 'archived').sort((a, b) => {
     const difference = BigInt(b.booked) - BigInt(a.booked)
     return difference < 0n ? -1 : difference > 0n ? 1 : 0
