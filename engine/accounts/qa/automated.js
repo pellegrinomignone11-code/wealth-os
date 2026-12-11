@@ -59,6 +59,8 @@ export function renderAutomated(container, env) {
   area.append(make('h2','Automated Hardware Test Runner'))
   const status = make('p')
   status.setAttribute('role','status')
+  const actionStatus = make('p')
+  actionStatus.setAttribute('role','status')
   const rows = make('ul')
   const remaining = make('ul')
   const progress = make('progress')
@@ -131,6 +133,7 @@ export function renderAutomated(container, env) {
     const repetitions = Number(repeats.value)
     if (![0,1000,10000,50000].includes(size) || ![1,3].includes(repetitions)) return
     if (wanted === 'stress' && !confirm(size ? `Avviare stress test e benchmark sintetico con ${size} eventi?` : 'Avviare le prove sintetiche estese?')) return
+    actionStatus.textContent = ''
     cancellation = new AbortController()
     stop.disabled = false
     for (const control of [start,profile,volume,repeats]) control.disabled = true
@@ -184,7 +187,9 @@ export function renderAutomated(container, env) {
         }
       })
     } catch (error) {
-      status.textContent = error.message === 'QA_RUNNER_BUSY' ? 'Collaudo già in corso in un’altra vista.' : error.message
+      actionStatus.textContent = error.message === 'QA_RUNNER_BUSY' ? 'Collaudo già in corso in un’altra vista.'
+        : error.message === 'QA_STOPPED' ? 'Prova interrotta. Puoi riprendere dal checkpoint.'
+        : error.message
     } finally {
       liveSince = null
       cancellation = null
@@ -199,7 +204,7 @@ export function renderAutomated(container, env) {
     const session = getManual()
     const model = session.operator.model?.trim()
     const ios = session.operator.ios?.trim()
-    const modelDeclared = /^iPhone(?: [0-9]{1,2}| SE| X[RS]?)(?: (?:Pro|Max|Plus|mini)){0,2}$/i.test(model) ? model : null
+    const modelDeclared = /^iPhone(?: [0-9]{1,2}e?| SE| X[RS]?| Air)(?: (?:Pro|Max|Plus|mini)){0,2}$/i.test(model) ? model : null
     const iOSDeclared = /^(?:iOS )?\d{1,2}(?:\.\d{1,2}){0,2}$/i.test(ios) ? ios : null
     download({
       format:'wealth-os-automated-hardware', version:1, runnerVersion:RUNNER_VERSION,
@@ -291,7 +296,7 @@ export function renderAutomated(container, env) {
   }
   guided.append(make('h3','Verifica guidata'),make('p','La prova usa un libro sintetico persistente e lo elimina al completamento.'),
     setupGuided,testGuided,removeGuided,guidedStatus)
-  area.append(start,stop,exported,progress,elapsed,status,rows,guided,make('h3','Verifiche manuali residue'),remaining)
+  area.append(start,stop,exported,progress,elapsed,status,actionStatus,rows,guided,make('h3','Verifiche manuali residue'),remaining)
   container.append(area)
   render()
   return render
