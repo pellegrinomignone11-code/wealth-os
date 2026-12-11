@@ -1,3 +1,5 @@
+import { generatedSnapshot } from '../qa/fixtures.js'
+
 export const FIXED = '2026-06-02T10:00:00.000Z'
 export const date = '2026-06-01'
 export const clock = () => ({ today: '2026-06-02', timestamp: FIXED })
@@ -31,4 +33,14 @@ export async function credit(engine, id = 'credit') {
       limitMinor: '100000' }, openingMinor: '0', equityId: 'equity'
   }))
   await send(engine, command('instrument-' + id, 'card.add', { instrument: instrument(id + '-card', id) }))
+}
+
+export function accountsDataset(eventCount) {
+  const snapshot = generatedSnapshot(eventCount)
+  snapshot.datasetVersion = 2
+  for (let i = 0; i < 18; i++) snapshot.log.push({ command: {
+    id: 'profilo-' + i, action: 'account.profile', accountId: 'bank-' + i, type: 'current',
+    terms: { access: 'available' }
+  }, clock: { today: '2037-01-02', timestamp: '2037-01-02T10:00:00.000Z' } })
+  return snapshot
 }

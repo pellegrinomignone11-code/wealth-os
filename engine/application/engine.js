@@ -1,5 +1,5 @@
 import { ACCOUNT_STORE_NAMES, ACCOUNT_VERSIONS } from '../accounts/schema.js'
-import { planAccounts, reconciliationEvidence } from '../accounts/commands.js'
+import { planAccounts, reconciliationEvidence, reconciliationToken } from '../accounts/commands.js'
 import { pending, positivePart } from '../accounts/domain.js'
 import { requireThat, integer } from '../domain/money.js'
 import { identifier, position, replay } from '../domain/ledger.js'
@@ -288,7 +288,7 @@ export function createEngine(port, {
         if (accountsEnabled) {
           requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
           if (command.action === 'reconcile.record') {
-            requireThat(token === canonical([context, command.observation, command.evidence]), 'INVALID_RECONCILIATION_TOKEN')
+            requireThat(token === reconciliationToken(context, command), 'INVALID_RECONCILIATION_TOKEN')
           }
         }
         const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
@@ -340,7 +340,18 @@ export function createEngine(port, {
           ...accountReader(tx, id),
           getAccounts: async ids => new Map(await Promise.all(ids.map(async key => [key, await tx.get('accounts', [id, key])])))
         }, clock(book.timezone).today)
-        return { observation, evidence, expected, token: canonical([expected, observation, evidence]) }
+        return { observation, evidence, expected }
+      })
+    },
+    async accountHistory(accountId) {
+      requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
+      identifier(accountId)
+      return run(['control', 'postings', 'journal'], READ, async tx => {
+        const { activeBookId: id, purge } = await readControl(tx)
+        requireThat(id && !purge, 'NO_ACTIVE_BOOK')
+        const rows = await tx.list('postings', [id, accountId], 'accountDate')
+        const last = [...new Set(rows.reverse().map(row => row.sequence))].slice(0, 100)
+        return withoutBook(await Promise.all(last.map(sequence => tx.get('journal', [id, sequence]))))
       })
     },
     async accountsView({ through, watermark } = {}) {
@@ -353,10 +364,12 @@ export function createEngine(port, {
         requireThat(id && !control.purge, 'NO_ACTIVE_BOOK')
         const book = await tx.get('books', id)
         const date = clock(book.timezone)
-        const [accounts, profiles, cards, contracts, holds, reconciliations, balances] = await Promise.all(
+        const [accounts, profiles, contracts, cards, holds, reconciliations, balances] = await Promise.all(
           ['accounts', ...ACCOUNT_STORE_NAMES, 'balances'].map(store => tx.list(store, [id]).then(withoutBook))
-        ).then(([a, p, c, i, h, r, b]) => [a, p, i, c, h, r, b])
-        const rows = await tx.list('postings', [id], 'accountDate')
+        )
+        const reconciledAccounts = [...new Set(reconciliations.map(row => row.accountId))]
+        const rows = through ? await tx.list('postings', [id], 'accountDate') :
+          (await Promise.all(reconciledAccounts.map(accountId => tx.list('postings', [id, accountId], 'accountDate')))).flat()
         const current = new Map(balances.map(row => [row.accountId, integer(row.minor)]))
         const booked = through ? new Map() : current
         if (through) for (const row of rows) {
@@ -383,7 +396,8 @@ export function createEngine(port, {
           return { ...contract, due: due.toString(), credit: positivePart(value).toString(), committed: committed.toString(),
             estimatedLimit: contract.limitMinor == null ? null : (integer(contract.limitMinor) - due - committed).toString() }
         })
-        const verification = reconciliations.map(row => ({ ...row, superseded: rows.some(posting =>
+        const reversed = new Set(reconciliations.filter(row => row.decision === 'reversed').map(row => row.originalId))
+        const verification = reconciliations.sort((a, b) => a.commandSequence - b.commandSequence).map(row => ({ ...row, reversed: reversed.has(row.id), superseded: rows.some(posting =>
           posting.accountId === row.accountId && posting.date <= row.date && posting.sequence > row.evidence.throughSequence &&
           (row.eventId === null || posting.sequence !== row.evidence.throughSequence + 1)) }))
         return { control, throughSequence: Math.min(watermark ?? book.meta.events, book.meta.events), cash, contracts: credit, cards,

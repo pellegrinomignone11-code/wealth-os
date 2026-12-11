@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { reconciliationToken } from './commands.js'
 import { createEngine } from '../application/engine.js'
 import { decodeBackup, encodeBackup } from '../application/snapshot.js'
 import { memoryStore } from '../persistence/memory.js'
@@ -132,14 +133,16 @@ test('RC01/02/03/04/05/07: T14 nessuna preview mutante, conferma atomica e stori
   assert.equal(preview.evidence.delta, '-5000')
   assert.deepEqual(await e.context(), expected)
   await assert.rejects(e.dispatch(confirm, expected, 'not-a-token'), matchError('INVALID_RECONCILIATION_TOKEN'))
-  await e.dispatch(confirm, expected, preview.token)
-  assert.equal((await e.dispatch(confirm, expected, preview.token)).retry, true)
+  await assert.rejects(e.dispatch({ ...confirm, reason: 'diverso' }, expected, reconciliationToken(expected, confirm)),
+    matchError('INVALID_RECONCILIATION_TOKEN'))
+  await e.dispatch(confirm, expected, reconciliationToken(expected, confirm))
+  assert.equal((await e.dispatch(confirm, expected, reconciliationToken(expected, confirm))).retry, true)
   assert.equal((await e.verify()).totals.expenses, '0')
   const old = await e.accountsView({ through: date, watermark: preview.evidence.throughSequence })
   assert.equal(old.cash.find(a => a.id === 'bank').booked, '10000')
   const next = await reconcile(e, 'review', { minor: '3000' })
   await send(e, expense('new-expense'))
-  await assert.rejects(e.dispatch(next.confirm, next.preview.expected, next.preview.token), matchError('STALE_CONTEXT'))
+  await assert.rejects(e.dispatch(next.confirm, next.preview.expected, reconciliationToken(next.preview.expected, next.confirm)), matchError('STALE_CONTEXT'))
   assert.equal((await e.accountsView()).reconciliations[0].superseded, true)
   await assert.rejects(e.previewReconciliation({ ...preview.observation, kind: 'available' }), matchError('INVALID_OBSERVATION'))
 })
@@ -152,14 +155,14 @@ test('RC06/08 periodo chiuso e abort dell’aggiornamento della riconciliazione'
   const e = await fresh(port, { clock: () => ({ today: '2026-07-02', timestamp: '2026-07-02T10:00:00.000Z' }) })
   await send(e, command('close-june', 'close', { month: '2026-06', anomalies: [], reason: '' }))
   const { preview, confirm } = await reconcile(e, 'closed-adjust')
-  await assert.rejects(e.dispatch(confirm, preview.expected, preview.token), matchError('PERIOD_CLOSED'))
+  await assert.rejects(e.dispatch(confirm, preview.expected, reconciliationToken(preview.expected, confirm)), matchError('PERIOD_CLOSED'))
   fail = true
   const open = { ...confirm, effectiveDate: '2026-07-02' }
-  await assert.rejects(e.dispatch(open, preview.expected, preview.token), /injected/)
+  await assert.rejects(e.dispatch(open, preview.expected, reconciliationToken(preview.expected, open)), /injected/)
   fail = false
   assert.deepEqual(await e.context(), preview.expected)
   assert.equal((await e.verify()).totals.cash, '10000')
-  await e.dispatch(open, preview.expected, preview.token)
+  await e.dispatch(open, preview.expected, reconciliationToken(preview.expected, open))
   assert.equal((await e.verify()).totals.cash, '5000')
 })
 
@@ -186,4 +189,53 @@ test('DB04/05/07 restauro V1, promozione, replay V2 e purge dei nuovi store', as
   const stale = await engine.previewRestore(exported)
   await assert.rejects(engine.stageRestore({ bookId: 'old', raw: exported, expected: stale.expected, confirmation: stale.confirmation }),
     matchError('RETIRED_BOOK'))
+})
+
+test('DB04: un archivio V4 migrato, promosso ed esportato conserva il prefisso V1 e le evidenze', async () => {
+  const { migrationFixture, fixed } = await import('../qa/fixtures.js')
+  const { previewMigration } = await import('../application/migration.js')
+  const source = migrationFixture()
+  const port = memoryStore()
+  const v1 = createEngine(port, { clock: fixed, legacyReader: source.readLegacy })
+  const baseline = await v1.context()
+  const migration = await previewMigration(source.readLegacy(), source.plan)
+  const staged = await v1.stageMigration({ bookId: 'legacy-v4', snapshot: migration.snapshot, expected: baseline,
+    confirmedChecksum: migration.checksum })
+  await v1.activate(staged.bookId, baseline, staged.checksum)
+  const v2 = createEngine(port, { accountsEnabled: true, clock, legacyReader: source.readLegacy })
+  const expected = await v2.context()
+  const promotion = await v2.stagePromotion('accounts-v2', expected)
+  await v2.activate(promotion.bookId, expected, promotion.checksum)
+  const raw = await v2.exportBackup()
+  const result = await decodeBackup(raw)
+  assert.deepEqual(result.snapshot.archive, migration.snapshot.archive)
+  assert.equal(result.compiled.totals.netWorth, 47500n)
+})
+
+test('CC12: commissioni incluse e autonome, retry senza spesa duplicata', async () => {
+  const e = await fresh()
+  const moved = movement('move-fee', 'transfer', { accountId: 'bank', to: 'saving', minor: '1000', feeMinor: '200', feeAccountId: 'expense' })
+  const before = await e.context()
+  await e.dispatch(moved, before)
+  assert.equal((await e.dispatch(moved, before)).retry, true)
+  const fee = movement('fee', 'fee', { accountId: 'bank', minor: '300', categoryId: 'expense' })
+  await send(e, fee)
+  assert.equal((await e.verify()).totals.expenses, '500')
+})
+
+test('RC09: due spese uguali, suggerimenti, storno compensativo della correzione', async () => {
+  const e = await fresh()
+  await send(e, expense('legit-one'))
+  await send(e, expense('legit-two'))
+  const { preview, confirm } = await reconcile(e, 'adjusted', { minor: '7000' })
+  assert.equal(preview.evidence.candidates.length, 2)
+  assert.equal((await e.query()).totals.expenses, '2000')
+  await e.dispatch(confirm, preview.expected, reconciliationToken(preview.expected, confirm))
+  const cmd = command('reverse-adjustment', 'reconcile.reverse', { reconciliationId: 'adjusted', date, reason: 'Evidenza aggiornata' })
+  await send(e, cmd)
+  await assert.rejects(send(e, { ...cmd, id: 'reverse-again' }), matchError('ALREADY_REVERSED'))
+  const view = await e.accountsView()
+  assert.equal(view.reconciliations[0].reversed, true)
+  assert.equal(view.reconciliations[1].decision, 'reversed')
+  assert.equal((await e.verify()).totals.cash, '8000')
 })

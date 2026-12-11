@@ -12,13 +12,18 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = Path(__file__).resolve().parent
-SCOPE = 'wealth-os/phase01'
+PHASE02 = len(sys.argv) == 3 and sys.argv[2] == '--phase02'
+if len(sys.argv) != (3 if PHASE02 else 2):
+    raise SystemExit('usage: python3 engine/qa/iphone/build.py OUTPUT.zip [--phase02]')
+SCOPE = 'wealth-os/phase02' if PHASE02 else 'wealth-os/phase01'
+CACHE_PREFIX = 'wealth-v5-accounts-qa-' if PHASE02 else 'wealth-v5-core-qa-'
+RELEASE_SOURCE = ROOT / 'engine/accounts/qa' if PHASE02 else SOURCE
+RELEASE_FILES = ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'forms.js'] if PHASE02 else [
+    'index.html', 'qa.css', 'icon.svg', 'qa.js', 'cases.js'
+]
 IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+\.js)['"]""")
 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-if len(sys.argv) != 2:
-    raise SystemExit('usage: python3 engine/qa/iphone/build.py OUTPUT.zip')
-assets = {f'{SCOPE}/{filename}': (SOURCE / filename).read_bytes()
-          for filename in ['index.html', 'qa.css', 'icon.svg', 'qa.js', 'cases.js']}
+assets = {f'{SCOPE}/{filename}': (RELEASE_SOURCE / filename).read_bytes() for filename in RELEASE_FILES}
 assets[f'{SCOPE}/build-info.js'] = f'export const COMMIT = "{commit}"\n'.encode()
 
 
@@ -35,17 +40,18 @@ def add_dependencies(path, body):
         add_dependencies(key, data.decode())
 
 
-for key in (f'{SCOPE}/qa.js', f'{SCOPE}/cases.js'):
+for key in [f'{SCOPE}/{name}' for name in RELEASE_FILES if name.endswith('.js')]:
     add_dependencies(key, assets[key].decode())
 with tempfile.TemporaryDirectory() as work:
     for size in (180, 192, 512):
         png = Path(work) / f'icon-{size}.png'
-        subprocess.run(['inkscape', str(SOURCE / 'icon.svg'), f'--export-width={size}',
+        subprocess.run(['inkscape', str(RELEASE_SOURCE / 'icon.svg'), f'--export-width={size}',
                         f'--export-filename={png}'], check=True, capture_output=True)
         assets[f'{SCOPE}/{png.name}'] = png.read_bytes()
 assets[f'{SCOPE}/manifest.webmanifest'] = json.dumps({
     'id': './', 'start_url': './', 'scope': './', 'display': 'standalone', 'lang': 'it',
-    'name': 'Wealth OS V5 Core QA', 'short_name': 'V5 CORE QA',
+    'name': 'Wealth OS V5 Accounts QA' if PHASE02 else 'Wealth OS V5 Core QA',
+    'short_name': 'V5 ACCOUNTS QA' if PHASE02 else 'V5 CORE QA',
     'background_color': '#080a0d', 'theme_color': '#080a0d',
     'icons': [{'src': f'./icon-{size}.png', 'sizes': f'{size}x{size}', 'type': 'image/png'}
               for size in (192, 512)],
@@ -56,15 +62,22 @@ fingerprints = {
     for key, body in sorted(assets.items())
 }
 worker = (SOURCE / 'worker.js').read_bytes()
+if PHASE02:
+    worker = worker.replace(b'/wealth-os/phase01/', b'/wealth-os/phase02/').replace(b'wealth-v5-core-qa-', CACHE_PREFIX.encode())
+
 cache_id = hashlib.sha256(json.dumps(fingerprints).encode() + b'\0' + worker).hexdigest()[:20]
-assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "wealth-v5-core-qa-{cache_id}"\n'
+assets[f'{SCOPE}/sw.js'] = (f'const CACHE = "{CACHE_PREFIX}{cache_id}"\n'
                            f'const FILES = {json.dumps(fingerprints, indent=2)}\n').encode() + worker
 for filename in ('qa-recovery.html', 'qa-recovery.js'):
-    assets[f'wealth-os/{filename}'] = (SOURCE / filename).read_bytes()
+    if PHASE02:
+        content = (SOURCE / filename).read_text().replace('phase01/', 'phase02/').replace('V5 CORE QA', 'V5 ACCOUNTS QA')
+        assets[f'wealth-os/accounts-{filename}'] = content.replace('./qa-recovery.js', './accounts-qa-recovery.js').encode()
+    else:
+        assets[f'wealth-os/{filename}'] = (SOURCE / filename).read_bytes()
 assets['_redirects'] = f'/ /{SCOPE}/ 302\n'.encode()
 assets['_headers'] = (
     f'/{SCOPE}/sw.js\n  Cache-Control: no-cache\n/{SCOPE}/*\n  X-Robots-Tag: noindex, nofollow\n'
-    '/wealth-os/qa-recovery*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n'
+    f'/wealth-os/{"accounts-" if PHASE02 else ""}qa-recovery*\n  Cache-Control: no-cache\n  X-Robots-Tag: noindex, nofollow\n'
 ).encode()
 with zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_DEFLATED) as archive:
     for name, body in sorted(assets.items()):

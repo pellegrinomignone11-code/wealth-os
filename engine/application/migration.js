@@ -181,7 +181,7 @@ export async function validateMigrationSnapshot(snapshot, digest = sha256) {
 
 export async function validateRestoredMigration(snapshot, digest = sha256) {
   const opening = await prepare(snapshot.archive.source, snapshot.archive.plan, digest)
-  const prefix = { ...snapshot, log: snapshot.log.slice(0, opening.snapshot.log.length) }
+  const prefix = { ...snapshot, datasetVersion: opening.snapshot.datasetVersion, log: snapshot.log.slice(0, opening.snapshot.log.length) }
   requireThat(canonical(prefix) === canonical(opening.snapshot), 'INVALID_MIGRATION_SNAPSHOT')
 }
 

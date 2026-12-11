@@ -21,7 +21,7 @@ function requestResult(request) {
 }
 
 export function openAccountsIndexedDB(options = {}) {
-  return openDatabase({ ...options, version: ACCOUNT_VERSIONS.database }, ACCOUNT_VERSIONS.database, ACCOUNT_STORES)
+  return openDatabase({ name: 'wealth-os-phase02', ...options, version: ACCOUNT_VERSIONS.database }, ACCOUNT_VERSIONS.database, ACCOUNT_STORES)
 }
 
 export function openIndexedDB(options = {}) {

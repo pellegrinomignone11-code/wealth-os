@@ -8,8 +8,10 @@ import { minor, minimum, MONETARY_TYPES, partial, pending, positivePart, safeTex
 const fields = {
   'account.open': ['account', 'type', 'terms', 'lastFour', 'institution', 'openingMinor', 'equityId'],
   'account.profile': ['accountId', 'type', 'terms', 'lastFour', 'institution'],
+  'account.edit': ['accountId', 'displayName', 'lastFour', 'institution'],
   'account.terms': ['accountId', 'terms'],
   'account.state': ['accountId', 'state'],
+  'card.open': ['contract', 'openingMinor', 'equityId', 'instrument'],
   'card.contract': ['contract', 'openingMinor', 'equityId'],
   'card.funding': ['contractId', 'funding'],
   'card.contractState': ['contractId', 'state'],
@@ -20,6 +22,7 @@ const fields = {
   'hold.release': ['holdId'],
   'money.record': ['movement'],
   'money.reverse': ['originalId', 'date', 'reason'],
+  'reconcile.reverse': ['reconciliationId', 'date', 'reason'],
   'reconcile.record': ['observation', 'evidence', 'decision', 'effectiveDate', 'equityId', 'reason']
 }
 
@@ -28,6 +31,20 @@ export function extended(command) { return Object.hasOwn(fields, command?.action
 const entry = (accountId, amount) => ({ accountId, minor: amount.toString() })
 const posting = (id, kind, date, postings, reason = '', originalId) =>
   ({ id, kind, date, postings, reason, ...(originalId === undefined ? {} : { originalId }) })
+
+export function reconciliationToken(expected, command) {
+  return canonical([expected, command.observation, command.evidence, command.decision,
+    command.effectiveDate, command.equityId, command.reason])
+}
+
+const movementFields = {
+  transfer: ['accountId', 'to', 'feeMinor', 'feeAccountId'],
+  settlement: ['contractId', 'confirmExcess'],
+  refund: ['accountId', 'categoryId', 'originalId'],
+  expense: ['accountId', 'categoryId', 'cardId', 'holdId', 'confirmExcess'],
+  fee: ['accountId', 'categoryId', 'cardId'],
+  income: ['accountId', 'categoryId']
+}
 
 export async function reconciliationEvidence(meta, input, reader, today) {
   observed(input, today)
@@ -77,10 +94,11 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
     requireThat(row, 'CARD_NOT_FOUND')
     return row
   }
-  async function addInstrument(input, predecessor = null) {
+  async function addInstrument(input, predecessor = null, stagedOwner = null) {
     record(input, ['id', 'contractId', 'label', 'medium', 'lastFour', 'expiresMonth'])
     requireThat(!await get('cardInstruments', input.id), 'DUPLICATE_CARD')
-    const owner = await contract(input.contractId)
+    const owner = stagedOwner ?? await contract(input.contractId)
+    requireThat(owner.id === input.contractId, 'CARD_CONTRACT_NOT_FOUND')
     requireThat(owner.state === 'active' && (!predecessor || predecessor.contractId === owner.id), 'CARD_NOT_AVAILABLE')
     requireThat(['physical', 'virtual'].includes(input.medium), 'INVALID_CARD')
     if (input.expiresMonth !== null) {
@@ -124,6 +142,13 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
       result = { accountId }
       break
     }
+    case 'account.edit': {
+      const old = await profile(command.accountId)
+      requireThat(old, 'ACCOUNT_NOT_AVAILABLE')
+      put('accountProfiles', { ...old, displayName: safeText(command.displayName, true),
+        lastFour: partial(command.lastFour), institution: safeText(command.institution ?? '') })
+      break
+    }
     case 'account.terms': {
       const old = await profile(command.accountId)
       requireThat(old, 'ACCOUNT_NOT_AVAILABLE')
@@ -142,12 +167,14 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
       put('accountProfiles', { ...old, state: command.state })
       break
     }
+    case 'card.open':
     case 'card.contract': {
       const c = command.contract
       record(c, ['id', 'label', 'type', 'funding', 'liability', 'limitMinor'])
       requireThat(!await get('cardContracts', c.id) && ['debit', 'credit', 'prepaid'].includes(c.type), 'INVALID_CARD_CONTRACT')
       safeText(c.label, true)
       await activeMoney(c.funding, c.type === 'prepaid' ? 'prepaid' : undefined)
+      let row = { ...c, state: 'active' }
       if (c.type === 'credit') {
         const liability = c.liability
         record(liability, ['id', 'openingDate'])
@@ -156,11 +183,12 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
         aggregate = await open({ id: liability.id, openingDate: liability.openingDate, label: c.label,
           class: 'liability', currency: 'EUR', monetary: false }, -openingAmount, command.equityId)
         claims.push({ type: 'contract-liability', key: liability.id, value: c.id })
-        put('cardContracts', { ...c, liability: liability.id, state: 'active' })
+        row = { ...row, liability: liability.id }
       } else {
         requireThat(c.liability === null && c.limitMinor === null && minor(command.openingMinor) === 0n, 'INVALID_CARD_CONTRACT')
-        put('cardContracts', { ...c, state: 'active' })
       }
+      if (command.action === 'card.open') await addInstrument(command.instrument, null, row)
+      put('cardContracts', row)
       break
     }
     case 'card.funding': {
@@ -215,8 +243,8 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
     }
     case 'money.record': {
       const m = command.movement
-      record(m, ['type', 'date', 'minor', 'accountId', 'to', 'categoryId', 'feeMinor', 'feeAccountId',
-        'cardId', 'contractId', 'holdId', 'originalId', 'confirmExcess', 'reason'])
+      requireThat(Object.hasOwn(movementFields, m?.type), 'INVALID_MOVEMENT')
+      record(m, ['type', 'date', 'minor', 'reason', ...movementFields[m.type]])
       civilDate(m.date)
       const amount = minor(m.minor, { positive: true })
       const reason = safeText(m.reason ?? '')
@@ -243,8 +271,8 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
         requireThat(original, 'INVALID_REFUND_ORIGINAL')
         const cardClaim = await reader.getClaim('card-event', original.id)
         const holdOwner = cardClaim ? await contract(cardClaim.contractId) : null
-        const destination = holdOwner?.liability ?? m.accountId
-        if (!holdOwner?.liability) await activeMoney(destination)
+        const destination = m.accountId ?? holdOwner?.liability ?? cardClaim?.funding
+        if (destination !== holdOwner?.liability) await activeMoney(destination)
         if (cardClaim) requireThat(destination === (holdOwner.liability ?? cardClaim.funding) || reason.length > 0, 'REFUND_DESTINATION')
         else requireThat(original.postings.some(row => row.accountId === destination && integer(row.minor) < 0n) ||
           reason.length > 0, 'REFUND_DESTINATION')
@@ -297,6 +325,20 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
       }
       break
     }
+    case 'reconcile.reverse': {
+      const row = await get('reconciliations', command.reconciliationId)
+      requireThat(row?.eventId && row.decision === 'adjusted', 'INVALID_RECONCILIATION')
+      const accountProfile = await profile(row.accountId)
+      requireThat(!accountProfile || accountProfile.state === 'active', 'ACCOUNT_NOT_AVAILABLE')
+      const reason = safeText(command.reason, true)
+      aggregate = await planCommand(meta, { id, action: 'correct', originalId: row.eventId, reversalId: id,
+        date: command.date, replacement: null, reason }, clock, reader)
+      claims.push({ type: 'reconciliation-reversal', key: row.id, value: id })
+      put('reconciliations', { id, accountId: row.accountId, date: row.date, commandSequence: meta.entries + 1,
+        observation: row.observation, evidence: row.evidence, decision: 'reversed', reason, eventId: id,
+        effectiveDate: command.date, originalId: row.id })
+      break
+    }
     case 'reconcile.record': {
       const observation = command.observation
       const row = await profile(observation?.accountId)
@@ -320,7 +362,7 @@ export async function planAccounts(meta, command, clock, reader, live = false) {
         aggregate = await post(posting(id, 'adjustment', command.effectiveDate, [entry(observation.accountId, delta),
           entry(identifier(command.equityId), -delta)], reason))
       }
-      put('reconciliations', { id, accountId: observation.accountId, date: observation.date, observation, evidence, decision,
+      put('reconciliations', { id, commandSequence: meta.entries + 1, accountId: observation.accountId, date: observation.date, observation, evidence, decision,
         reason, eventId: decision === 'adjusted' ? id : null, effectiveDate: decision === 'adjusted' ? command.effectiveDate : null })
       result = { reconciliationId: id, decision }
       break
