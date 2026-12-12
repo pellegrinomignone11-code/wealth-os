@@ -6,7 +6,7 @@ import * as data from './app/data.js'
 import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
 import { differenceView, holdView, nav, placeholder } from './ui/sheets.js'
-import { CATEGORIES, METHODS } from './seed.js'
+import { CATEGORIES, INCOME_CATEGORIES, INCOME_METHODS, METHODS } from './seed.js'
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
@@ -14,8 +14,13 @@ const methods = {
   ids: Object.keys(METHODS), label: id => METHODS[id].label + (METHODS[id].detail.startsWith('••') ? ' ' + METHODS[id].detail : ''),
   detail: id => ({ debit: 'Conto principale', credit: 'Addebito mensile sul conto', cash: 'Portafoglio', bank: 'Addebito diretto' })[id],
   icon: id => ({ debit: 'accounts', credit: 'accounts', cash: 'cash', bank: 'bank' })[id],
-  categoryIds: Object.keys(CATEGORIES), categoryLabel: id => CATEGORIES[id] ?? ''
+  categoryIds: Object.keys(CATEGORIES), categoryLabel: id => CATEGORIES[id] ?? INCOME_CATEGORIES[id] ?? ''
 }
+// Income: only accounts can receive it (no cards); its own categories.
+const incomeMethods = { ...methods, ids: INCOME_METHODS, categoryIds: Object.keys(INCOME_CATEGORIES),
+  label: id => id === 'bank' ? 'Conto principale' : methods.label(id),
+  detail: id => ({ bank: 'Accredito sul conto', cash: 'Portafoglio' })[id] }
+const methodsFor = kind => kind === 'income' ? incomeMethods : methods
 
 // Amount entry with a decimal comma: up to 7 integer digits and 2 decimals.
 const toMinor = text => {
@@ -39,8 +44,8 @@ function typeKey(s, key) {
 
 async function render() {
   const s = ui.sheet
-  if (s?.kind === 'quick') { const ctx = data.quickContext(); app.innerHTML = quickView(s, { categories: ctx.categories, methods, today: ctx.t.date }); return }
-  if (s?.kind === 'done') { app.innerHTML = doneView(s, methods); return }
+  if (s?.kind === 'quick') { const ctx = data.quickContext(s.mode); app.innerHTML = quickView(s, { categories: ctx.categories, methods: methodsFor(s.mode), today: ctx.t.date }); return }
+  if (s?.kind === 'done') { app.innerHTML = doneView(s, methodsFor(s.item.kind)); return }
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
@@ -49,12 +54,18 @@ async function render() {
 }
 
 function openQuick() {
-  const ctx = data.quickContext()
+  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now() }
+  setMode(ui.sheet, 'expense')
+}
+// Spesa · Entrata: same sheet and command id; switching mode reloads suggestions and defaults for that kind.
+function setMode(s, mode) {
+  const typed = s.mode && !s.prefilled && s.minor !== '0' ? { text: s.text, minor: s.minor } : null // keep an amount the user typed
+  const ctx = data.quickContext(mode)
   const top = ctx.suggestions[0]
-  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now(),
-    suggestions: ctx.suggestions, last: ctx.last, date: ctx.t.date, picker: null, warning: null, busy: false,
-    merchant: top?.merchant ?? '', categoryId: top?.prefill.categoryId ?? null, method: top?.prefill.method ?? 'debit',
-    text: top ? fromMinor(top.prefill.minor) : '', minor: top?.prefill.minor ?? '0', prefilled: Boolean(top) }
+  Object.assign(s, { mode, suggestions: ctx.suggestions, last: ctx.last, date: ctx.t.date, picker: null, warning: null, busy: false,
+    merchant: top?.merchant ?? '', categoryId: top?.prefill.categoryId ?? null, method: top?.prefill.method ?? (mode === 'income' ? 'bank' : 'debit'),
+    text: top ? fromMinor(top.prefill.minor) : '', minor: top?.prefill.minor ?? '0', prefilled: Boolean(top) })
+  if (typed) Object.assign(s, typed, { prefilled: false })
 }
 function apply(s, prefill) {
   Object.assign(s, { merchant: prefill.merchant, categoryId: prefill.categoryId, method: prefill.method,
@@ -63,11 +74,11 @@ function apply(s, prefill) {
 
 async function confirm(s) {
   if (s.busy) return
-  const risk = data.duplicateOf({ merchant: s.merchant.trim(), minor: s.minor, method: s.method })
+  const risk = data.duplicateOf({ merchant: s.merchant.trim(), minor: s.minor, method: s.method }, s.mode)
   if (risk && !s.warning) { s.warning = { ...risk, at: performance.now() }; return }
   if (s.warning && performance.now() - s.warning.at < 600) return // a double tap is not a second decision
   s.busy = true; await render()
-  const result = await data.recordExpense({ id: s.id, merchant: s.merchant.trim(), minor: s.minor, categoryId: s.categoryId,
+  const result = await data.recordMovement({ kind: s.mode, id: s.id, merchant: s.merchant.trim(), minor: s.minor, categoryId: s.categoryId,
     method: s.method, date: s.date, openedAt: s.openedAt })
   ui.sheet = { kind: 'done', ...result }
 }
@@ -88,6 +99,7 @@ const actions = {
   'choose-date': (s, el) => { s.date = el.dataset.id; s.picker = null },
   category: (s, el) => { s.categoryId = el.dataset.id },
   repeat: s => { if (s.last) apply(s, s.last) },
+  mode: (s, el) => { if (el.dataset.id !== s.mode) setMode(s, el.dataset.id) },
   confirm,
   undo: async s => { await data.undoExpense(s.item); ui.sheet = null },
   reset: async () => { app.innerHTML = bootScreen(); await data.reset(progress); ui.tab = 'home' },

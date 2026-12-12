@@ -6,6 +6,9 @@ export const CATEGORIES = {
   groceries: 'Spesa', bar: 'Bar e caffè', restaurants: 'Ristoranti', transport: 'Trasporti', fuel: 'Carburante',
   home: 'Casa e bollette', subscriptions: 'Abbonamenti', health: 'Salute', shopping: 'Acquisti', leisure: 'Tempo libero'
 }
+// Income categories: the engine records income with the same command as an expense (type "income").
+export const INCOME_CATEGORIES = { salary: 'Stipendio', refund: 'Rimborso', sale: 'Vendita', 'other-income': 'Altra entrata' }
+export const INCOME_METHODS = ['bank', 'cash']
 export const METHODS = {
   debit: { label: 'Debito', detail: '•• 4821', cardId: 'debit-card' },
   credit: { label: 'Credito', detail: '•• 7710', cardId: 'credit-card' },
@@ -21,6 +24,12 @@ const iso = date => date.toISOString().slice(0, 10)
 const addDays = (date, n) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + n))
 export const movementOf = (method, fields) => ({ ...fields, ...(METHODS[method].cardId ? { cardId: METHODS[method].cardId } : { accountId: METHODS[method].accountId }) })
 
+// Idempotent: the command ids make a second call return the stored result. Also adds them to books saved before they existed.
+export async function ensureIncomeCategories(engine) {
+  for (const [id, label] of Object.entries(INCOME_CATEGORIES)) await engine.dispatch({ id: 'setup-' + id, action: 'account',
+    account: { id, class: 'income', label, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }, await engine.context())
+}
+
 export async function seedBook(engine, today, progress = () => {}) {
   const rnd = random(20261212)
   const start = addDays(new Date(today + 'T00:00:00Z'), -75)
@@ -31,10 +40,11 @@ export async function seedBook(engine, today, progress = () => {}) {
   const expected = await engine.context()
   const book = await engine.stageEmpty('demo-book', 'Europe/Rome', expected)
   await engine.activate(book.bookId, expected, book.checksum)
-  const technical = [['equity', 'equity', 'Patrimonio iniziale'], ['salary', 'income', 'Stipendio'],
+  const technical = [['equity', 'equity', 'Patrimonio iniziale'],
     ...Object.entries(CATEGORIES).map(([id, label]) => [id, 'expense', label])]
   for (const [id, cls, label] of technical) await send({ id: 'setup-' + id, action: 'account',
     account: { id, class: cls, label, currency: 'EUR', openingDate: '2000-01-01', monetary: false } })
+  await ensureIncomeCategories(engine)
   await ensureSuspense(engine)
   const open = (id, label, type, minor, access = 'available') => send({ id: 'open-' + id, action: 'account.open',
     account: { id, label, class: 'asset', monetary: true, currency: 'EUR', openingDate: opening }, type, terms: { access },

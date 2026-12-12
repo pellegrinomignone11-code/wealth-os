@@ -93,6 +93,7 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 |---|---|---|
 | Intestazione Home | `.masthead` | Monogramma + "WEALTH OS" a sinistra, azione a destra (occhio: nasconde gli importi) |
 | Intestazione foglio | `.sheet-head` | Griglia 44 · titolo centrato · 44. Sinistra: chiudi (freccia giù). Destra: un'azione o vuoto |
+| Selettore a due voci | `.mode` | Al posto del titolo quando il foglio ha due modalità (Quick Entry: Spesa · Entrata). Bordo `--line`, voci da 40 px, voce attiva `--gold-soft` e testo oro; `role=radiogroup` |
 | Cifra principale | `.display` + `.trend` | Etichetta, importo, variazione in `--sage` se positiva; grafico a destra |
 | Coppia di figure | `.pair` / `.figure` | Due colonne uguali, filetto verticale, icona 20 px allineata all'etichetta |
 | Riquadro dominante | `.dominant` | Uno per schermata al massimo. Etichetta con icona 24, cifra `--t-dominant`, dettaglio espandibile |
@@ -116,7 +117,7 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 ## 8. Struttura delle schermate
 
 - **Home**: data · patrimonio · liquidità e debiti · disponibilità prudenziale · da verificare · mese. Sulla prima schermata (iPhone 13, 664 px utili) devono vedersi almeno il titolo e il contatore di "Da verificare".
-- **Quick Entry**: intestazione (chiudi · Nuova spesa · ripeti) · esercente · categorie · importo · conto e data · tastierino · Registra. Tutto entro 664 px, senza scorrere.
+- **Quick Entry**: intestazione (chiudi · Spesa/Entrata · ripeti) · esercente o provenienza · categorie · importo · conto e data · tastierino · Registra. Tutto entro 664 px, senza scorrere. In modalità Entrata cambiano solo i contenuti: categorie di entrata (4 colonne), solo conti (niente carte), conferma con importo "+" in `--sage`.
 - **Fogli di verifica** (saldo, preautorizzazione): intestazione · importo · spiegazione · azioni subito sotto, senza spazio vuoto in mezzo.
 - **Conferma**: segno di spunta, "Registrata", importo, esercente · categoria · conto, Annulla e Fatto. Nessun tempo di esecuzione né riferimenti tecnici.
 

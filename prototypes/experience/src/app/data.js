@@ -6,7 +6,7 @@ import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../..
 import { metric, monthFigures } from '../../../../engine/experimental/metric-quality.js'
 import { classifyUnexplained, monthMetrics, SUSPENSE } from '../../../../engine/experimental/reconciliation2.js'
 import { liquidityBreakdown, probableDuplicates } from '../../../../engine/experimental/card-matching.js'
-import { METHODS, movementOf, seedBook } from '../seed.js'
+import { ensureIncomeCategories, METHODS, movementOf, seedBook } from '../seed.js'
 
 const KEY = 'wealth-os-experience-v1'
 const zone = 'Europe/Rome'
@@ -19,7 +19,8 @@ export function now() {
   return { date, hour: Number(p.hour), weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: new Date().toISOString() }
 }
 export const shiftDate = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10)
-const live = () => store.index.filter(i => !i.reversed)
+// Expenses and income are kept apart: suggestions, duplicates and card matching only see movements of their own kind.
+const live = (kind = 'expense') => store.index.filter(i => !i.reversed && (i.kind ?? 'expense') === kind)
 const withDates = view => ({ ...view, holds: view.holds.map(h => ({ ...h, createdOn: store.holds[h.id]?.createdOn })) })
 const unlinkedCard = since => live().filter(i => !i.linkedHold && METHODS[i.method].cardId && (!since || i.date >= since))
   .map(i => ({ id: i.id, cardId: METHODS[i.method].cardId, minor: i.minor, date: i.date, holdId: null }))
@@ -40,6 +41,7 @@ export async function boot(progress) {
       const staged = await e.stageRestore({ raw: saved.backup, bookId: 'demo-restored', expected: p.expected, confirmation: p.confirmation })
       await e.activate('demo-restored', p.expected, staged.checksum)
       Object.assign(store, { index: saved.index, holds: saved.holds ?? {}, timings: saved.timings ?? [], dismissed: saved.dismissed ?? [] })
+      await ensureIncomeCategories(e)
       return
     } catch { store.engine = createEngine(memoryStore(), { accountsEnabled: true }) }
   }
@@ -85,18 +87,18 @@ export async function homeData() {
 }
 
 // ---------- Quick Entry ----------
-export function quickContext() {
+export function quickContext(kind = 'expense') {
   const t = now()
-  const history = live()
+  const history = live(kind)
   return { t, suggestions: suggest(history, t, { limit: 6 }), categories: frequentCategories(history, t, 10), last: repeatLast(history) }
 }
-export const duplicateOf = draft => duplicateRisk(live(), draft, now())
+export const duplicateOf = (draft, kind = 'expense') => duplicateRisk(live(kind), draft, now())
 // One command id per sheet: a second tap returns the stored result instead of a second movement.
-export async function recordExpense({ id, merchant, minor, categoryId, method, date, openedAt }) {
+export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt }) {
   const t = now()
-  await store.engine.dispatch({ id, action: 'money.record', movement: movementOf(method, { type: 'expense', date, categoryId, minor, reason: merchant }) },
+  await store.engine.dispatch({ id, action: 'money.record', movement: movementOf(method, { type: kind, date, categoryId, minor, reason: merchant }) },
     await store.engine.context())
-  const item = { id, merchant, categoryId, method, minor, date, hour: t.hour, weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: t.at }
+  const item = { kind, id, merchant, categoryId, method, minor, date, hour: t.hour, weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: t.at }
   if (!store.index.some(i => i.id === id)) { store.index.push(item); store.timings.push(Math.round(performance.now() - openedAt)) }
   await persist()
   return { item, ms: store.timings.at(-1) }

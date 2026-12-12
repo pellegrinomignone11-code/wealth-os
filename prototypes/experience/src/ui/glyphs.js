@@ -36,10 +36,16 @@ const PATHS = {
   home_bill: 'M5 10v10h14V10M3 11.5 12 4l9 7.5M10 20v-5h4v5',
   subscriptions: 'M4 5h16v11H4zm4 15h8M10 8.5v4l3.5-2z',
   health: 'M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z',
-  leisure: 'M4 8a2 2 0 0 0 2-2h12a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H6a2 2 0 0 0-2-2zm6 0v8m4-8v8'
+  leisure: 'M4 8a2 2 0 0 0 2-2h12a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H6a2 2 0 0 0-2-2zm6 0v8m4-8v8',
+  // income categories (same 24 grid, same stroke)
+  salary: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
+  refund: 'M9 7 5 11l4 4M5 11h9a5 5 0 0 1 0 10h-3',
+  sale: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
+  income_other: 'M12 3v14m-5-5 5 5 5-5M5 21h14'
 }
 export const CATEGORY_GLYPH = { bar: 'bar', restaurants: 'restaurants', groceries: 'groceries', shopping: 'shopping',
-  transport: 'transport', fuel: 'fuel', home: 'home_bill', subscriptions: 'subscriptions', health: 'health', leisure: 'leisure' }
+  transport: 'transport', fuel: 'fuel', home: 'home_bill', subscriptions: 'subscriptions', health: 'health', leisure: 'leisure',
+  salary: 'salary', refund: 'refund', sale: 'sale', 'other-income': 'income_other' }
 
 export const glyph = (name, size = 22, extra = '') =>
   `<svg class="glyph ${extra}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${PATHS[name]}"/></svg>`

@@ -67,6 +67,14 @@ Separazione: `src/app/data.js` (logica applicativa, motore e moduli sperimentali
 
 > Direzione estetica approvata il 12 dicembre 2026. Il Design System definitivo è in [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md); i valori sotto descrivono il percorso.
 
+## Entrate in Quick Entry (approvato dal Founder il 12 dicembre 2026)
+
+- Selettore **Spesa · Entrata** al posto del titolo; Spesa preselezionata. Stesso foglio, stesso tastierino, stesso "Registra".
+- Entrata: categorie Stipendio, Rimborso, Vendita, Altra entrata; "Provenienza" al posto dell'esercente; solo Conto principale e Contanti (niente carte); conferma "Entrata registrata" con importo "+" verde salvia.
+- Suggerimenti, "Ripeti" e avviso di doppione separati per tipo. Un importo digitato resta se si cambia tipo.
+- Motore invariato: l'entrata usa `money.record` con `type: "income"`, già supportato. Le categorie di entrata sono conti tecnici `income` creati dal prototipo in modo idempotente (anche nei libri salvati prima).
+- È un'aggiunta funzionale del prototipo: il workflow resta soggetto alla revisione di Codex.
+
 ## Intervento finale (approvazione del 12 dicembre 2026)
 
 - Tolto il titolo "Oggi": la data è l'intestazione della Home.

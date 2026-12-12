@@ -124,6 +124,10 @@
 @keyframes sheet { from { transform: translateY(16px); } to { transform: none; } }
 .sheet-head { display: grid; grid-template-columns: var(--target) 1fr var(--target); align-items: center; height: var(--s7); margin: 0 calc(-1 * var(--s3)); }
 .sheet-head h1 { text-align: center; font-size: var(--t-heading); font-weight: 400; color: var(--ivory); }
+/* Spesa · Entrata: segmented control in place of the title; same height as the header actions. */
+.sheet-head .mode { justify-self: center; display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: var(--radius-small); border: 1px solid var(--line); }
+.mode button { min-width: 88px; min-height: 40px; padding: 0 var(--s4); border-radius: 10px; color: var(--muted); font-size: var(--t-body); }
+.mode button.on { background: var(--gold-soft); color: var(--gold); }
 
 .merchant { display: grid; grid-template-columns: var(--icon-large) minmax(0, 1fr) var(--s5); align-items: center; gap: var(--s4); width: 100%;
   min-height: 64px; margin-top: clamp(var(--s2), 2vh, var(--s4)); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
@@ -133,6 +137,7 @@
 
 /* Categories: flat glyphs; only the selected one gets a soft fill. */
 .categories { display: grid; grid-template-columns: repeat(5, 1fr); margin-top: var(--s2); }
+.categories.few { grid-template-columns: repeat(4, 1fr); }
 .category { height: clamp(var(--target), 6.6vh, 52px); display: grid; place-items: center; border-radius: var(--radius-small); color: var(--muted);
   border: 1px solid transparent; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
 .category.on { background: var(--gold-soft); border-color: var(--gold-line); color: var(--gold); }
@@ -186,6 +191,7 @@
 .done { justify-content: center; text-align: center; gap: var(--s3); }
 .done-mark { width: var(--s8); height: var(--s8); margin: 0 auto var(--s2); display: grid; place-items: center; border-radius: 50%; background: #91B5A01F; color: var(--sage); }
 .done .entry { margin: var(--s2) 0; }
+.entry .money.positive { color: var(--sage); }
 .done .actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s6); }
 .flow { gap: var(--s4); } .flow > .primary { margin-top: var(--s4); } .flow .entry { margin: var(--s4) 0 0; font-size: 48px; }
 .flow .label { margin-top: var(--s2); }
