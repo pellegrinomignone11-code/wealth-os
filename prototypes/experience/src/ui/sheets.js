@@ -1,0 +1,47 @@
+// Approved bottom navigation and the secondary sheets reached from the Home.
+// The sheets share the refined tokens; their full redesign waits for the approval of Home and Quick Entry.
+import { escape, ICON, ICON_LARGE, money, plain } from './components.js'
+import { CATEGORY_GLYPH, glyph } from './glyphs.js'
+
+// Five equal columns; every label on the same baseline; the central action differs only by its gold disc.
+export function nav(tab) {
+  const item = (id, icon, label, extra = '') => `<button class="${extra} ${id === tab ? 'on' : ''}" ${id === 'new' ? 'data-action="quick" aria-label="Nuovo movimento"' : `data-tab="${id}"`} ${id === tab ? 'aria-current="page"' : ''}>
+    <span class="nav-icon">${glyph(icon, ICON_LARGE)}</span><span class="nav-label">${label}</span></button>`
+  return `<nav class="signature-nav">${item('home', 'home', 'Home')}${item('accounts', 'accounts', 'Conti')}${item('new', 'plus', 'Nuovo', 'new')}${item('wealth', 'wealth', 'Patrimonio')}${item('more', 'more', 'Altro')}</nav>`
+}
+
+const shortDate = date => new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const head = title => `<div class="texture quiet" aria-hidden="true"></div><header class="sheet-head"><button class="icon-button" data-action="close" aria-label="Chiudi">${glyph('down', ICON_LARGE)}</button><h1>${escape(title)}</h1><span></span></header>`
+
+export function differenceView(s, categories) {
+  const delta = BigInt(s.row.evidence.delta), abs = (delta < 0n ? -delta : delta).toString()
+  return `<div class="quick flow" role="dialog" aria-modal="true" aria-label="Differenza da classificare">${head('Verifica saldo')}
+    <p class="entry">${money(abs)}</p>
+    <p class="body-muted">In banca risultano ${delta < 0n ? 'meno' : 'più'} soldi che nel libro, all’estratto del ${shortDate(s.row.date)}. Il saldo è già allineato; resta da capire perché.</p>
+    ${delta < 0n ? `<p class="label">Era una spesa dimenticata? Scegli la categoria</p><div class="options">${categories.ids.map(id => `<button class="option ${s.categoryId === id ? 'on' : ''}" data-action="category" data-id="${id}">${glyph(CATEGORY_GLYPH[id] ?? 'more', ICON, 'accent')}<span class="row-text"><span>${escape(categories.label(id))}</span></span>${s.categoryId === id ? glyph('check', ICON, 'accent') : '<span></span>'}</button>`).join('')}</div>
+      <button class="primary" data-action="classify" data-choice="missing-expense" ${s.categoryId && !s.busy ? '' : 'disabled'}>${glyph('check', ICON)}<span>Registra come spesa</span></button>` : ''}
+    <button class="secondary" data-action="classify" data-choice="opening" ${s.busy ? 'disabled' : ''}>Il saldo iniziale era sbagliato</button>
+    <button class="text-button" data-action="close">Non lo so ancora</button>
+    <p class="caption center">La rettifica già registrata viene stornata e sostituita: la liquidità non cambia di nuovo e lo storico resta completo.</p></div>`
+}
+
+export function holdView(s, label) {
+  return `<div class="quick flow" role="dialog" aria-modal="true" aria-label="Preautorizzazione">${head('Preautorizzazione')}
+    <p class="entry">${money(s.hold.remaining)}</p>
+    <p class="body-muted">${escape(label)} · carta di debito. Hai già registrato ${escape(s.paid?.merchant ?? '')} ${s.paid ? plain(s.paid.minor) : ''}${s.paid ? ' il ' + shortDate(s.paid.date) : ''}: probabilmente è la stessa operazione.</p>
+    <p class="caption center">Liberare l’importo non registra una nuova spesa: toglie solo la somma impegnata. Nulla viene liberato senza la tua conferma.</p>
+    <button class="primary" data-action="release" ${s.busy ? 'disabled' : ''}>${glyph('check', ICON)}<span>Sì, è la stessa: libera ${plain(s.hold.remaining)}</span></button>
+    <button class="secondary" data-action="keep-hold">No, sono operazioni diverse</button></div>`
+}
+
+// Placeholder tabs: outside the scope of this work. Conti stays the approved screen and is not reproduced here.
+export function placeholder(tab, timings) {
+  const median = timings.length ? [...timings].sort((a, b) => a - b)[Math.floor(timings.length / 2)] : null
+  const text = {
+    accounts: ['Conti', 'La schermata Conti approvata resta il riferimento e non è modificata da questo prototipo.'],
+    wealth: ['Patrimonio', 'Investimenti, immobili e mutui arrivano con la Phase 05.'],
+    more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.${globalThis.WEALTH_QA ? ` · Pacchetto QA ${globalThis.WEALTH_QA.version}, ${globalThis.WEALTH_QA.built}.` : ''}`]
+  }[tab]
+  return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">${text[0]}</h1><p class="body-muted">${escape(text[1])}</p></section>
+    ${tab === 'more' ? '<section class="block"><button class="secondary" data-action="reset">Ricrea i dati dimostrativi</button></section>' : ''}</main>`
+}

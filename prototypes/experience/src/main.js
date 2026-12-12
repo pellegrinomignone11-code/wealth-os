@@ -1,0 +1,134 @@
+// Wealth OS — Experience prototype: wiring of state, events and views. Synthetic data, isolated from any real book.
+//   app/data.js   application layer (engine, experimental modules)
+//   ui/*          presentation (tokens, glyphs, components, views)
+//   /engine       the real V5 ledger, unchanged
+import * as data from './app/data.js'
+import { homeView } from './ui/home.js'
+import { doneView, quickView } from './ui/quick.js'
+import { differenceView, holdView, nav, placeholder } from './ui/sheets.js'
+import { CATEGORIES, METHODS } from './seed.js'
+
+const app = document.querySelector('#app')
+const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
+const methods = {
+  ids: Object.keys(METHODS), label: id => METHODS[id].label + (METHODS[id].detail.startsWith('••') ? ' ' + METHODS[id].detail : ''),
+  detail: id => ({ debit: 'Conto principale', credit: 'Addebito mensile sul conto', cash: 'Portafoglio', bank: 'Addebito diretto' })[id],
+  icon: id => ({ debit: 'accounts', credit: 'accounts', cash: 'cash', bank: 'bank' })[id],
+  categoryIds: Object.keys(CATEGORIES), categoryLabel: id => CATEGORIES[id] ?? ''
+}
+
+// Amount entry with a decimal comma: up to 7 integer digits and 2 decimals.
+const toMinor = text => {
+  if (!text) return '0'
+  const [units, cents = ''] = text.split(',')
+  return String(Number(units || '0') * 100 + Number((cents + '00').slice(0, 2)))
+}
+const fromMinor = minor => { const v = Number(minor); return `${Math.floor(v / 100)},${String(v % 100).padStart(2, '0')}` }
+function typeKey(s, key) {
+  let text = s.prefilled ? '' : s.text
+  s.prefilled = false
+  if (key === 'del') text = text.slice(0, -1)
+  else if (key === ',') text = text.includes(',') ? text : (text || '0') + ','
+  else {
+    const [units, cents] = text.split(',')
+    if (cents !== undefined ? cents.length + key.length > 2 : (units + key).replace(/^0+/, '').length > 7) return
+    text = (text + key).replace(/^0+(?=\d)/, '')
+  }
+  s.text = text; s.minor = toMinor(text)
+}
+
+async function render() {
+  const s = ui.sheet
+  if (s?.kind === 'quick') { const ctx = data.quickContext(); app.innerHTML = quickView(s, { categories: ctx.categories, methods, today: ctx.t.date }); return }
+  if (s?.kind === 'done') { app.innerHTML = doneView(s, methods); return }
+  if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
+  if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
+  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
+    : placeholder(ui.tab, data.store.timings)
+  app.innerHTML = view + nav(ui.tab)
+}
+
+function openQuick() {
+  const ctx = data.quickContext()
+  const top = ctx.suggestions[0]
+  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now(),
+    suggestions: ctx.suggestions, last: ctx.last, date: ctx.t.date, picker: null, warning: null, busy: false,
+    merchant: top?.merchant ?? '', categoryId: top?.prefill.categoryId ?? null, method: top?.prefill.method ?? 'debit',
+    text: top ? fromMinor(top.prefill.minor) : '', minor: top?.prefill.minor ?? '0', prefilled: Boolean(top) }
+}
+function apply(s, prefill) {
+  Object.assign(s, { merchant: prefill.merchant, categoryId: prefill.categoryId, method: prefill.method,
+    text: fromMinor(prefill.minor), minor: prefill.minor, prefilled: true, warning: null })
+}
+
+async function confirm(s) {
+  if (s.busy) return
+  const risk = data.duplicateOf({ merchant: s.merchant.trim(), minor: s.minor, method: s.method })
+  if (risk && !s.warning) { s.warning = { ...risk, at: performance.now() }; return }
+  if (s.warning && performance.now() - s.warning.at < 600) return // a double tap is not a second decision
+  s.busy = true; await render()
+  const result = await data.recordExpense({ id: s.id, merchant: s.merchant.trim(), minor: s.minor, categoryId: s.categoryId,
+    method: s.method, date: s.date, openedAt: s.openedAt })
+  ui.sheet = { kind: 'done', ...result }
+}
+
+const actions = {
+  quick: openQuick,
+  close: () => { ui.sheet = null },
+  privacy: () => { ui.privacy = !ui.privacy },
+  prudent: () => { ui.open.prudent = !ui.open.prudent },
+  tasks: () => { ui.open.tasks = !ui.open.tasks },
+  why: () => { ui.open.why = !ui.open.why },
+  'pick-merchant': s => { s.picker = 'merchant' }, 'pick-category': s => { s.picker = 'category' },
+  'pick-method': s => { s.picker = 'method' }, 'pick-date': s => { s.picker = 'date' },
+  'close-picker': s => { s.picker = null },
+  'choose-merchant': (s, el) => { apply(s, s.suggestions.find(g => g.merchant === el.dataset.id).prefill); s.picker = null },
+  'choose-category': (s, el) => { s.categoryId = el.dataset.id; s.picker = null },
+  'choose-method': (s, el) => { s.method = el.dataset.id; s.warning = null; s.picker = null },
+  'choose-date': (s, el) => { s.date = el.dataset.id; s.picker = null },
+  category: (s, el) => { s.categoryId = el.dataset.id },
+  repeat: s => { if (s.last) apply(s, s.last) },
+  confirm,
+  undo: async s => { await data.undoExpense(s.item); ui.sheet = null },
+  reset: async () => { app.innerHTML = bootScreen(); await data.reset(progress); ui.tab = 'home' },
+  difference: async (s, el) => { ui.sheet = { kind: 'difference', row: await data.differenceRow(el.dataset.id), categoryId: null } },
+  classify: async (s, el) => { s.busy = true; await render(); await data.classifyDifference(s.row, el.dataset.choice, s.categoryId); ui.sheet = null },
+  hold: async (s, el) => { ui.sheet = { kind: 'hold', ...await data.holdDetail(el.dataset.id) } },
+  release: async s => { s.busy = true; await render(); await data.releaseHold(s.hold.id, s.paid?.id); ui.sheet = null },
+  'keep-hold': async s => { await data.keepHold(s.hold.id); ui.sheet = null }
+}
+
+app.addEventListener('click', async event => {
+  const el = event.target.closest('[data-action],[data-tab],[data-key]')
+  if (!el || el.disabled) return
+  const s = ui.sheet
+  try {
+    if (el.dataset.tab) { ui.tab = el.dataset.tab; ui.sheet = null; return render() }
+    if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; return render() }
+    const action = actions[el.dataset.action]
+    if (!action) return
+    await action(s, el)
+    await render()
+  } catch (error) {
+    if (ui.sheet) ui.sheet.busy = false
+    toast(error.code ?? error.message)
+    render()
+  }
+})
+app.addEventListener('input', event => {
+  const s = ui.sheet
+  if (s?.kind === 'quick' && event.target.dataset.field === 'merchant') { s.merchant = event.target.value; s.warning = null }
+})
+app.addEventListener('change', event => {
+  const s = ui.sheet
+  if (s?.kind === 'quick' && event.target.dataset.field === 'date' && event.target.value) { s.date = event.target.value; s.picker = null; render() }
+})
+function toast(code) {
+  const box = document.createElement('p'); box.className = 'toast'; box.textContent = 'Operazione non completata: ' + code
+  document.body.append(box); setTimeout(() => box.remove(), 4000)
+}
+const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">Preparo il libro dimostrativo…</p></div>`
+const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = `Registro i movimenti dimostrativi… ${n}` }
+
+app.innerHTML = bootScreen()
+data.boot(progress).then(render)
