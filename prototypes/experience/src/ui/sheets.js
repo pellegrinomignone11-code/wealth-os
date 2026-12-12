@@ -1,7 +1,7 @@
 // Approved bottom navigation and the secondary sheets reached from the Home.
 // The sheets share the refined tokens; their full redesign waits for the approval of Home and Quick Entry.
 import { escape, ICON, ICON_LARGE, money, plain } from './components.js'
-import { glyph } from './glyphs.js'
+import { CATEGORY_GLYPH, glyph } from './glyphs.js'
 
 // Five equal columns; every label on the same baseline; the central action differs only by its gold disc.
 export function nav(tab) {
@@ -18,7 +18,7 @@ export function differenceView(s, categories) {
   return `<div class="quick flow" role="dialog" aria-modal="true" aria-label="Differenza da classificare">${head('Verifica saldo')}
     <p class="entry">${money(abs)}</p>
     <p class="body-muted">In banca risultano ${delta < 0n ? 'meno' : 'più'} soldi che nel libro, all’estratto del ${shortDate(s.row.date)}. Il saldo è già allineato; resta da capire perché.</p>
-    ${delta < 0n ? `<p class="label">Era una spesa dimenticata? Scegli la categoria</p><div class="options">${categories.ids.map(id => `<button class="option ${s.categoryId === id ? 'on' : ''}" data-action="category" data-id="${id}"><span class="row-text"><span>${escape(categories.label(id))}</span></span>${s.categoryId === id ? glyph('check', ICON, 'accent') : '<span></span>'}</button>`).join('')}</div>
+    ${delta < 0n ? `<p class="label">Era una spesa dimenticata? Scegli la categoria</p><div class="options">${categories.ids.map(id => `<button class="option ${s.categoryId === id ? 'on' : ''}" data-action="category" data-id="${id}">${glyph(CATEGORY_GLYPH[id] ?? 'more', ICON, 'accent')}<span class="row-text"><span>${escape(categories.label(id))}</span></span>${s.categoryId === id ? glyph('check', ICON, 'accent') : '<span></span>'}</button>`).join('')}</div>
       <button class="primary" data-action="classify" data-choice="missing-expense" ${s.categoryId && !s.busy ? '' : 'disabled'}>${glyph('check', ICON)}<span>Registra come spesa</span></button>` : ''}
     <button class="secondary" data-action="classify" data-choice="opening" ${s.busy ? 'disabled' : ''}>Il saldo iniziale era sbagliato</button>
     <button class="text-button" data-action="close">Non lo so ancora</button>

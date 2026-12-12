@@ -90,6 +90,10 @@ Stessa identità (palette, Manrope, texture, monogramma), meno disordine. Confro
 - Tastierino senza riquadri: 1–9, virgola, 0, ⌫. Il tocco dà un riscontro di sfondo.
 - "Registra" in fondo, nella zona del pollice. Sta tutto in 664 px di altezza (iPhone 13 con barre di Safari): fondo del pulsante a 648 px.
 
+**Schermate secondarie** (verifica saldo, preautorizzazione, scelte, conferma): usano gli stessi token. Le scelte sono righe con filetti e icona di categoria; i pulsanti stanno in fondo, nella zona del pollice. Nella scelta dell'esercente non si ripete più l'importo abituale. Confronto: `screens/signature/secondarie-refinement.jpg`.
+
+**Contrasto**: il testo terziario passa da #6F6C68 a #8C8882 (5,5:1 su Obsidian, livello AA anche a 12 px).
+
 **Funzioni e informazioni**: nessuna rimossa. Cambiano solo posizione o livello (dettagli espandibili). Le aree di tocco restano almeno 44 px.
 
 **Effetto collaterale da valutare**: con più spazio tra le sezioni, "Da verificare" scende sotto la piega sulla Home a 664 px; prima se ne vedeva la prima riga.

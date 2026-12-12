@@ -50,7 +50,7 @@ function picker(s, { methods, today }) {
   const option = (action, id, label, detail = '', on = false, icon = '') =>
     `<button class="option ${on ? 'on' : ''}" data-action="${action}" data-id="${escape(id)}">${icon ? glyph(icon, ICON, 'accent') : '<span></span>'}<span class="row-text"><span>${escape(label)}</span>${detail ? `<span class="caption">${escape(detail)}</span>` : ''}</span>${on ? glyph('check', ICON, 'accent') : '<span></span>'}</button>`
   const body = {
-    merchant: `<h2>Esercente</h2><div class="options">${s.suggestions.map(g => option('choose-merchant', g.merchant, g.merchant, `${plain(g.prefill.minor)} · ${g.reasons.join(' · ')}`, g.merchant === s.merchant, CATEGORY_GLYPH[g.prefill.categoryId])).join('')}</div>
+    merchant: `<h2>Esercente</h2><div class="options">${s.suggestions.map(g => option('choose-merchant', g.merchant, g.merchant, `${plain(g.prefill.minor)} · ${g.reasons.filter(r => !r.startsWith('importo')).join(' · ')}`, g.merchant === s.merchant, CATEGORY_GLYPH[g.prefill.categoryId])).join('')}</div>
       <label class="field"><span class="label">Nuovo esercente</span><input data-field="merchant" value="${escape(s.suggestions.some(g => g.merchant === s.merchant) ? '' : s.merchant)}" placeholder="Nome dell’esercente" autocomplete="off" enterkeyhint="done"></label>
       <button class="primary" data-action="close-picker">${glyph('check', ICON)}<span>Conferma</span></button>`,
     category: `<h2>Categoria</h2><div class="options">${methods.categoryIds.map(id => option('choose-category', id, methods.categoryLabel(id), '', id === s.categoryId, CATEGORY_GLYPH[id])).join('')}</div>`,
