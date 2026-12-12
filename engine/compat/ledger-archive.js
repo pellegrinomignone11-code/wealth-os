@@ -59,8 +59,16 @@ export async function archiveFromCompiled(snapshot, compiled, { producer = 'prot
   return canonical({ format: ARCHIVE_FORMAT, formatVersion: ARCHIVE_VERSION, algorithm: 'SHA-256', checksum: await digest(body), payload: JSON.parse(body) })
 }
 
+// F7 — routing never parses: size first, then the canonical prefix (keys sort as algorithm, checksum, format).
+const PREFIX = /^\{"algorithm":"SHA-256","checksum":"[0-9a-f]{64}","format":"wealth-os\.ledger-archive",/
 export function isArchive(raw) {
-  try { return JSON.parse(raw)?.format === ARCHIVE_FORMAT } catch { return false }
+  return typeof raw === 'string' && raw.length <= MAX_BACKUP_BYTES && PREFIX.test(raw.slice(0, 160))
+}
+
+// F1 — a zone the device cannot resolve would block every later view: refused before staging.
+function validTimezone(zone) {
+  if (typeof zone !== 'string' || zone.length > 64) return false
+  try { return new Intl.DateTimeFormat('en-GB', { timeZone: zone }).resolvedOptions().timeZone.length > 0 } catch { return false }
 }
 
 // Integrity first (size, JSON, canonical form, checksum), then the kernel. Returns the rows to stage.
@@ -83,6 +91,8 @@ export async function decodeArchive(raw, digest = sha256) {
   const payload = envelope.payload // fresh objects from JSON.parse: no further copy needed
   requireThat(Object.keys(payload).every(key => PAYLOAD_FIELDS.includes(key)) && PAYLOAD_FIELDS.every(key => key in payload), 'INVALID_RECORD')
   requireThat(KNOWN_DATASETS.includes(payload.datasetVersion), 'BACKUP_FROM_NEWER_RELEASE')
+  requireThat(validTimezone(payload.timezone), 'INVALID_TIMEZONE')
+  requireThat(typeof payload.lineageId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/.test(payload.lineageId), 'INVALID_RECORD')
   const { balances, rows, totals } = verifyLedger(payload)
   requireThat(canonical(totals) === canonical(payload.totals), 'ARCHIVE_TOTALS_MISMATCH')
   return { payload, checksum: envelope.checksum, balances, rows, totals }
@@ -91,20 +101,29 @@ export async function decodeArchive(raw, digest = sha256) {
 // Stages an archive as an inactive candidate book. It writes the same rows and the same book record as the
 // engine's own staging, so that engine.activate() and every later dispatch work unchanged.
 // In the integration this would be a single `stageCompiled` entry point of the engine, not a copy.
-export async function stageArchive(port, { bookId, raw, expected, digest = sha256 }) {
+export async function stageArchive(port, { bookId, raw, expected, digest = sha256, legacyReader = null }) {
+  // F5 — the compare-and-swap guard is captured BEFORE any await: a caller object mutated during the digest
+  // cannot rebase the request onto a newer revision.
+  const guard = Object.freeze({ generation: expected?.generation, activeBookId: expected?.activeBookId, revision: expected?.revision })
   const { payload, checksum, balances, rows } = await decodeArchive(raw, digest)
   const stores = [...CORE_STORES, ...ACCOUNT_STORE_NAMES]
   return port.transaction(stores, 'readwrite', async tx => {
     // An origin that never stored a book has no control row yet: the engine reads its initial values.
     const control = await tx.get('control', 'active') ?? { activeBookId: null, revision: 0, generation: 1, purge: null }
-    requireThat(expected?.generation === control.generation && expected?.activeBookId === control.activeBookId &&
-      expected?.revision === control.revision, 'STALE_CONTEXT')
+    requireThat(guard.generation === control.generation && guard.activeBookId === control.activeBookId &&
+      guard.revision === control.revision, 'STALE_CONTEXT')
     requireThat(!control.purge, 'PURGE_PENDING')
     requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', payload.lineageId))?.lineage, 'RETIRED_BOOK')
     requireThat(!await tx.get('books', bookId), 'BOOK_EXISTS')
+    // F4 — same V4.2 provenance rule as the engine: when this origin still holds V4.2 data, the archive's source
+    // must match it exactly, and the book keeps guarding it after activation.
+    const hasLegacy = payload.archive?.type === 'v4.2'
+    const existing = hasLegacy && legacyReader ? legacyReader() : []
+    const guardLegacy = hasLegacy && existing.some(([, value]) => value !== null)
+    if (guardLegacy) requireThat(canonical(existing) === canonical(payload.archive.source), 'LEGACY_DIVERGED')
     await tx.add('books', { id: bookId, lineageId: payload.lineageId, timezone: payload.timezone, status: 'candidate',
       purpose: 'restore', checksum, datasetVersion: payload.datasetVersion, preparedGeneration: control.generation,
-      preparedRevision: control.revision, meta: payload.meta, guardLegacy: false, diverged: false,
+      preparedRevision: control.revision, meta: payload.meta, guardLegacy, diverged: false,
       migrationKey: payload.archive?.type === 'v4.2' ? payload.archive.migrationKey : null })
     const add = async (store, list) => { for (const row of list) await tx.add(store, { ...row, bookId }) }
     await add('accounts', payload.accounts)

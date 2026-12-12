@@ -21,6 +21,20 @@ Adottare un formato ibrido:
 
 Nessuna modifica al formato permanente è attiva finché la decisione non è approvata.
 
+## Stato dei finding della revisione Codex (commit `e15fd65`)
+
+Integrazione: **NO-GO confermato** fino alla nuova revisione indipendente. Ogni finding ha un test che lo riproduce sul commit corrente.
+
+| Finding | Correzione | Test |
+|---|---|---|
+| F1 — dataset sconosciuto attivabile; timezone non riconosciuta | Dataset ammessi solo 1 e 2; timezone verificata con `Intl`; `lineageId` validato. Rifiuto prima dello staging | `F1`, `A9` |
+| F2 — claim di rimborso mancante sfruttabile dal planner | Il kernel deriva l'insieme **completo** dei claim operativi da journal, audit e proiezioni e lo confronta con quello dell'archivio: un claim mancante, in più, alterato o di tipo sconosciuto viene rifiutato | `F2` (9 tipi rimossi uno per uno, valori alterati, tipo sconosciuto, exploit di Codex) |
+| F3 — periodo chiuso omesso dalla proiezione | `meta` non è più fidata: contatori, ultima data e periodi chiusi vengono ricalcolati da chiusure e riaperture dell'audit e devono coincidere | `F3` |
+| F4 — provenienza V4.2 ignorata (`guardLegacy: false` forzato) | Stessa regola dello staging del motore: con dati V4.2 locali, la sorgente dell'archivio deve coincidere, altrimenti `LEGACY_DIVERGED`; il libro attivato continua a sorvegliarla | `F4` |
+| F5 — CAS mutabile durante il digest | La guardia (generazione, libro attivo, revisione) viene copiata e congelata prima di qualsiasi `await` | `F5` (contesto mutato durante il digest → `STALE_CONTEXT`) |
+| F6 — contratto dei decoder legacy | Sezione "Decoder legacy" qui sotto | revisione documentale |
+| F7 — risorse | Riconoscimento del formato per prefisso limitato, senza parse; una sola serializzazione in decodifica; chiusure verificate con un indice per mese in un unico passaggio | `F7`, `benchmark.mjs` |
+
 ## Problema, riprodotto
 
 Oggi `compileSnapshot` ricostruisce il libro rieseguendo ogni comando con il planner corrente, ed `exportBackup` verifica il libro con lo stesso replay. Il test `A2` di `engine/compat/compat.test.js` applica due modifiche plausibili a una copia del motore:
@@ -39,8 +53,8 @@ Risultato con la copia modificata: il backup `dataset2` viene rifiutato con `SEN
 | Verifica al ripristino | Replay completo con regole d'epoca | Invarianti strutturali | Invarianti strutturali; replay solo per legacy |
 | Codice da mantenere | Cresce a ogni release | Kernel stabile | Kernel stabile + 1 copia congelata per release legacy |
 | Dimensione backup (50.000 eventi) | 15,6 MB | 35,8 MB | 35,8 MB |
-| Decodifica e verifica (50.000 eventi, Node) | 2.332 ms | 1.482 ms | 1.482 ms |
-| Picco di memoria in decodifica (50.000 eventi, Node) | 180 MB | 270 MB | 270 MB |
+| Decodifica e verifica (50.000 eventi, Node) | 2.691 ms | 1.787 ms | 1.787 ms |
+| Picco di memoria in decodifica (50.000 eventi, Node) | 199 MB | 268 MB | 268 MB |
 
 Il formato a eventi da solo non basta, perché i backup v1/v2 già esportati devono restare leggibili. I planner versionati da soli costringono a conservare e caricare ogni versione del planner per sempre. L'ibrido limita i decoder congelati alle sole release che hanno prodotto backup a comandi: dopo l'adozione non ne nascono altri.
 
@@ -68,6 +82,26 @@ Il formato a eventi da solo non basta, perché i backup v1/v2 già esportati dev
 `exportLegacyIfLossless` ricostruisce il log dei comandi dall'audit e lo fa rileggere al decoder congelato. Il file viene prodotto solo se il libro ricostruito è identico all'archivio; per i 6 membri del corpus coincide byte per byte con il backup originale (A7). Se un comando non è rappresentabile nel formato precedente il risultato è `LEGACY_EXPORT_LOSSY` con l'elenco delle differenze (A8).
 
 A4 verifica, per ogni membro della raccolta, che journal, audit, claim, posting e saldi ripristinati dall'archivio siano **identici byte per byte** a quelli del ripristino legacy, e che l'archivio riesportato sia identico all'originale.
+
+## Decoder legacy (F6)
+
+**Instradamento.** Un file viene riconosciuto come archivio solo dal prefisso canonico. Ogni altro file con `backupVersion` 1 o 2 va al decoder legacy. Quando più release congelate condividono la stessa `backupVersion`:
+
+1. il file legacy non dichiara la release che lo ha prodotto, quindi l'instradamento non può basarsi su di essa;
+2. i decoder congelati vengono provati dal più recente al più vecchio, e il primo che decodifica senza errori ricostruisce il libro;
+3. un nuovo decoder congelato si aggiunge solo se decodifica **tutto** il corpus con totali identici a quelli già registrati. Due decoder che accettano lo stesso file con risultati diversi sono un difetto bloccante del rilascio, verificato dalla regressione sul corpus.
+
+Dopo l'adozione dell'archivio non nasceranno nuovi formati a comandi, quindi l'elenco dei decoder congelati resta corto.
+
+**Correzioni di sicurezza.** Un decoder congelato non si modifica. Se serve una correzione di sicurezza:
+
+- i controlli che precedono la decodifica (dimensione, profondità, limiti di cardinalità) vivono fuori dalla copia congelata e si possono rafforzare liberamente;
+- se il difetto è dentro la copia, si crea un nuovo decoder `<release>-s<n>` con il diff documentato in `FROZEN.json` (campo `parent` e descrizione della patch). Deve decodificare il corpus con totali identici; quello vecchio viene ritirato dall'instradamento ma resta nel repository per le regressioni.
+
+**Rollback dopo nuove scritture.** Dopo l'aggiornamento e nuovi movimenti, una release precedente non legge l'archivio. Il percorso è:
+
+1. esportazione legacy opzionale (D22), se il libro è rappresentabile senza perdita: il file è leggibile dalla release precedente e include i nuovi movimenti;
+2. se non lo è, l'app lo dichiara (`LEGACY_EXPORT_LOSSY`, con le differenze) e l'unica via è il backup legacy esportato prima dell'aggiornamento. I movimenti successivi vanno reinseriti, e l'utente viene avvisato esplicitamente prima di procedere.
 
 ## Integrazione proposta (dopo approvazione)
 

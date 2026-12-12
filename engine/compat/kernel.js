@@ -42,7 +42,6 @@ export function verifyLedger({ meta, accounts, events, audit, claims, extras }) 
     timestamp(entry.clock?.timestamp)
     commandIds.set(commandId, entry.sequence)
   })
-  check(meta.entries === audit.length, 'KERNEL_META', 'entries')
 
   const byEvent = new Map()
   const balances = new Map()
@@ -78,35 +77,25 @@ export function verifyLedger({ meta, accounts, events, audit, claims, extras }) 
     }
     byEvent.set(event.id, event)
   })
-  check(meta.events === events.length, 'KERNEL_META', 'events')
 
-  // Closed months: nothing may be dated in a closed month after its latest close.
-  const closed = list(meta.closed ?? [], 'closed months')
-  check(closed.every((month, i) => i === 0 || closed[i - 1] < month), 'KERNEL_META', 'closed order')
-  for (const month of closed) {
-    const close = [...audit].reverse().find(entry => entry.command.action === 'close' && entry.command.month === month)
-    check(close && Number.isSafeInteger(close.result?.cutoff), 'KERNEL_CLOSE', month)
-    check(events.every(event => event.date.slice(0, 7) !== month || event.sequence <= close.result.cutoff), 'KERNEL_CLOSE', month)
+  // Meta is derived, never trusted: counters, last date and the closed periods replayed from the audit (F3).
+  const closed = []
+  const cutoffs = new Map()
+  for (const entry of audit) {
+    if (entry.command.action === 'close') { closed.push(entry.command.month); cutoffs.set(entry.command.month, entry.result?.cutoff) }
+    if (entry.command.action === 'reopen') { const index = closed.indexOf(entry.command.month); check(index !== -1, 'KERNEL_CLOSE', 'reopen ' + entry.command.month); closed.splice(index) }
   }
+  const lastDate = events.reduce((last, event) => event.date > last ? event.date : last, '')
+  const expectedMeta = { entries: audit.length, events: events.length, accounts: accounts.length, closed, ...(lastDate ? { lastDate } : {}) }
+  check(JSON.stringify(Object.keys(meta).sort()) === JSON.stringify(Object.keys(expectedMeta).sort()) &&
+    Object.entries(expectedMeta).every(([key, value]) => JSON.stringify(meta[key]) === JSON.stringify(value)), 'KERNEL_META', 'meta differs from journal and audit')
+  // Nothing may be dated in a closed month after its latest close (index by month, one pass).
+  const lastInMonth = new Map()
+  for (const event of events) lastInMonth.set(event.date.slice(0, 7), event.sequence)
+  for (const month of closed) check(Number.isSafeInteger(cutoffs.get(month)) && (lastInMonth.get(month) ?? 0) <= cutoffs.get(month), 'KERNEL_CLOSE', month)
 
-  // Claims: the command claim must agree with the audit; references must resolve. Unknown types pass (forward compatible).
-  const refs = {
-    reversal: c => byEvent.has(c.key) && byEvent.has(c.value),
-    'refund-total': c => byEvent.has(c.key),
-    opening: c => byAccount.has(c.key) && byEvent.has(c.value),
-    posted: c => byAccount.has(c.key),
-    'card-event': c => byEvent.has(c.key),
-    'contract-liability': c => byAccount.has(c.key)
-  }
-  const seen = new Set()
-  for (const claim of list(claims, 'claims')) {
-    const key = JSON.stringify([claim.type, claim.key])
-    check(!seen.has(key), 'KERNEL_DUPLICATE', 'claim ' + key)
-    seen.add(key)
-    if (claim.type === 'command') check(commandIds.get(claim.key) === claim.value, 'KERNEL_REFERENCE', 'command claim ' + claim.key)
-    else if (refs[claim.type]) check(refs[claim.type](claim), 'KERNEL_REFERENCE', 'claim ' + key)
-  }
-  check(audit.every(entry => seen.has(JSON.stringify(['command', entry.command.id]))), 'KERNEL_REFERENCE', 'missing command claim')
+  // Claims are checked AFTER projections (below), against the complete set derived from journal, audit and rows.
+  for (const claim of list(claims, 'claims')) check(claim && typeof claim.type === 'string', 'KERNEL_SHAPE', 'claim')
 
   // Account-and-card projections (dataset 2) must point at existing rows.
   const x = extras ?? {}
@@ -125,6 +114,7 @@ export function verifyLedger({ meta, accounts, events, audit, claims, extras }) 
 
   verifySemantics({ meta, byAccount, byEvent, events, audit, claims, contracts, cards, holds: rowsOf('holds'),
     reconciliations: rowsOf('reconciliations'), balances })
+  verifyClaims({ byAccount, events, audit, claims, contracts, cards, holds: rowsOf('holds'), reconciliations: rowsOf('reconciliations'), balances })
   return { balances, rows, totals: totals(accounts, balances, new Set([...contracts.values()].map(c => c.liability).filter(Boolean))) }
 }
 
@@ -147,7 +137,6 @@ function verifySemantics({ byAccount, byEvent, events, audit, claims, contracts,
     if (own.length && entry.result?.throughSequence !== undefined) check(entry.result.throughSequence === lastSequence,
       'KERNEL_AUDIT', 'throughSequence of ' + entry.command.id)
   }
-  const claimOf = (type, key) => claims.find(c => c.type === type && c.key === key)
 
   // Reversals: one per original, never of a reversal, mirrored by exactly the reversal claims.
   const reversals = new Map()
@@ -156,9 +145,6 @@ function verifySemantics({ byAccount, byEvent, events, audit, claims, contracts,
     check(byEvent.get(event.originalId).kind !== 'reversal', 'KERNEL_SEMANTIC', 'reversal of a reversal ' + event.id)
     reversals.set(event.originalId, event.id)
   }
-  const reversalClaims = claims.filter(c => c.type === 'reversal')
-  check(reversalClaims.length === reversals.size && reversalClaims.every(c => reversals.get(c.key) === c.value),
-    'KERNEL_SEMANTIC', 'reversal claims')
 
   // Refunds: linked to an expense or card purchase, never above the original per expense account; claims agree.
   const refunded = new Map()
@@ -174,9 +160,6 @@ function verifySemantics({ byAccount, byEvent, events, audit, claims, contracts,
     }
     refunded.set(original.id, totals)
   }
-  for (const [originalId, totals] of refunded) check(canonicalList(Object.entries(totals)) ===
-    canonicalList(Object.entries(claimOf('refund-total', originalId)?.value ?? {})), 'KERNEL_SEMANTIC', 'refund claim ' + originalId)
-  check(claims.filter(c => c.type === 'refund-total').every(c => refunded.has(c.key)), 'KERNEL_SEMANTIC', 'orphan refund claim')
 
   // Openings: at most one per account, on its opening date, mirrored by the opening claim.
   const openings = new Map()
@@ -184,16 +167,9 @@ function verifySemantics({ byAccount, byEvent, events, audit, claims, contracts,
     const target = event.postings.find(l => byAccount.get(l.accountId).class !== 'equity').accountId
     check(!openings.has(target) && byAccount.get(target).openingDate === event.date, 'KERNEL_SEMANTIC', 'opening ' + event.id)
     openings.set(target, event.id)
-    check(claimOf('opening', target)?.value === event.id, 'KERNEL_SEMANTIC', 'opening claim ' + target)
   }
-  // Every account that carries a posting is marked as posted (later openings rely on it).
-  for (const accountId of balances.keys()) check(claimOf('posted', accountId), 'KERNEL_SEMANTIC', 'posted claim ' + accountId)
 
   // Cards, holds and reconciliations.
-  for (const claim of claims.filter(c => c.type === 'contract-liability')) check(contracts.get(claim.value)?.liability === claim.key,
-    'KERNEL_SEMANTIC', 'contract liability claim ' + claim.key)
-  for (const claim of claims.filter(c => c.type === 'card-event')) check(contracts.has(claim.value?.contractId) &&
-    (!claim.value.cardId || cards.has(claim.value.cardId)), 'KERNEL_SEMANTIC', 'card event ' + claim.key)
   for (const hold of holds) {
     const amount = integer(hold.amount), remaining = integer(hold.remaining)
     check(amount > 0n && remaining >= 0n && remaining <= amount, 'KERNEL_SEMANTIC', 'hold amounts ' + hold.id)
@@ -207,6 +183,65 @@ function verifySemantics({ byAccount, byEvent, events, audit, claims, contracts,
     check(expected === null ? row.eventId === null : byEvent.get(row.eventId)?.kind === expected, 'KERNEL_SEMANTIC', 'reconciliation event ' + row.id)
     if (row.decision === 'reversed') check(reconciliationIds.has(row.originalId), 'KERNEL_SEMANTIC', 'reversed reconciliation ' + row.id)
   }
+}
+
+// F2 — operational claims are what later commands consult (idempotency, double reversal, refund caps, openings,
+// duplicate imports, card routing, reconciliation versions). The archive must carry EXACTLY the set the journal,
+// the audit and the projections imply: a missing, extra, altered or unknown claim is rejected.
+function verifyClaims({ byAccount, events, audit, claims, contracts, cards, holds, reconciliations, balances }) {
+  const expected = new Map()
+  const want = (type, key, value) => {
+    const id = JSON.stringify([type, key])
+    check(!expected.has(id), 'KERNEL_CLAIM', 'derived twice ' + id)
+    expected.set(id, value)
+  }
+  for (const entry of audit) {
+    want('command', entry.command.id, entry.sequence)
+    const command = entry.command
+    if (command.action === 'post' && command.source !== undefined) want('source', JSON.stringify([command.source.namespace, command.source.key]), true)
+    if (command.action === 'money.record' && entry.result?.eventIds?.length) {
+      const m = command.movement ?? {}
+      if (m.type === 'settlement') want('card-event', command.id, { contractId: m.contractId, funding: contracts.get(m.contractId)?.funding })
+      else if (m.cardId !== undefined && m.type !== 'refund') {
+        const card = cards.get(m.cardId), contract = contracts.get(card?.contractId)
+        check(card && contract, 'KERNEL_REFERENCE', 'card of ' + command.id)
+        want('card-event', command.id, { contractId: contract.id, cardId: card.id, funding: contract.funding, holdId: m.holdId ?? null })
+      }
+    }
+  }
+  for (const accountId of balances.keys()) want('posted', accountId, true)
+  const refunds = new Map()
+  for (const event of events) {
+    if (event.kind === 'opening') want('opening', openingTarget(event, byAccount), event.id)
+    if (event.kind === 'reversal') want('reversal', event.originalId, event.id)
+    if (event.kind === 'refund') refunds.set(event.originalId, refundTotals(refunds.get(event.originalId), event, byAccount))
+  }
+  for (const [originalId, totals] of refunds) want('refund-total', originalId, totals)
+  for (const contract of contracts.values()) if (contract.liability) want('contract-liability', contract.liability, contract.id)
+  const heads = new Map()
+  for (const row of [...reconciliations].sort((a, b) => a.commandSequence - b.commandSequence)) {
+    if (row.decision === 'reversed') { want('reconciliation-reversal', row.originalId, row.id); continue }
+    if (row.decision === 'review') continue
+    const key = JSON.stringify([row.observation.accountId, row.observation.date, row.observation.minor])
+    if (!heads.has(key)) want('reconciliation-resolution', key, row.id)
+    else check(row.previousResolutionId === heads.get(key), 'KERNEL_CLAIM', 'reconciliation version ' + row.id)
+    heads.set(key, row.id)
+  }
+  for (const [key, id] of heads) if (expected.get(JSON.stringify(['reconciliation-resolution', key])) !== id) want('reconciliation-head', key, id)
+  check(claims.length === expected.size, 'KERNEL_CLAIM', `count ${claims.length} instead of ${expected.size}`)
+  for (const claim of claims) {
+    const id = JSON.stringify([claim.type, claim.key])
+    check(expected.has(id), 'KERNEL_CLAIM', 'unexpected ' + id)
+    check(JSON.stringify(sorted(claim.value)) === JSON.stringify(sorted(expected.get(id))), 'KERNEL_CLAIM', 'value of ' + id)
+  }
+}
+const sorted = value => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value
+const openingTarget = (event, byAccount) => event.postings.find(line => byAccount.get(line.accountId).class !== 'equity').accountId
+function refundTotals(previous = {}, event, byAccount) {
+  const totals = { ...previous }
+  for (const line of event.postings) if (byAccount.get(line.accountId).class === 'expense') totals[line.accountId] = (BigInt(totals[line.accountId] ?? '0') - BigInt(line.minor)).toString()
+  return totals
 }
 
 const canonicalList = list => JSON.stringify([...list].map(x => JSON.stringify(x)).sort())

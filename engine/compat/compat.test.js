@@ -224,3 +224,73 @@ test('A11 hostile archives: oversized collections are refused before staging', a
   const deep = JSON.parse(raw); let node = deep.payload.meta; for (let i = 0; i < 120; i++) node = node.nested = {}
   await assert.rejects(decodeArchive(JSON.stringify(deep)), { code: 'DOCUMENT_TOO_DEEP' })
 })
+
+// Codex independent review of e15fd65 (PR #2): one regression test per finding, reproduced as described.
+const migrationFile = () => manifest.members.find(m => m.file === 'codex-phase01-migrazione.backup.json').file
+
+test('F1 versions and recovery: unknown dataset and unresolvable timezone are refused before staging', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.datasetVersion = 3 })), { code: 'BACKUP_FROM_NEWER_RELEASE' })
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.timezone = 'Mars/Olympus_Mons' })), { code: 'INVALID_TIMEZONE' })
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.lineageId = '../../etc' })), { code: 'INVALID_RECORD' })
+})
+
+test('F2 operational claims: missing, extra, altered or unknown claims are refused', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  const drop = type => p => { p.claims = p.claims.filter(c => c.type !== type) }
+  for (const type of ['refund-total', 'reversal', 'opening', 'posted', 'card-event', 'contract-liability',
+    'reconciliation-resolution', 'reconciliation-head', 'reconciliation-reversal']) {
+    await assert.rejects(decodeArchive(await reseal(raw, drop(type))), { code: 'KERNEL_CLAIM' }, 'missing ' + type)
+  }
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.claims.find(c => c.type === 'refund-total').value = { expense: '1' } })), { code: 'KERNEL_CLAIM' })
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.claims.find(c => c.type === 'card-event' && c.value.holdId).value.holdId = null })), { code: 'KERNEL_CLAIM' })
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.claims.push({ type: 'future-claim', key: 'x', value: true }) })), { code: 'KERNEL_CLAIM' })
+  // The exploit Codex reproduced: without the cumulative refund claim the planner would accept a second full refund.
+  const exploited = await reseal(raw, drop('refund-total'))
+  await assert.rejects(stageArchive(memoryStore(), { bookId: 'x', raw: exploited, expected: { generation: 1, activeBookId: null, revision: 0 } }), { code: 'KERNEL_CLAIM' })
+})
+
+test('F3 closed periods: meta must match the closes and reopens recorded in the audit', async () => {
+  const core = manifest.members.find(m => m.file.endsWith('dataset1-core.backup.json')).file
+  const { raw } = await archiveOf(core)
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.meta = { ...p.meta, closed: [] } })), { code: 'KERNEL_META' })
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.meta = { ...p.meta, closed: ['2026-03', '2026-04'] } })), { code: 'KERNEL_META' })
+  await assert.rejects(decodeArchive(await reseal(raw, p => { p.meta = { ...p.meta, lastDate: '2026-01-01' } })), { code: 'KERNEL_META' })
+})
+
+test('F4 V4.2 provenance: a divergent local V4.2 source blocks archive staging, as legacy staging does', async () => {
+  const { raw } = await archiveOf(migrationFile())
+  const source = JSON.parse(raw).payload.archive.source
+  const fresh = () => ({ generation: 1, activeBookId: null, revision: 0 })
+  const changed = source.findIndex(([, value]) => value !== null)
+  const divergent = () => source.map(([key, value], i) => [key, i === changed ? value + ' ' : value])
+  await assert.rejects(stageArchive(memoryStore(), { bookId: 'x', raw, expected: fresh(), legacyReader: divergent }), { code: 'LEGACY_DIVERGED' })
+  const port = memoryStore()
+  await stageArchive(port, { bookId: 'x', raw, expected: fresh(), legacyReader: () => source })
+  const book = await port.transaction(['books'], 'readonly', tx => tx.get('books', 'x'))
+  assert.equal(book.guardLegacy, true, 'the activated book keeps guarding the V4.2 source')
+})
+
+test('F5 compare-and-swap: a context object mutated during the digest cannot rebase the request', async () => {
+  const { raw, port } = await archiveOf(accountsFile())
+  const e = createEngine(port, { accountsEnabled: true, clock: accountsClock })
+  const expected = { ...await e.context() }
+  const digest = async text => {
+    await e.dispatch(movement('during-digest', 'expense', { accountId: 'bank', categoryId: 'expense', minor: '1' }), await e.context())
+    Object.assign(expected, await e.context())
+    return sha256(text)
+  }
+  await assert.rejects(stageArchive(port, { bookId: 'rebased', raw, expected, digest }), { code: 'STALE_CONTEXT' })
+})
+
+test('F7 resources: routing sniffs a bounded prefix and never parses', async () => {
+  const { raw } = await archiveOf(accountsFile())
+  const { isArchive } = await import('./ledger-archive.js')
+  assert.equal(isArchive(raw), true)
+  assert.equal(isArchive(read(accountsFile())), false, 'a legacy backup is routed to the frozen decoder')
+  assert.equal(isArchive('{"format":"wealth-os.ledger-archive"}'), false, 'non-canonical text is not routed as an archive')
+  const huge = raw.slice(0, 200) + ' '.repeat(193 * 1024 * 1024)
+  const start = performance.now()
+  assert.equal(isArchive(huge), false)
+  assert.ok(performance.now() - start < 50, 'size is checked before anything else')
+})
