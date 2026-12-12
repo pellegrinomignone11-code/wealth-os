@@ -13,11 +13,13 @@ const dayLabel = (date, today) => date === today ? 'Oggi' : date === shift(today
 export function quickView(s, { categories, methods, today }) {
   const suggestion = s.suggestions.find(g => g.merchant === s.merchant)
   const income = s.mode === 'income'
-  const visible = income ? methods.categoryIds : [...new Set([s.categoryId, ...categories].filter(Boolean))].slice(0, 4)
+  // Frequent categories first; a young book (little history) completes the row with the book's own categories.
+  const visible = income ? methods.categoryIds : [...new Set([s.categoryId, ...categories, ...methods.categoryIds].filter(Boolean))].slice(0, 4)
   const text = income
     ? { title: 'Nuova entrata', pick: 'Scegli la provenienza', who: 'Provenienza', missing: 'Importo, provenienza e categoria', same: 'Stessa entrata' }
     : { title: 'Nuova spesa', pick: 'Scegli l’esercente', who: 'Esercente', missing: 'Importo, esercente e categoria', same: 'Stessa spesa' }
-  const ready = s.minor !== '0' && s.categoryId && s.merchant.trim()
+  const ready = s.minor !== '0' && s.categoryId && s.merchant.trim() && s.method
+  if (!s.method) text.missing = income ? 'Aggiungi prima un conto in Conti' : 'Aggiungi prima un conto o una carta in Conti'
   const reason = suggestion?.reasons[0].replace('negli ultimi 30 giorni', 'in 30 giorni')
   return `<div class="quick" role="dialog" aria-modal="true" aria-label="${text.title}">
     <div class="texture quiet" aria-hidden="true"></div>

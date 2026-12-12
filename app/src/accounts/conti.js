@@ -21,7 +21,13 @@ let engine
 let root
 let screen
 let status
-let hooks = { navigate: () => {}, changed: () => {}, qa: false }
+let hooks = { navigate: () => {}, changed: () => {}, qa: false, categories: () => [], feeCategory: () => null }
+// The book's categories (UF2): Phase 02 offered the two generic test categories; the app's book has the Signature ones.
+const categoryField = (form, kind, label = 'Categoria') => {
+  const options = hooks.categories(kind)
+  if (!options.length) throw Object.assign(new Error('Nessuna categoria nel libro.'), { code: 'NO_CATEGORY' })
+  field(form, 'category', label, { options })
+}
 let model
 let totals
 let catalog
@@ -471,7 +477,9 @@ function movementEditor(kind, selectedId) {
   if (transfer) {
     field(form, 'from', 'Da', { options: fundingOptions(), value: kind === 'transfer' ? selectedId ?? undefined : undefined })
     field(form, 'to', 'A', { options: fundingOptions(kind === 'topup' ? 'prepaid' : undefined), value: kind === 'topup' ? selectedId : undefined })
-    amountField(form, 'fee', 'Commissione (facoltativa)', false)
+    // The fee needs an expense category for fees; the approved Signature set has none, so the field appears only in a
+    // book that has one (decision pending: see docs/v5/UNIFIED-FOUNDATION.md).
+    if (hooks.feeCategory()) amountField(form, 'fee', 'Commissione (facoltativa)', false)
     form.append(note('Registra uno spostamento già fatto.'))
   } else if (expense) {
     const methods = [...fundingOptions().map(([id, text]) => ['account/' + id, text]),
@@ -487,9 +495,7 @@ function movementEditor(kind, selectedId) {
   }
   if (kind === 'capture' || kind === 'settlement' && fixedContract.state !== 'closed') field(form, 'confirmExcess',
     kind === 'settlement' ? 'Ho già pagato un importo superiore' : 'L’addebito è arrivato dopo la scadenza o con un importo maggiore', { type: 'checkbox' })
-  if (expense || kind === 'income') field(form, 'category', 'Categoria', {
-    options: [[expense ? 'expense' : 'income', expense ? 'Spese generali' : 'Entrate generali']]
-  })
+  if (expense || kind === 'income') categoryField(form, expense ? 'expense' : 'income')
   field(form, 'date', 'Data del movimento già avvenuto', { type: 'date', required: true, value: today() })
   field(form, 'reason', 'Nota (facoltativa)', { maxlength: '120' })
   configureForm(form, 'Controlla registrazione', data => {
@@ -499,7 +505,7 @@ function movementEditor(kind, selectedId) {
     let description
     if (transfer) {
       const feeMinor = optionalCents(data.fee) ?? '0'
-      movement = { ...common, type: 'transfer', accountId: data.from, to: data.to, feeMinor, feeAccountId: 'expense' }
+      movement = { ...common, type: 'transfer', accountId: data.from, to: data.to, feeMinor, ...(feeMinor !== '0' ? { feeAccountId: hooks.feeCategory() } : {}) }
       const from = model.cash.find(a => a.id === data.from)
       const to = model.cash.find(a => a.id === data.to)
       if (!from || !to || from.id === to.id) throw new Error('Scegli due conti distinti.')
@@ -638,12 +644,13 @@ function refundForm(row, accountId) {
   amountField(form, 'amount', 'Importo ricevuto')
   field(form, 'date', 'Data del rimborso', { type: 'date', required: true, value: today() })
   if (row.kind === 'expense') field(form, 'account', 'Conto che ha ricevuto il rimborso', { options: fundingOptions(), value: accountId })
+  categoryField(form, 'expense', 'Categoria della spesa rimborsata')
   field(form, 'reason', 'Nota (facoltativa)', { maxlength: '120' })
   configureForm(form, 'Controlla rimborso', data => {
     const minor = cents(data.amount)
     confirmBox(form, 'Il rimborso di ' + euro(minor) + ' riduce il costo della spesa del ' + row.date + '.',
       command('money.record', { movement: { type: 'refund', minor, date: data.date, originalId: row.id,
-        accountId: data.account ?? accountId, categoryId: 'expense', reason: data.reason } }), 'history', accountId)
+        accountId: data.account ?? accountId, categoryId: data.category, reason: data.reason } }), 'history', accountId)
   })
 }
 
@@ -744,9 +751,10 @@ function show(next = route, id = detailId) {
   screen.replaceChildren()
   const activeSection = ['entry','expense','income','transfer','topup','capture','settlement'].includes(next) ? 'entry' :
     ['settings','qa','recovery','performance','certification'].includes(next) ? 'settings' : ['home','wealth'].includes(next) ? next : 'accounts'
-  if ((activeSection !== 'accounts' && next !== 'recovery') || ['entry', 'expense', 'income'].includes(next)) {
-    // Home, Patrimonio, Nuovo (Quick Entry, D47) and Altro are the app's: hand the route back.
-    hooks.navigate(next)
+  if (['home', 'wealth', 'settings', 'qa', 'performance', 'certification', 'entry', 'expense', 'income'].includes(next)) {
+    // Home, Patrimonio, Altro and every expense or income (Quick Entry, D47; from a card, with that card) are the app's.
+    // Transfers, top-ups, captures, settlements, reversals and refunds stay here.
+    hooks.navigate(next, id)
     return
   }
   root.host.dataset.route = next
@@ -801,12 +809,26 @@ const scopedCss = phase02Css.replace(/:root\s*\{/, ':host {').replace(/(^|\n)bod
   .replace(/url\("\.\/fonts\//g, 'url("./assets/')
   // rem in a shadow root is the APP's root size: Phase 02's root is 15px (qa.css :root font), so rem becomes 15px.
   .replace(/(\d*\.?\d+)rem\b/g, (_, value) => `calc(${value} * 15px)`)
-export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, qa = false }) {
+// Signature Compact Flat Edition for the secondary screens (details, editors, history, backup): the same tokens, no
+// cards on cards — panels become flat sections divided by a hairline, tighter rhythm. The approved Conti screen
+// (route "accounts") is untouched: these rules never match it.
+const COMPACT_FLAT = `
+:host(:not([data-route="accounts"])) .panel, :host(:not([data-route="accounts"])) form {
+  background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 12px 0 10px; margin: 0; }
+:host(:not([data-route="accounts"])) #screen > :is(.panel, form):first-of-type { border-top: 0; }
+:host(:not([data-route="accounts"])) h1 { font-size: 25px; margin: 6px 0 10px; }
+:host(:not([data-route="accounts"])) h2 { font-size: 17px; margin: 2px 0 6px; }
+:host(:not([data-route="accounts"])) label { margin: 8px 0; }
+:host(:not([data-route="accounts"])) .item { margin-top: 0; padding: 11px 0; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+:host(:not([data-route="accounts"])) .item:last-child { border-bottom: 0; }
+:host(:not([data-route="accounts"])) p { margin: 4px 0; }
+`
+export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, qa = false, categories, feeCategory }) {
   engine = shared
-  hooks = { navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), qa }
+  hooks = { navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
   if (!host.shadowRoot) {
     const shadow = host.attachShadow({ mode: 'open' })
-    shadow.innerHTML = `<style>${scopedCss}</style><div class="phase02-body">${header}</div>`
+    shadow.innerHTML = `<style>${scopedCss}${COMPACT_FLAT}</style><div class="phase02-body">${header}</div>`
     for (const control of shadow.querySelectorAll('[data-icon]')) control.prepend(icon(control.dataset.icon))
     for (const nav of shadow.querySelectorAll('header [data-route]')) {
       nav.addEventListener('click', () => {

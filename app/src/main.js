@@ -6,23 +6,22 @@ import * as data from './app/data.js'
 import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
 import { differenceView, holdView, nav, placeholder, legacyView } from './ui/sheets.js'
-import { CATEGORIES, INCOME_CATEGORIES, INCOME_METHODS, METHODS } from './seed.js'
 import { mountAccounts } from './accounts/conti.js'
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
 // F002-3: the QA package's update script applies a new build only while no sheet is open (draft protection).
 globalThis.wealthIdle = () => !ui.sheet
-const methods = {
-  ids: Object.keys(METHODS), label: id => METHODS[id].label + (METHODS[id].detail.startsWith('••') ? ' ' + METHODS[id].detail : ''),
-  detail: id => ({ debit: 'Conto principale', credit: 'Addebito mensile sul conto', cash: 'Portafoglio', bank: 'Addebito diretto' })[id],
-  icon: id => ({ debit: 'accounts', credit: 'accounts', cash: 'cash', bank: 'bank' })[id],
-  categoryIds: Object.keys(CATEGORIES), categoryLabel: id => CATEGORIES[id] ?? INCOME_CATEGORIES[id] ?? ''
-}
+// Methods and categories come from the book (UF2): the cards and accounts of Conti e Carte, the ledger's categories.
 // Income: only accounts can receive it (no cards); its own categories.
-const incomeMethods = { ...methods, ids: INCOME_METHODS, categoryIds: Object.keys(INCOME_CATEGORIES),
-  label: id => id === 'bank' ? 'Conto principale' : methods.label(id),
-  detail: id => ({ bank: 'Accredito sul conto', cash: 'Portafoglio' })[id] }
+const book = () => data.choices()
+const methods = {
+  get ids() { return book().expense }, label: id => book().methods[id]?.label ?? '', detail: id => book().methods[id]?.detail ?? '',
+  icon: id => book().methods[id]?.icon ?? 'bank',
+  get categoryIds() { return book().expenseCategories }, categoryLabel: id => book().categories[id] ?? ''
+}
+const incomeMethods = { ...methods, get ids() { return book().income }, get categoryIds() { return book().incomeCategories },
+  detail: id => book().methods[id]?.incomeDetail ?? '' }
 const methodsFor = kind => kind === 'income' ? incomeMethods : methods
 
 // Amount entry with a decimal comma: up to 7 integer digits and 2 decimals.
@@ -64,8 +63,15 @@ async function render() {
   if (ui.tab === 'accounts' || ui.tab === 'backup') {
     app.innerHTML = '<div class="phase02-host"></div>' + nav(ui.tab === 'backup' ? 'more' : ui.tab)
     await mountAccounts(app.firstElementChild, { engine: data.store.engine, route: ui.tab === 'backup' ? 'recovery' : 'accounts',
-      qa: data.QA_BUILD, navigate: next => {
-        if (next === 'entry' || next === 'expense' || next === 'income') { openQuick(next === 'income' ? 'income' : 'expense'); return render() }
+      qa: data.QA_BUILD, changed: data.invalidate,
+      categories: kind => (kind === 'income' ? book().incomeCategories : book().expenseCategories).map(id => [id, book().categories[id]]),
+      feeCategory: () => book().expenseCategories.find(id => id === 'fees') ?? null,
+      navigate: (next, id) => {
+        if (next === 'entry' || next === 'expense' || next === 'income') {
+          openQuick(next === 'income' ? 'income' : 'expense')
+          if (id && methodsFor(ui.sheet.mode).ids.includes(id)) ui.sheet.method = id // "Registra spesa" from a card: that card
+          return render()
+        }
         ui.tab = next === 'wealth' ? 'wealth' : next === 'home' ? 'home' : 'more'
         render()
       } })
@@ -89,7 +95,7 @@ function setMode(s, mode) {
   const ctx = data.quickContext(mode)
   const top = ctx.suggestions[0]
   Object.assign(s, { mode, suggestions: ctx.suggestions, last: ctx.last, date: ctx.t.date, picker: null, warning: null, busy: false,
-    merchant: top?.merchant ?? '', categoryId: top?.prefill.categoryId ?? null, method: top?.prefill.method ?? (mode === 'income' ? 'bank' : 'debit'),
+    merchant: top?.merchant ?? '', categoryId: top?.prefill.categoryId ?? null, method: (top && book().methods[top.prefill.method] ? top.prefill.method : null) ?? methodsFor(mode).ids[0] ?? null,
     text: top ? fromMinor(top.prefill.minor) : '', minor: top?.prefill.minor ?? '0', prefilled: Boolean(top) })
   if (typed) Object.assign(s, typed, { prefilled: false })
 }

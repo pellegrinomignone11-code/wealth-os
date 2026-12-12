@@ -29,7 +29,7 @@ export function differenceView(s, categories) {
 export function holdView(s, label) {
   return `<div class="quick flow" role="dialog" aria-modal="true" aria-label="Preautorizzazione">${head('Preautorizzazione')}
     <p class="entry">${money(s.hold.remaining)}</p>
-    <p class="body-muted">${escape(label)} · carta di debito. Hai già registrato ${escape(s.paid?.merchant ?? '')} ${s.paid ? plain(s.paid.minor) : ''}${s.paid ? ' il ' + shortDate(s.paid.date) : ''}: probabilmente è la stessa operazione.</p>
+    <p class="body-muted">${escape(label)} · scade il ${new Date(s.hold.expiresAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', timeZone: 'Europe/Rome' })}. Hai già registrato ${escape(s.paid?.merchant ?? '')} ${s.paid ? plain(s.paid.minor) : ''}${s.paid ? ' il ' + shortDate(s.paid.date) : ''}: probabilmente è la stessa operazione.</p>
     <p class="caption center">Liberare l’importo non registra una nuova spesa: toglie solo la somma impegnata. Nulla viene liberato senza la tua conferma.</p>
     <button class="primary" data-action="release" ${s.busy ? 'disabled' : ''}>${glyph('check', ICON)}<span>Sì, è la stessa: libera ${plain(s.hold.remaining)}</span></button>
     <button class="secondary" data-action="keep-hold">No, sono operazioni diverse</button></div>`

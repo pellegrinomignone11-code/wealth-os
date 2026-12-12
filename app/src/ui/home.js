@@ -16,7 +16,7 @@ export function homeView(d, { privacy, open, holdLabel }) {
   const tasks = [
     ...d.differences.map(r => listRow({ icon: 'scale', label: 'Differenza da classificare', detail: d.accountLabel(r.accountId),
       trailing: money(r.evidence.delta.replace('-', '')), action: 'difference', id: r.id })),
-    ...d.duplicates.map(x => listRow({ icon: 'accounts', label: `${holdLabel(x.holdId)} · preautorizzazione`, detail: 'Forse già pagata',
+    ...d.duplicates.map(x => listRow({ icon: 'accounts', label: `${holdLabel(x.holdId)} · preautorizzazione`, detail: `Forse già pagata · scade il ${shortDate(d.view.holds.find(h => h.id === x.holdId).expiresAt)}`,
       trailing: money(d.view.holds.find(h => h.id === x.holdId).remaining), action: 'hold', id: x.holdId })),
     ...d.view.holds.filter(h => ['open', 'partial'].includes(h.effectiveState) && !d.duplicates.some(x => x.holdId === h.id))
       .map(h => listRow({ icon: 'bed', label: `${holdLabel(h.id)} · in scadenza`, detail: `Scade il ${shortDate(h.expiresAt)}`, trailing: money(h.remaining) }))

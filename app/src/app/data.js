@@ -17,7 +17,7 @@ import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../..
 import { metric, monthFigures } from '../../../engine/experimental/metric-quality.js'
 import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../../engine/experimental/reconciliation2.js'
 import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../engine/experimental/card-matching.js'
-import { METHODS, movementOf, seedBook } from '../seed.js'
+import { seedBook } from '../seed.js'
 import { createEmptyBook } from './structure.js'
 
 // D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
@@ -28,7 +28,7 @@ import { DATABASE } from './database.js'
 export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
 const zone = 'Europe/Rome'
-export const store = { engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {}, legacy: [], legacyAcknowledged: null }
+export const store = { choices: { methods: {}, expense: [], income: [], categories: {}, expenseCategories: [], incomeCategories: [] }, engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {}, legacy: [], legacyAcknowledged: null }
 const ctx = () => ({ engine: store.engine, port: store.port })
 
 export function now() {
@@ -42,31 +42,76 @@ const romeHour = iso => Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone
 // Expenses and income are kept apart: suggestions, duplicates and card matching only see movements of their own kind.
 const live = (kind = 'expense') => store.index.filter(i => !i.reversed && (i.kind ?? 'expense') === kind)
 // Card expenses not linked to a hold, with the evidence the matcher needs: effective date and recording sequence.
-const unlinkedCard = (view, since) => live().filter(i => !store.linked[i.id] && METHODS[i.method].cardId && (!since || i.date >= since))
-  .map(i => ({ id: i.id, cardId: METHODS[i.method].cardId, minor: i.minor, date: i.date, holdId: null, sequence: view.sequenceOf(i.id) ?? null }))
-export const holdLabel = id => store.holds[id]?.label ?? 'Preautorizzazione'
+const unlinkedCard = (view, since) => live().filter(i => !store.linked[i.id] && i.cardId && (!since || i.date >= since))
+  .map(i => ({ id: i.id, cardId: i.cardId, minor: i.minor, date: i.date, holdId: null, sequence: view.sequenceOf(i.id) ?? null }))
+// D50: a hold has no merchant (the command carries none; the merchant lives in a movement's reason): it is shown by its
+// card, its amount and its expiry. Labels come from the book, not from interface preferences.
+export const holdLabel = id => store.choices.holdCards?.[id] ?? 'Carta'
 
 // ---------- Interface preferences (localStorage, non-financial) ----------
 function readPreferences() {
   try { return JSON.parse(globalThis.localStorage?.getItem(PREFERENCES) ?? 'null') ?? {} } catch { return {} }
 }
 function savePreferences() {
-  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ holds: store.holds, dismissed: store.dismissed, linked: store.linked, timings: store.timings, legacyAcknowledged: store.legacyAcknowledged })) }
+  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ dismissed: store.dismissed, linked: store.linked, timings: store.timings, legacyAcknowledged: store.legacyAcknowledged })) }
   catch { /* preferences only: a failure changes no figure */ }
 }
 
 // ---------- Ledger-derived index ----------
-const METHOD_OF = { 'debit-card': 'debit', 'credit-card': 'credit', cash: 'cash', bank: 'bank' }
-const QUICK = /^(qe-|m-)/ // movements entered through Quick Entry, and the demo history of the same kind
+// D49 (Unified Suggestions): every economically relevant expense and income of the book, whatever screen recorded it
+// (Quick Entry, Conti e Carte, a reconciliation that found a missing movement). Transfers, refunds, card settlements and
+// technical adjustments are other movement types or other commands, so they never enter; a reversed (cancelled)
+// movement is excluded. One audit row per command id: nothing is counted twice.
+const ECONOMIC = ['expense', 'income']
+// ---------- Methods and categories: the book's own (UF2) ----------
+// Quick Entry offers the cards and accounts that Conti e Carte shows and the categories the ledger holds: a card added
+// in Conti is a method at once, an archived one disappears. Nothing is kept beside the book.
+const CARD_TYPE = { debit: 'Debito', credit: 'Credito', prepaid: 'Prepagata' }
+const EXPENSE_ACCOUNTS = ['cash', 'current', 'prepaid']
+const INCOME_ACCOUNTS = ['current', 'cash', 'savings', 'deposit', 'prepaid']
+async function rebuildChoices(created = []) {
+  const control = await store.engine.context()
+  if (!control.activeBookId) { store.choices = { methods: {}, expense: [], income: [], categories: {}, expenseCategories: [], incomeCategories: [] }; return }
+  const [view, ledger] = await Promise.all([store.engine.accountsView(),
+    store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [control.activeBookId]))])
+  const contracts = new Map(view.contracts.map(c => [c.id, c]))
+  const label = id => view.cash.find(a => a.id === id)?.label ?? ''
+  const methods = {}
+  const cardLabel = card => (card.label || CARD_TYPE[contracts.get(card.contractId)?.type] || 'Carta') + (card.lastFour ? ' •• ' + card.lastFour : '')
+  const holdCards = Object.fromEntries(view.holds.map(h => [h.id, cardLabel(view.cards.find(c => c.id === h.cardId) ?? {})]))
+  const cards = view.cards.filter(card => card.state === 'active' && contracts.get(card.contractId)?.state === 'active')
+    .sort((a, b) => ['debit', 'prepaid', 'credit'].indexOf(contracts.get(a.contractId).type) - ['debit', 'prepaid', 'credit'].indexOf(contracts.get(b.contractId).type))
+  for (const card of cards) {
+    const contract = contracts.get(card.contractId)
+    methods[card.id] = { cardId: card.id, icon: 'accounts', label: cardLabel(card),
+      detail: contract.type === 'credit' ? 'Addebito mensile sul conto' : contract.type === 'debit' ? label(contract.funding) : 'Carta prepagata' }
+  }
+  const accounts = view.cash.filter(a => a.class === 'asset' && a.profile?.state === 'active')
+  for (const a of accounts) methods[a.id] = { accountId: a.id, type: a.profile.type, icon: a.profile.type === 'cash' ? 'cash' : 'bank', label: a.label,
+    detail: ({ cash: 'Portafoglio', current: 'Addebito diretto', prepaid: 'Conto prepagato' })[a.profile.type] ?? '',
+    incomeDetail: ({ cash: 'Portafoglio', current: 'Accredito sul conto', savings: 'Risparmi', deposit: 'Deposito', prepaid: 'Conto prepagato' })[a.profile.type] ?? '' }
+  const ofTypes = types => accounts.filter(a => types.includes(a.profile.type)).sort((x, y) => types.indexOf(x.profile.type) - types.indexOf(y.profile.type)).map(a => a.id)
+  // Categories in the order the book created them (the ledger store lists them by id).
+  const order = new Map(created.map((id, i) => [id, i]))
+  ledger.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+  const active = ledger.filter(row => row.state !== 'archived')
+  store.choices = { holdCards, methods, expense: [...cards.map(c => c.id), ...ofTypes(EXPENSE_ACCOUNTS)], income: ofTypes(INCOME_ACCOUNTS),
+    categories: Object.fromEntries(ledger.filter(row => ['expense', 'income'].includes(row.class)).map(row => [row.id, row.label])),
+    expenseCategories: active.filter(row => row.class === 'expense').map(row => row.id),
+    incomeCategories: active.filter(row => row.class === 'income').map(row => row.id) }
+}
+export const choices = () => store.choices
+
 async function rebuildIndex() {
   const rows = await store.port.transaction(['control', 'audit'], 'readonly', async tx => {
     const control = await tx.get('control', 'active')
     return control?.activeBookId ? tx.list('audit', [control.activeBookId]) : []
   })
+  await rebuildChoices(rows.filter(r => r.command.action === 'account').map(r => r.command.account.id))
   const reversed = new Set(rows.filter(r => r.command.action === 'money.reverse').map(r => r.command.originalId))
-  store.index = rows.filter(r => r.command.action === 'money.record' && QUICK.test(r.command.id) && ['expense', 'income'].includes(r.command.movement.type))
+  store.index = rows.filter(r => r.command.action === 'money.record' && ECONOMIC.includes(r.command.movement.type))
     .map(({ command: { id, movement: m }, clock }) => ({ kind: m.type, id, merchant: m.reason ?? '', categoryId: m.categoryId,
-      method: METHOD_OF[m.cardId ?? m.accountId], minor: m.minor, date: m.date, hour: romeHour(clock.timestamp),
+      method: m.cardId ?? m.accountId, cardId: m.cardId ?? null, minor: m.minor, date: m.date, hour: romeHour(clock.timestamp),
       weekday: new Date(m.date + 'T12:00:00Z').getUTCDay(), at: clock.timestamp, reversed: reversed.has(id) }))
 }
 
@@ -106,6 +151,7 @@ const announce = () => { try { channel?.postMessage('commit') } catch { /* other
 // Every screen writes through the same engine (Quick Entry, Conti e Carte, reconciliation, restore): any commit marks the
 // ledger-derived index stale, and the next view rebuilds it before reading. One book, no per-screen copies.
 let stale = false
+export const invalidate = () => { stale = true } // a restore or a purge changes the active book without a commit
 export async function fresh() { if (stale) { stale = false; await rebuildIndex() } }
 
 // The demo book is prepared in memory and enters IndexedDB with ONE activation: an interrupted first opening never
@@ -206,7 +252,10 @@ export const duplicateOf = (draft, kind = 'expense') => duplicateRisk(live(kind)
 // One command id per sheet: a second tap returns the stored result instead of a second movement.
 // Returned only after the IndexedDB transaction completed: a storage error never shows "Registrata".
 export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt }) {
-  const result = await commit({ id, action: 'money.record', movement: movementOf(method, { type: kind, date, categoryId, minor, reason: merchant }) })
+  const target = store.choices.methods[method]
+  if (!target) throw Object.assign(new Error('Metodo non disponibile'), { code: 'METHOD_NOT_AVAILABLE' })
+  const result = await commit({ id, action: 'money.record', movement: { type: kind, date, categoryId, minor, reason: merchant,
+    ...(target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }) } })
   if (!result.retry) store.timings.push(Math.round(performance.now() - openedAt))
   await settled()
   const item = store.index.find(i => i.id === id)

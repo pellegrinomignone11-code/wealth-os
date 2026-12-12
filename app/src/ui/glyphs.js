@@ -43,9 +43,10 @@ const PATHS = {
   sale: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
   income_other: 'M12 3v14m-5-5 5 5 5-5M5 21h14'
 }
-export const CATEGORY_GLYPH = { bar: 'bar', restaurants: 'restaurants', groceries: 'groceries', shopping: 'shopping',
+// A category created in Conti e Carte (any id) falls back to a neutral glyph.
+export const CATEGORY_GLYPH = new Proxy({ bar: 'bar', restaurants: 'restaurants', groceries: 'groceries', shopping: 'shopping',
   transport: 'transport', fuel: 'fuel', home: 'home_bill', subscriptions: 'subscriptions', health: 'health', leisure: 'leisure',
-  salary: 'salary', refund: 'refund', sale: 'sale', 'other-income': 'income_other' }
+  salary: 'salary', refund: 'refund', sale: 'sale', 'other-income': 'income_other' }, { get: (glyphs, id) => glyphs[id] ?? 'shopping' })
 
 export const glyph = (name, size = 22, extra = '') =>
   `<svg class="glyph ${extra}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${PATHS[name]}"/></svg>`
