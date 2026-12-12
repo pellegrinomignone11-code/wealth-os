@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { build as bundle } from 'esbuild'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const output = process.argv[2]
@@ -28,6 +29,22 @@ const built = git('show -s --format=%cI HEAD').replace('T', ' ').slice(0, 16) + 
 const stage = mkdtempSync(join(tmpdir(), 'experience-qa-'))
 const dir = join(stage, SCOPE)
 execFileSync('node', [join(here, 'build.mjs'), dir], { stdio: 'ignore' })
+
+// QA Center (QA builds only): its own ES-module bundle with chunks under qa/. Only here, node:test and
+// node:assert/strict resolve to browser stand-ins, and the suites' memoryStore to a runner-owned IndexedDB database.
+const shims = join(here, 'src/qa/shims')
+await bundle({
+  entryPoints: { center: join(here, 'src/qa/center.js') }, outdir: join(dir, 'qa'), bundle: true, splitting: true, format: 'esm',
+  target: 'es2022', minify: true, legalComments: 'none', chunkNames: 'chunks/[name]-[hash]', logLevel: 'silent',
+  alias: { 'node:test': join(shims, 'node-test.js'), 'node:assert/strict': join(shims, 'assert.js') },
+  plugins: [{ name: 'suites-on-indexeddb', setup(b) {
+    b.onResolve({ filter: /persistence\/memory\.js$/ }, args => /\.test\.js$/.test(args.importer) ? { path: join(shims, 'memory-on-indexeddb.js') } : undefined)
+    // The Phase 02 runner imports with the layout of the deployed QA site (/qa next to /engine): map it to the repo.
+    const repo = join(here, '../..')
+    b.onResolve({ filter: /^(\.\.\/)+engine\// }, args => args.importer.includes('/engine/accounts/qa/')
+      ? { path: join(repo, 'engine', args.path.replace(/^(\.\.\/)+engine\//, '')) } : undefined)
+  } }]
+})
 
 // Icons: obsidian square, gold W monogram, "QA" mark, so the home-screen icon cannot be mistaken for production.
 const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#080A0D"/>
@@ -51,7 +68,9 @@ writeFileSync(join(dir, 'manifest.webmanifest'), JSON.stringify({
 
 // F002-3: canonical URLs only. index.html is never precached: Cloudflare Pages answers /index.html with a 308 to ./
 const files = ['./', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png',
-  ...readdirSync(join(dir, 'assets')).map(name => 'assets/' + name)]
+  ...readdirSync(join(dir, 'assets')).map(name => 'assets/' + name),
+  ...readdirSync(join(dir, 'qa'), { recursive: true, withFileTypes: true }).filter(f => f.isFile())
+    .map(f => join(f.parentPath ?? f.path, f.name).slice(dir.length + 1)).sort()]
 writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker (F002-3).
 // - Precache of this build, canonical URLs only, fetched past the HTTP cache; any non-OK answer fails the install.
 // - A redirected answer is stored as a clean copy under its canonical URL (Safari refuses redirected responses for
@@ -99,6 +118,7 @@ const head = `<link rel="manifest" href="manifest.webmanifest">
   background:#C4A87526;color:#C4A875;font:600 10px/1.4 Manrope,system-ui,sans-serif;letter-spacing:.12em;pointer-events:none}</style>
 <script>window.WEALTH_QA=${JSON.stringify({ version, built })}</script>`
 const tail = `<p class="qa-mark" aria-hidden="true">QA</p>
+<script type="module" src="qa/center.js"></script>
 <script>
 // F002-3: registration, controller check and update that never interrupts an open sheet (draft protection).
 (() => {

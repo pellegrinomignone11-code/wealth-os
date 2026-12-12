@@ -51,5 +51,5 @@ export function placeholder(tab, timings) {
     more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.${globalThis.WEALTH_QA ? ` · Pacchetto QA ${globalThis.WEALTH_QA.version}, ${globalThis.WEALTH_QA.built}. Service worker: ${globalThis.WEALTH_QA.worker?.state ?? 'in verifica'}${globalThis.WEALTH_QA.worker?.version ? ' (' + globalThis.WEALTH_QA.worker.version + ')' : ''}.` : ''}`]
   }[tab]
   return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">${text[0]}</h1><p class="body-muted">${escape(text[1])}</p></section>
-    ${tab === 'more' ? '<section class="block"><button class="secondary" data-action="reset">Ricrea i dati dimostrativi</button></section>' : ''}</main>`
+    ${tab === 'more' ? `<section class="block"><button class="secondary" data-action="reset">Ricrea i dati dimostrativi</button>${globalThis.WEALTH_QA_CENTER ? '<button class="secondary" data-action="qa-center" style="margin-top:8px">QA Center</button>' : ''}</section>` : ''}</main>`
 }
