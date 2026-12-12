@@ -8,6 +8,7 @@ import { VERSIONS } from '../versions.js'
 import { BOOK_STORES, STORE_NAMES } from '../persistence/schema.js'
 import { canonical, copyJSON, sha256 } from './canonical.js'
 import { exactBalance, overview, planCommand } from './journal.js'
+import { PLAN_ACTIONS, PLAN_LIMIT, planMarker, provesPlan } from './plan.js'
 import { compileSnapshot, decodeBackup, emptySnapshot, encodeBackup } from './snapshot.js'
 
 const CONTROL = 'active'
@@ -16,10 +17,6 @@ const INITIAL = Object.freeze({ id: CONTROL, activeBookId: null, revision: 0, ge
 const READ = 'readonly'
 const WRITE = 'readwrite'
 
-// D36: a plan is a user operation, not a batch import.
-const PLAN_LIMIT = 16
-// D36 covers reconciliation: only the accounting commands a reconciliation workflow is made of.
-const PLAN_ACTIONS = new Set(['money.record', 'money.reverse', 'reconcile.record', 'reconcile.reverse'])
 // Binds a whole plan (including every reconcile.record field) to the context the user confirmed. Plain canonical
 // text, like reconciliationToken: no asynchronous digest inside an IndexedDB transaction.
 export const planToken = (expected, commands) => canonical(['plan', expected, commands])
@@ -106,7 +103,7 @@ export function createEngine(port, {
   })
 
   // Plans one command against the book as the transaction sees it and writes every row it produces.
-  async function applyCommand(tx, id, book, command) {
+  async function applyCommand(tx, id, book, command, plan) {
     const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
       timezone: book.timezone, ...readerFor(tx, id)
     }, true)
@@ -122,7 +119,8 @@ export function createEngine(port, {
       else await tx.add('claims', row)
     }
     for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
-    await tx.add('audit', { ...change.audit, bookId: id })
+    // D36 (F002-1): the plan marker is written with the command, in the same transaction.
+    await tx.add('audit', { ...change.audit, ...(plan ? { plan } : {}), bookId: id })
     await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
     return { book: { ...book, meta: change.next }, result: change.audit.result }
   }
@@ -166,7 +164,12 @@ export function createEngine(port, {
       stored.push(existing)
     }
     if (stored.every(Boolean)) {
-      // Every step id is bound to its payload: nothing is written, the durable results are returned.
+      // Every step id is bound to its payload. Success is attested only for a plan proven to be one committed unit
+      // with the same steps in the same order (F002-1): a reordering, a subset, a union of plans or commands stored
+      // one by one are refused, and nothing is written.
+      if (!provesPlan(stored)) {
+        throw Object.assign(diagnostic('PLAN_IDENTITY_UNPROVEN'), { steps: steps.map(step => step.id) })
+      }
       const commands = stored.map(entry => entry.command)
       return { retry: true, revision: control.revision, commands, results: stored.map(entry => ({ ...entry.result, retry: true })) }
     }
@@ -186,7 +189,7 @@ export function createEngine(port, {
       const command = preview && step.action === 'reconcile.record' && step.evidence === undefined
         ? { ...step, evidence: await reconciliationEvidence(book.meta, step.observation, readerFor(tx, id), clock(book.timezone).today) }
         : step
-      const applied = await applyCommand(tx, id, book, command)
+      const applied = await applyCommand(tx, id, book, command, commands.length === 0 ? planMarker(steps.length) : undefined)
       book = applied.book
       // One revision per command, exactly as sequential dispatch() calls would leave the control row.
       revision = bump(revision)
@@ -264,7 +267,7 @@ export function createEngine(port, {
       requireThat(book && book.status !== 'candidate', 'BOOK_NOT_AVAILABLE')
       const audit = withoutBook(await tx.list('audit', [resolved]))
       const snapshot = emptySnapshot(book.lineageId, book.timezone, book.datasetVersion ?? VERSIONS.dataset)
-      snapshot.log = audit.map(({ command, clock }) => ({ command, clock }))
+      snapshot.log = audit.map(({ command, clock, plan }) => ({ command, clock, ...(plan ? { plan } : {}) }))
       snapshot.archive = (await tx.get('archives', [resolved, 'source']))?.value ?? null
       const extras = accountsEnabled ? Object.fromEntries(await Promise.all(ACCOUNT_STORE_NAMES.map(async store =>
         [store, withoutBook(await tx.list(store, [resolved]))]))) : {}

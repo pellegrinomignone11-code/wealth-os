@@ -6,6 +6,7 @@ import { clockIn } from '../domain/calendar.js'
 import { VERSIONS } from '../versions.js'
 import { canonical, copyJSON, MAX_BACKUP_BYTES, sha256 } from './canonical.js'
 import { counters, MAX_COMMANDS, planCommand } from './journal.js'
+import { PLAN_BACKUP_VERSION, verifyPlanMarkers } from './plan.js'
 
 export async function compileSnapshot(snapshot) {
   record(snapshot, ['datasetVersion', 'metricsVersion', 'lineageId', 'timezone', 'archive', 'log'])
@@ -17,6 +18,8 @@ export async function compileSnapshot(snapshot) {
   // An archive is retained as opaque JSON; its contents never become ledger events.
   requireThat(snapshot.archive === null || (snapshot.archive && typeof snapshot.archive === 'object' &&
     !Array.isArray(snapshot.archive)), 'INVALID_ARCHIVE')
+  // D36 (F002-1): plan markers are valid only on an accounts book, around reconciliation commands.
+  requireThat(!verifyPlanMarkers(snapshot.log) || snapshot.datasetVersion === ACCOUNT_VERSIONS.dataset, 'INVALID_PLAN_MARKER')
   const accounts = new Map()
   const byId = new Map()
   const claims = new Map()
@@ -39,14 +42,14 @@ export async function compileSnapshot(snapshot) {
     accountRows: id => [...(postingsByAccount.get(id) ?? [])].sort((a, b) => a.date.localeCompare(b.date) || a.sequence - b.sequence)
   }
   for (const entry of snapshot.log) {
-    record(entry, ['command', 'clock'])
-    const { command, clock } = entry
+    record(entry, ['command', 'clock', 'plan'])
+    const { command, clock, plan } = entry
     const key = canonical(['command', identifier(command?.id)])
     requireThat(!claims.has(key), 'DUPLICATE_COMMAND')
     managed ||= extended(command)
     const change = await (accountsEnabled ? planAccounts : planCommand)(meta, command, clock, reader, managed)
     meta = change.next
-    audit.push(change.audit)
+    audit.push(plan ? { ...change.audit, plan } : change.audit)
     claims.set(key, { type: 'command', key: command.id, value: change.audit.sequence })
     if (change.account) accounts.set(change.account.id, change.account)
     for (const row of change.events) {
@@ -76,7 +79,9 @@ export function emptySnapshot(lineageId, timezone, datasetVersion = VERSIONS.dat
 export async function encodeBackup(snapshot, digest = sha256) {
   const payload = canonical(snapshot)
   const checksum = await digest(payload)
-  return canonical({ backupVersion: snapshot.datasetVersion === ACCOUNT_VERSIONS.dataset ? ACCOUNT_VERSIONS.backup : VERSIONS.backup, algorithm: 'SHA-256', checksum, payload: JSON.parse(payload) })
+  const plans = snapshot.log.some(entry => entry.plan !== undefined)
+  const backupVersion = plans ? PLAN_BACKUP_VERSION : snapshot.datasetVersion === ACCOUNT_VERSIONS.dataset ? ACCOUNT_VERSIONS.backup : VERSIONS.backup
+  return canonical({ backupVersion, algorithm: 'SHA-256', checksum, payload: JSON.parse(payload) })
 }
 
 export async function decodeBackup(raw, digest = sha256) {
@@ -85,12 +90,16 @@ export async function decodeBackup(raw, digest = sha256) {
   let envelope
   try { envelope = JSON.parse(raw) } catch { requireThat(false, 'INVALID_JSON') }
   record(envelope, ['backupVersion', 'algorithm', 'checksum', 'payload'])
-  requireThat([VERSIONS.backup, ACCOUNT_VERSIONS.backup].includes(envelope.backupVersion) && envelope.algorithm === 'SHA-256', 'INCOMPATIBLE_BACKUP')
+  requireThat([VERSIONS.backup, ACCOUNT_VERSIONS.backup, PLAN_BACKUP_VERSION].includes(envelope.backupVersion) && envelope.algorithm === 'SHA-256', 'INCOMPATIBLE_BACKUP')
   requireThat(typeof envelope.checksum === 'string' && /^[a-f0-9]{64}$/.test(envelope.checksum) &&
     envelope.checksum === await digest(canonical(envelope.payload)), 'CHECKSUM_MISMATCH')
   requireThat(raw.trim() === canonical(envelope), 'NON_CANONICAL_BACKUP')
   const snapshot = copyJSON(envelope.payload)
-  requireThat(snapshot?.datasetVersion === envelope.backupVersion, 'INCOMPATIBLE_BACKUP')
+  // Version 3 is an accounts book (dataset 2) with plan markers; versions 1 and 2 carry none (D36, F002-1).
+  const plans = Array.isArray(snapshot?.log) && snapshot.log.some(entry => entry?.plan !== undefined)
+  requireThat(envelope.backupVersion === PLAN_BACKUP_VERSION
+    ? snapshot?.datasetVersion === ACCOUNT_VERSIONS.dataset && plans
+    : snapshot?.datasetVersion === envelope.backupVersion && !plans, 'INCOMPATIBLE_BACKUP')
   if (snapshot.archive?.type === 'v4.2') {
     const { validateRestoredMigration } = await import('./migration.js')
     await validateRestoredMigration(snapshot, digest)

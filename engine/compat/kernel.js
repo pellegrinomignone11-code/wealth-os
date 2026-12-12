@@ -33,15 +33,27 @@ export function verifyLedger({ meta, accounts, events, audit, claims, extras }) 
   }
 
   const commandIds = new Map()
+  // D36 (F002-1): a plan marker covers `size` consecutive reconciliation commands; markers never nest or overrun.
+  let planLeft = 0
   list(audit, 'audit').forEach((entry, index) => {
     check(entry.sequence === index + 1, 'KERNEL_SEQUENCE', 'audit ' + entry.sequence)
     check(entry.command && typeof entry.command === 'object', 'KERNEL_SHAPE', 'audit command ' + entry.sequence)
+    if (entry.plan !== undefined) {
+      check(planLeft === 0 && entry.plan && typeof entry.plan === 'object' && Object.keys(entry.plan).join() === 'size' &&
+        Number.isInteger(entry.plan.size) && entry.plan.size >= 1 && entry.plan.size <= 16, 'KERNEL_PLAN', 'audit ' + entry.sequence)
+      planLeft = entry.plan.size
+    }
+    if (planLeft > 0) {
+      check(['money.record', 'money.reverse', 'reconcile.record', 'reconcile.reverse'].includes(entry.command.action), 'KERNEL_PLAN', 'audit ' + entry.sequence)
+      planLeft--
+    }
     const commandId = id(entry.command.id, 'command id')
     check(!commandIds.has(commandId), 'KERNEL_DUPLICATE', 'command ' + commandId)
     civilDate(entry.clock?.today)
     timestamp(entry.clock?.timestamp)
     commandIds.set(commandId, entry.sequence)
   })
+  check(planLeft === 0, 'KERNEL_PLAN', 'plan marker beyond the audit')
 
   const byEvent = new Map()
   const balances = new Map()

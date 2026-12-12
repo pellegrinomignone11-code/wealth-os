@@ -124,7 +124,7 @@ test('P2 retry (D36): after a failed plan, a write by someone else makes the sho
   assert.equal((await totals(engine)).expenses, '100', 'only the other write exists')
 })
 
-test('D36 compatibility: a book where a pre-D36 workflow wrote only its first step resumes atomically, or stops if someone wrote since', async () => {
+test('D36 compatibility: a book where a pre-D36 workflow wrote only its first step resumes atomically (no attested retry afterwards), or stops if someone wrote since', async () => {
   for (const foreign of [false, true]) {
     const { engine, ctx } = await book()
     const args = { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'missing-expense', date, categoryId: 'expense' }
@@ -141,7 +141,11 @@ test('D36 compatibility: a book where a pre-D36 workflow wrote only its first st
     const done = await resolveDifference(ctx, args)
     assert.equal(done.decision, 'matched')
     assert.equal((await totals(engine)).expenses, '3000', 'the stored expense is not recorded again')
-    assert.deepEqual(await resolveDifference(ctx, args), done)
+    // F002-1: the two steps were not committed as one unit (the first was written alone before D36), so a retry of
+    // the whole workflow cannot be attested as success. It is refused, and nothing is written.
+    const before = await engine.exportBackup()
+    await assert.rejects(resolveDifference(ctx, args), { code: 'PLAN_IDENTITY_UNPROVEN' })
+    assert.equal(await engine.exportBackup(), before)
   }
 })
 
