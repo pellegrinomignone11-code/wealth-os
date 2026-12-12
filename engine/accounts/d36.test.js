@@ -49,7 +49,9 @@ test('D36-02 the plan commits atomically and is equivalent to the same commands 
   const expected = await sequential.context()
   await sequential.dispatch(preview.commands[1], expected, reconciliationToken(expected, preview.commands[1]))
   const [a, b] = await Promise.all([decodeBackup(await atomic.exportBackup()), decodeBackup(await sequential.exportBackup())])
-  assert.deepEqual(a.snapshot.log, b.snapshot.log, 'same commands, clocks and order in the log: replay and backup unchanged')
+  // Same commands, clocks and order; the only addition is the plan identity on the first step (F002-1).
+  assert.deepEqual(a.snapshot.log.map(({ plan, ...entry }) => entry), b.snapshot.log, 'replay unchanged')
+  assert.deepEqual(a.snapshot.log.map(entry => entry.plan ?? null).slice(-2), [{ size: 2 }, null])
   assert.deepEqual(a.compiled.totals, b.compiled.totals)
   assert.deepEqual(await atomic.context(), await sequential.context(), 'one revision per command, as sequential dispatch')
   assert.deepEqual((await atomic.accountsView()).reconciliations, (await sequential.accountsView()).reconciliations)
