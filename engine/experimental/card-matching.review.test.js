@@ -5,6 +5,9 @@ import { test } from 'node:test'
 import { createEngine } from '../application/engine.js'
 import { memoryStore } from '../persistence/memory.js'
 import { FIXED, clock, command, credit, date, instrument, movement, seed, send } from '../accounts/fixtures.js'
+// Expenses happen on the hold's day (fixture clock 2026-06-02): since the Codex review of 67418aa a movement dated before
+// the hold's day never captures it. Test D9 in card-matching.test.js covers that case.
+const TODAY = '2026-06-02'
 import { holdEvidence, liquidityBreakdown, probableDuplicates, suggestHoldMatches } from './card-matching.js'
 
 async function book({ terms = { access: 'available' } } = {}) {
@@ -31,7 +34,7 @@ test('P1 perimeter: a credit-card hold never changes the bank-side commitments o
   const view = await holdEvidence(port, await e.accountsView())
   const bank = view.cash.find(a => a.id === 'bank')
   assert.equal(bank.committed, '2000', 'engine: only the debit hold commits bank money')
-  const flagged = probableDuplicates(view, [{ id: 'credit-paid', cardId: 'credit-card', minor: '4000', date, holdId: null, sequence: view.sequenceOf('credit-paid') }], FIXED)
+  const flagged = probableDuplicates(view, [{ id: 'credit-paid', cardId: 'credit-card', minor: '4000', date: TODAY, holdId: null, sequence: view.sequenceOf('credit-paid') }], FIXED)
   assert.deepEqual(flagged.map(f => f.holdId), ['credit-hold'])
   const result = liquidityBreakdown(view, flagged)
   assert.equal(result.committed, '2000')
@@ -45,13 +48,13 @@ test('P1 false captures: a historical expense never explains a later hold; estim
   await send(e, spend('old-coffee', 'debit-a', '500'))   // recorded BEFORE the hold exists
   await send(e, hold('current', 'debit-a', '2000'))
   const view = await holdEvidence(port, await e.accountsView())
-  const old = { id: 'old-coffee', cardId: 'debit-a', minor: '500', date, holdId: null, sequence: view.sequenceOf('old-coffee') }
+  const old = { id: 'old-coffee', cardId: 'debit-a', minor: '500', date: TODAY, holdId: null, sequence: view.sequenceOf('old-coffee') }
   assert.equal(suggestHoldMatches(view, old, FIXED).preselect, null)
   assert.deepEqual(probableDuplicates(view, [old], FIXED), [])
   // A later partial capture keeps the residual committed: only the captured part can be estimated as paid.
   await send(e, spend('fuel', 'debit-a', '1500'))
   const after = await holdEvidence(port, await e.accountsView())
-  const fuel = { id: 'fuel', cardId: 'debit-a', minor: '1500', date, holdId: null, sequence: after.sequenceOf('fuel') }
+  const fuel = { id: 'fuel', cardId: 'debit-a', minor: '1500', date: TODAY, holdId: null, sequence: after.sequenceOf('fuel') }
   const flagged = probableDuplicates(after, [fuel], FIXED)
   assert.deepEqual(flagged.map(f => [f.holdId, f.minor]), [['current', '1500']])
   const result = liquidityBreakdown(after, flagged)
@@ -69,7 +72,7 @@ test('P1 two equivalent holds: no hold is singled out, nothing is estimated as p
   await send(e, hold('h2', 'debit-a', '2000'))
   await send(e, spend('paid', 'debit-a', '2000'))
   const view = await holdEvidence(port, await e.accountsView())
-  const paid = { id: 'paid', cardId: 'debit-a', minor: '2000', date, holdId: null, sequence: view.sequenceOf('paid') }
+  const paid = { id: 'paid', cardId: 'debit-a', minor: '2000', date: TODAY, holdId: null, sequence: view.sequenceOf('paid') }
   const flagged = probableDuplicates(view, [paid], FIXED)
   assert.ok(flagged.every(f => f.ambiguous), 'an ambiguous pairing is reported as such')
   const result = liquidityBreakdown(view, flagged)
@@ -81,7 +84,7 @@ test('P2 other card of the same contract: never proposed, as the engine captures
   await send(e, hold('on-b', 'debit-b', '2000'))
   await send(e, spend('on-a', 'debit-a', '2000'))
   const view = await holdEvidence(port, await e.accountsView())
-  const m = { id: 'on-a', cardId: 'debit-a', minor: '2000', date, holdId: null, sequence: view.sequenceOf('on-a') }
+  const m = { id: 'on-a', cardId: 'debit-a', minor: '2000', date: TODAY, holdId: null, sequence: view.sequenceOf('on-a') }
   assert.deepEqual(suggestHoldMatches(view, m, FIXED).candidates, [])
   assert.deepEqual(probableDuplicates(view, [m], FIXED), [])
 })
@@ -91,7 +94,7 @@ test('P2 expiry: suggester and detector apply the same rule on both sides of the
   await send(e, hold('h', 'debit-a', '2000', '2026-06-03T10:00:00.000Z'))
   await send(e, spend('paid', 'debit-a', '2000'))
   const view = await holdEvidence(port, await e.accountsView())
-  const m = { id: 'paid', cardId: 'debit-a', minor: '2000', date, holdId: null, sequence: view.sequenceOf('paid') }
+  const m = { id: 'paid', cardId: 'debit-a', minor: '2000', date: TODAY, holdId: null, sequence: view.sequenceOf('paid') }
   for (const [now, expired] of [['2026-06-03T09:59:59.999Z', false], ['2026-06-03T10:00:00.000Z', true], ['2026-06-04T10:00:00.000Z', true]]) {
     const suggestion = suggestHoldMatches(view, m, now).candidates.find(c => c.holdId === 'h')
     const detected = probableDuplicates(view, [m], now).some(f => f.holdId === 'h')
