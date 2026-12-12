@@ -1,6 +1,14 @@
 // Intelligent Card Operations — EXPERIMENTAL (Mandate 001, Workstream D). No planner rule or stored format changes.
 // Suggests which open pre-authorization a card expense captures, and splits liquidity into figures that are never
-// summed by accident. Suggestions are deterministic and explained; nothing is confirmed automatically when ambiguous.
+// summed by accident. Suggestions are deterministic and explained; a suggestion is never a confirmation (D34).
+//
+// Codex review of 743692e, corrected here:
+// - same perimeter as the engine: only holds that the engine counts as bank commitments can be estimated as paid;
+// - the confirmed figure (prudential) is the engine's own; the estimate is separate and moves by the captured amount only;
+// - an estimate needs temporal evidence (the expense recorded after the hold) and a unique pairing;
+// - capture is proposed on the same card only, as the engine's capture rule requires;
+// - expiry uses the engine boundary (expired when expiresAt <= now) on every path;
+// - unknown accessibility stays unknown, never zero and never available.
 import { integer } from '../domain/money.js'
 
 const DAY = 86_400_000
@@ -11,24 +19,49 @@ export const RULES = Object.freeze({
   maxCandidates: 3
 })
 const bps = (part, whole) => whole === 0n ? 0n : part * 10000n / whole
+const min = (a, b) => a < b ? a : b
+const positive = value => value > 0n ? value : 0n
+const live = hold => ['open', 'partial'].includes(hold.state)
+const expiredAt = (hold, now) => hold.expiresAt <= now // engine: pending() is zero from expiresAt on
 
-// movement: { cardId, minor, date (YYYY-MM-DD), merchant? }; holds and cards as returned by accountsView().
+// Read-only evidence the engine already stores, without any format change: the audit sequence of each hold.create and
+// of each recorded command. A purchase recorded before its hold existed cannot be that hold's capture.
+// (D34 approves storing the creation date; until its contract is approved, the audit sequence is the evidence.)
+export async function holdEvidence(port, view) {
+  const bookId = view.control.activeBookId
+  const audit = await port.transaction(['audit'], 'readonly', tx => tx.list('audit', [bookId]))
+  const sequence = new Map(audit.map(entry => [entry.command.id, entry.sequence]))
+  return { ...view, holds: view.holds.map(hold => ({ ...hold, createdSequence: sequence.get(hold.id) ?? null })),
+    sequenceOf: commandId => sequence.get(commandId),
+    // An expense being entered now (Quick Entry) follows every recorded command.
+    nextSequence: audit.length + 1 }
+}
+
+// Temporal evidence: 'after' when the expense provably follows the hold, 'before' when it provably precedes it,
+// 'unknown' otherwise. Dates are used only when both are known.
+function chronology(hold, movement) {
+  if (Number.isSafeInteger(hold.createdSequence) && Number.isSafeInteger(movement.sequence)) {
+    return movement.sequence > hold.createdSequence ? 'after' : 'before'
+  }
+  if (hold.createdOn && movement.date) return movement.date >= hold.createdOn ? 'after' : 'before'
+  return 'unknown'
+}
+
+// movement: { cardId, minor, date (YYYY-MM-DD), sequence?, merchant? }; view from accountsView() (+ holdEvidence).
 export function suggestHoldMatches({ holds, cards }, movement, now) {
   const card = cards.find(c => c.id === movement.cardId)
   if (!card) return { candidates: [], preselect: null, reason: 'Carta sconosciuta' }
   const amount = integer(movement.minor)
-  const at = Date.parse(movement.date + 'T23:59:59.999Z')
   const candidates = []
   for (const hold of holds) {
-    if (!['open', 'partial'].includes(hold.state)) continue
-    const sameCard = hold.cardId === card.id
-    if (!sameCard && hold.contractId !== card.contractId) continue
+    if (!live(hold) || hold.cardId !== card.id) continue // the engine captures only on the same card
+    const when = chronology(hold, movement)
+    if (when === 'before') continue
     const remaining = integer(hold.remaining)
-    if (hold.createdOn && movement.date < hold.createdOn) continue // a purchase cannot capture a later hold
-    const expiredDays = (Math.max(Date.parse(now), at) - Date.parse(hold.expiresAt)) / DAY
-    if (expiredDays > RULES.expiredGraceDays) continue
-    const reasons = [sameCard ? 'stessa carta' : 'altra carta dello stesso contratto']
-    let score = sameCard ? 40 : 20
+    const expired = expiredAt(hold, now)
+    if (expired && (Date.parse(now) - Date.parse(hold.expiresAt)) / DAY > RULES.expiredGraceDays) continue
+    const reasons = ['stessa carta']
+    let score = 40
     let capture
     if (amount === remaining) { score += 50; capture = 'total'; reasons.push('importo identico') }
     else if (amount < remaining) {
@@ -38,12 +71,14 @@ export function suggestHoldMatches({ holds, cards }, movement, now) {
     else if (bps(amount - remaining, remaining) <= BigInt(RULES.tipToleranceBps)) {
       score += 15; capture = 'excess'; reasons.push('importo superiore entro il 20%: serve conferma')
     } else continue
-    if (expiredDays > 0) { score -= 15; reasons.push('preautorizzazione scaduta da poco') }
+    if (expired) { score -= 15; reasons.push('preautorizzazione scaduta: serve conferma') }
+    if (when === 'unknown') reasons.push('ordine temporale non verificabile: serve conferma')
+    else reasons.push('registrata dopo la preautorizzazione')
     if (movement.merchant && hold.merchant && movement.merchant.toLowerCase() === hold.merchant.toLowerCase()) {
       score += 10; reasons.push('stesso esercente')
     }
     candidates.push({ holdId: hold.id, score, capture, remaining: remaining.toString(), reasons,
-      needsConfirmation: capture === 'excess' || expiredDays > 0 })
+      needsConfirmation: capture === 'excess' || expired || when === 'unknown' })
   }
   candidates.sort((a, b) => b.score - a.score || (a.holdId < b.holdId ? -1 : 1))
   const top = candidates.slice(0, RULES.maxCandidates)
@@ -53,56 +88,74 @@ export function suggestHoldMatches({ holds, cards }, movement, now) {
     top.length ? null : 'Nessuna preautorizzazione compatibile' }
 }
 
-// Open holds that an expense recorded WITHOUT a link probably captured: shown as "probably already paid"
-// instead of being subtracted a second time. movements: recent card expenses { id, cardId, minor, date, holdId }.
-// Each hold is paired with at most ONE movement and each movement with at most one hold, best score first, so that two
-// identical purchases on the same card and day never both "explain" a single hold (D28). Nothing is released here.
+// Open holds that an expense recorded WITHOUT a link probably captured: shown as "probably already paid".
+// movements: recent card expenses { id, cardId, minor, date, holdId, sequence }.
+// Only candidates the suggester would not ask to confirm qualify (same rule on both paths). Each hold is paired with at
+// most one movement and each movement with at most one hold, best score first (D28). A pairing with an equally good
+// alternative on either side is reported with ambiguous: true and never moves the estimate. Nothing is released here.
 export function probableDuplicates({ holds, cards }, movements, now) {
   const pairs = []
   for (const movement of movements.filter(m => !m.holdId)) {
     for (const c of suggestHoldMatches({ holds, cards }, movement, now).candidates) {
-      if (c.capture === 'total' || c.capture === 'partial') pairs.push({ holdId: c.holdId, movementId: movement.id, score: c.score, reasons: c.reasons })
+      if (c.needsConfirmation || !['total', 'partial'].includes(c.capture)) continue
+      pairs.push({ holdId: c.holdId, movementId: movement.id, score: c.score, reasons: c.reasons,
+        minor: min(integer(movement.minor), integer(c.remaining)).toString() })
     }
   }
-  pairs.sort((a, b) => b.score - a.score || (a.movementId < b.movementId ? -1 : 1))
+  pairs.sort((a, b) => b.score - a.score || (a.movementId < b.movementId ? -1 : a.movementId > b.movementId ? 1 : a.holdId < b.holdId ? -1 : 1))
   const flagged = []
   for (const pair of pairs) {
     if (flagged.some(f => f.holdId === pair.holdId || f.movementId === pair.movementId)) continue
-    flagged.push({ holdId: pair.holdId, movementId: pair.movementId, reasons: pair.reasons })
+    const rivals = pairs.filter(p => p !== pair && p.score === pair.score && (p.holdId === pair.holdId || p.movementId === pair.movementId))
+    flagged.push({ holdId: pair.holdId, movementId: pair.movementId, minor: pair.minor, reasons: pair.reasons, ambiguous: rivals.length > 0 })
   }
   return flagged
 }
 
 // Figures that must never be added together. Bank credit (overdraft, card limit) is NOT money owned.
+// availablePrudential is the engine's accessibleOwn summed over accounts whose access is known to be 'available'
+// (confirmed: no suggestion moves it). availableEstimated adds back only the captured amounts of unique,
+// temporally evidenced pairings on holds the engine counts as bank commitments. Unknown access is listed, not guessed.
 export function liquidityBreakdown(view, duplicates = []) {
-  const suspicious = new Set(duplicates.map(d => d.holdId))
-  let booked = 0n, committed = 0n, likelyPaid = 0n, availableOwn = 0n, overdraft = 0n
+  const counted = hold => live(hold) && hold.effectiveState !== 'expired' &&
+    view.contracts.some(c => c.id === hold.contractId && c.type !== 'credit') // engine perimeter of `committed`
+  const holdsById = new Map(view.holds.map(hold => [hold.id, hold]))
+  const paidByAccount = new Map(), likelyByAccount = new Map()
+  for (const d of duplicates) {
+    const hold = holdsById.get(d.holdId)
+    if (!hold || !counted(hold)) continue
+    const amount = min(integer(d.minor), integer(hold.remaining))
+    likelyByAccount.set(hold.funding, (likelyByAccount.get(hold.funding) ?? 0n) + amount)
+    if (!d.ambiguous) paidByAccount.set(hold.funding, (paidByAccount.get(hold.funding) ?? 0n) + amount)
+  }
+  let booked = 0n, committed = 0n, likelyPaid = 0n, prudential = null, estimated = null, overdraft = 0n
+  const unknownAccess = []
   for (const account of view.cash) {
-    const balance = integer(account.booked)
-    const own = view.holds.filter(h => h.funding === account.id && ['open', 'partial'].includes(h.effectiveState))
-    const doubt = own.filter(h => suspicious.has(h.id)).reduce((s, h) => s + integer(h.remaining), 0n)
-    const held = integer(account.committed)
+    const balance = integer(account.booked), held = integer(account.committed)
     booked += balance
     committed += held
-    likelyPaid += doubt
-    if (account.profile?.terms.access !== 'restricted') {
-      const free = balance - (held - doubt)
-      availableOwn += free > 0n ? free : 0n
-    }
-    if (account.overdraft !== null && account.profile?.terms.access === 'available') {
-      const limit = integer(account.overdraft)
-      const used = balance - (held - doubt) < 0n ? -(balance - (held - doubt)) : 0n
-      overdraft += limit > used ? limit - used : 0n
-    }
+    likelyPaid += likelyByAccount.get(account.id) ?? 0n
+    const access = account.profile?.terms?.access
+    if (access === 'available') {
+      prudential = (prudential ?? 0n) + positive(balance - held)
+      estimated = (estimated ?? 0n) + positive(balance - held + min(paidByAccount.get(account.id) ?? 0n, held))
+      if (account.overdraft !== null) {
+        const used = balance - held < 0n ? held - balance : 0n
+        overdraft += positive(integer(account.overdraft) - used)
+      }
+    } else if (access !== 'restricted') unknownAccess.push(account.id)
   }
   const cardCredit = view.contracts.filter(c => c.estimatedLimit !== null)
-    .reduce((sum, c) => sum + (integer(c.estimatedLimit) > 0n ? integer(c.estimatedLimit) : 0n), 0n)
+    .reduce((sum, c) => sum + positive(integer(c.estimatedLimit)), 0n)
   return {
-    booked: booked.toString(),                  // saldo contabile
-    committed: committed.toString(),            // somme impegnate (preautorizzazioni aperte su debito e prepagata)
-    committedLikelyPaid: likelyPaid.toString(), // di cui probabilmente già registrate come spesa
-    availableOwn: availableOwn.toString(),      // liquidità propria disponibile, ogni preautorizzazione contata una volta
-    overdraftUsable: overdraft.toString(),      // fido utilizzabile: è debito, non patrimonio
-    cardCreditAvailable: cardCredit.toString()  // credito disponibile sulle carte: è debito, non patrimonio
+    booked: booked.toString(),                         // saldo contabile
+    committed: committed.toString(),                   // somme impegnate dal motore (debito e prepagata)
+    committedLikelyPaid: likelyPaid.toString(),        // di cui probabilmente già registrate come spesa (anche ambigue)
+    availablePrudential: prudential?.toString() ?? null, // Verificato: vista del motore, nessun suggerimento
+    availableEstimated: estimated?.toString() ?? null,   // Stima: solo abbinamenti univoci e successivi alla preautorizzazione
+    availabilityComplete: unknownAccess.length === 0,
+    unknownAccess: unknownAccess.sort(),               // accessibilità ignota: né disponibile né zero
+    overdraftUsable: overdraft.toString(),             // fido utilizzabile: è debito, non patrimonio
+    cardCreditAvailable: cardCredit.toString()         // credito disponibile sulle carte: è debito, non patrimonio
   }
 }
