@@ -19,7 +19,7 @@
 
 /* Texture: the approved gold-wave asset, top of the screen only, masked to fade into Obsidian. */
 .texture { position: absolute; z-index: -1; inset: 0 0 auto 0; height: 300px; pointer-events: none;
-  background: url("assets/signature-gold-wave.webp") right -150px top -36px / auto 236px no-repeat; opacity: .78;
+  background: url("assets/signature-gold-wave.webp") right -150px top -36px / auto 236px no-repeat; opacity: .62;
   -webkit-mask-image: radial-gradient(ellipse 72% 88% at 82% 14%, #000 26%, #0007 54%, transparent 78%);
   mask-image: radial-gradient(ellipse 72% 88% at 82% 14%, #000 26%, #0007 54%, transparent 78%); }
 .texture.quiet { opacity: .4; height: 220px; background-size: auto 190px; background-position: right -210px top -46px; }
@@ -31,9 +31,9 @@
 .brand { display: inline-flex; align-items: center; gap: var(--s3); letter-spacing: .13em; font-size: var(--t-body); color: var(--ivory); }
 .monogram { width: 32px; height: 28px; }
 
-.hero { padding-top: var(--s4); }
+.hero { padding-top: var(--s2); }
 .title { margin-top: var(--s1); font-size: var(--t-title); font-weight: 300; letter-spacing: -.02em; line-height: 1.15; color: var(--ivory); }
-.worth { display: grid; grid-template-columns: max-content minmax(64px, 1fr); align-items: end; gap: var(--s4); margin-top: var(--s6); }
+.worth { display: grid; grid-template-columns: max-content minmax(64px, 1fr); align-items: end; gap: var(--s4); margin-top: var(--s5); }
 .display { margin-top: var(--s1); font-size: var(--t-display); line-height: 1.05; }
 .display .money { font-weight: 200; letter-spacing: -.035em; }
 .display .cur { font-size: .8em; }
@@ -44,7 +44,7 @@
 .spark { width: 100%; height: 100%; display: block; overflow: visible; }
 
 /* Liquidità and Debiti: two equal columns, no boxes, one vertical hairline. */
-.pair { display: grid; grid-template-columns: 1fr 1fr; margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .figure { display: grid; grid-template-columns: var(--icon) 1fr; gap: var(--s3); align-items: start; }
 .figure + .figure { padding-left: var(--s4); border-left: 1px solid var(--line); }
 .figure > span { display: grid; gap: var(--s1); }
@@ -59,10 +59,10 @@
 .flag { color: var(--warn); font-size: var(--t-label); }
 
 /* The one container of the Home: prudential availability. */
-.dominant { padding: var(--s5); border-radius: var(--radius); border: 1px solid var(--gold-line); background: linear-gradient(115deg, #C4A87526, #C4A87508 70%); }
+.dominant { padding: var(--s4) var(--s5); border-radius: var(--radius); border: 1px solid var(--gold-line); background: linear-gradient(115deg, #C4A87526, #C4A87508 70%); }
 .dominant-head { display: flex; align-items: center; gap: var(--s3); }
 .dominant-head .label { color: var(--ivory); font-size: var(--t-body); }
-.dominant-value { margin-top: var(--s3); font-size: var(--t-dominant); line-height: 1.1; }
+.dominant-value { margin-top: var(--s2); font-size: var(--t-dominant); line-height: 1.1; }
 .disclosure { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--target); margin-bottom: calc(-1 * var(--s3)); color: var(--muted); font-size: var(--t-label); }
 .disclosure .glyph { transition: transform var(--base) var(--ease); }
 .details { display: grid; gap: var(--s3); padding: var(--s3) 0 var(--s2); animation: unfold var(--base) var(--ease); }
@@ -184,7 +184,7 @@
 .done-mark { width: var(--s8); height: var(--s8); margin: 0 auto var(--s2); display: grid; place-items: center; border-radius: 50%; background: #91B5A01F; color: var(--sage); }
 .done .entry { margin: var(--s2) 0; }
 .done .actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s6); }
-.flow { gap: var(--s4); } .flow .entry { margin: var(--s4) 0 0; font-size: 48px; }
+.flow { gap: var(--s4); } .flow > .primary { margin-top: var(--s4); } .flow .entry { margin: var(--s4) 0 0; font-size: 48px; }
 .flow .label { margin-top: var(--s2); }
 
 .toast { position: fixed; left: var(--gutter); right: var(--gutter); bottom: calc(env(safe-area-inset-bottom) + 96px); z-index: 9; max-width: 472px; margin: 0 auto;

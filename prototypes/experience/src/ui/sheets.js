@@ -40,7 +40,7 @@ export function placeholder(tab, timings) {
   const text = {
     accounts: ['Conti', 'La schermata Conti approvata resta il riferimento e non è modificata da questo prototipo.'],
     wealth: ['Patrimonio', 'Investimenti, immobili e mutui arrivano con la Phase 05.'],
-    more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.`]
+    more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.${globalThis.WEALTH_QA ? ` · Pacchetto QA ${globalThis.WEALTH_QA.version}, ${globalThis.WEALTH_QA.built}.` : ''}`]
   }[tab]
   return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">${text[0]}</h1><p class="body-muted">${escape(text[1])}</p></section>
     ${tab === 'more' ? '<section class="block"><button class="secondary" data-action="reset">Ricrea i dati dimostrativi</button></section>' : ''}</main>`

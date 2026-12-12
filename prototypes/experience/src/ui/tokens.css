@@ -21,7 +21,7 @@
   /* Spacing: multiples of 4 and 8 only */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
   --gutter: var(--s5);           /* same side margin on every screen and in the navigation */
-  --section: var(--s7);          /* space between conceptually different sections */
+  --section: 40px;               /* space between conceptually different sections (5 × 8) */
 
   /* Type: one role per step, Manrope only, thin numbers */
   --t-display: clamp(32px, 9vw, 40px);   /* net worth: 200 */

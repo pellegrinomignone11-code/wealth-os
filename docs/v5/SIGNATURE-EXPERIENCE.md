@@ -59,11 +59,23 @@ Separazione: `src/app/data.js` (logica applicativa, motore e moduli sperimentali
 |---|---|---|---|
 | Formato importi | "€ 487.320,00" | "16.808,94 €" | Coerenza con la schermata Conti approvata |
 | Icona in alto a destra della Home | Calendario | Occhio (nasconde gli importi) | Nessuna funzione calendario esiste: non aggiungo funzioni solo perché disegnate |
-| Tasto in basso a destra del tastierino | "+" | Cancella (⌫) | La somma di importi sarebbe una funzione nuova. Dal refinement il tasto "00" è sostituito da ⌫, che prima stava accanto all'importo: "00" si ottiene con due tocchi su 0 |
+| Tasto in basso a destra del tastierino (approvato) | "+" | Cancella (⌫) | La somma di importi sarebbe una funzione nuova. Dal refinement il tasto "00" è sostituito da ⌫, che prima stava accanto all'importo: "00" si ottiene con due tocchi su 0 |
 | Navigazione | Solo icone, ordine diverso | Barra approvata con etichette | Indicazione del mandato |
 | Marcatore di qualità sulle figure verificate | Assente | Assente; segnalate solo stime, figure incomplete e N/D | D25: le figure verificabili restano disponibili senza rumore visivo |
 | Selezione del conto o della carta | Non disegnata | Pillola sotto l'importo, affiancata alla data | Requisito del mandato |
 | Texture | Pietra dorata | Onda dorata originale | Vincolo: solo asset del repository |
+
+> Direzione estetica approvata il 12 dicembre 2026. Il Design System definitivo è in [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md); i valori sotto descrivono il percorso.
+
+## Intervento finale (approvazione del 12 dicembre 2026)
+
+- Tolto il titolo "Oggi": la data è l'intestazione della Home.
+- Spaziature verticali ridotte (sezioni a 40 px). Titolo e contatore di "Da verificare" sono visibili sulla prima schermata, insieme alla prima riga.
+- Riquadro della disponibilità prudenziale più basso (padding verticale 16 px).
+- Texture della Home attenuata del 20% (opacità da .78 a .62).
+- Preautorizzazione e verifica saldo: azioni subito dopo il testo, nessuno spazio vuoto in mezzo.
+- Conferma di registrazione senza tempo di esecuzione e senza riferimento al libro contabile.
+- Approvato il tasto cancella al posto di "00".
 
 ## Visual refinement (dicembre 2026)
 
@@ -96,7 +108,7 @@ Stessa identità (palette, Manrope, texture, monogramma), meno disordine. Confro
 
 **Funzioni e informazioni**: nessuna rimossa. Cambiano solo posizione o livello (dettagli espandibili). Le aree di tocco restano almeno 44 px.
 
-**Effetto collaterale da valutare**: con più spazio tra le sezioni, "Da verificare" scende sotto la piega sulla Home a 664 px; prima se ne vedeva la prima riga.
+**Effetto collaterale** (corretto nell'intervento finale): con più spazio tra le sezioni, "Da verificare" era sceso sotto la piega.
 
 ## Dati
 

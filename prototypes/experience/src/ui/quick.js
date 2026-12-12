@@ -68,7 +68,6 @@ export function doneView(s, methods) {
     <p class="heading">Registrata</p>
     <p class="entry">${money(s.item.minor)}</p>
     <p class="body-muted">${escape(s.item.merchant)} · ${escape(methods.categoryLabel(s.item.categoryId))} · ${escape(methods.label(s.item.method))}</p>
-    <p class="caption">in ${(s.ms / 1000).toFixed(1).replace('.', ',')} secondi · movimento definitivo nel libro contabile</p>
     <div class="actions"><button class="secondary" data-action="undo">Annulla</button><button class="primary" data-action="close">${glyph('check', ICON)}<span>Fatto</span></button></div>
   </div>`
 }

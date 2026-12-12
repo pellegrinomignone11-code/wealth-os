@@ -31,8 +31,7 @@ export function homeView(d, { privacy, open, holdLabel }) {
     <header class="masthead">${brand()}<button class="icon-button" data-action="privacy" aria-label="${privacy ? 'Mostra gli importi' : 'Nascondi gli importi'}">${glyph('eye', ICON_LARGE)}</button></header>
 
     <section class="hero">
-      <p class="eyebrow">${escape(longDate(d.t.date))}</p>
-      <h1 class="title">Oggi</h1>
+      <h1 class="eyebrow">${escape(longDate(d.t.date))}</h1>
       <div class="worth">
         <div>
           <p class="label">Patrimonio netto</p>
