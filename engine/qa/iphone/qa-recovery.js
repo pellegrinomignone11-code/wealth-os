@@ -26,7 +26,9 @@ button.onclick = async () => {
     const registration = await navigator.serviceWorker.register('./phase01/sw.js', { updateViaCache: 'none' })
     await registration.update()
     const deadline = Date.now() + 15000
-    while (!await isRC2(registration.active)) {
+    // FLAKY-001 — while RC2 is waiting, do not message the still-active RC1: keeping the old worker busy can postpone
+    // the skipWaiting activation past the deadline (A/B under load: 30/30 without the pings, 25/30 with them).
+    while (registration.waiting || !await isRC2(registration.active)) {
       if (Date.now() >= deadline) throw new Error('RC2 non risulta attivo. Controlla il deploy e riprova online.')
       await new Promise(resolve => setTimeout(resolve, 300))
     }

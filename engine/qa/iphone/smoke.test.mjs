@@ -248,3 +248,47 @@ test('Un asset alterato impedisce attivazione e pubblicazione della cache RC2', 
     assert.deepEqual(result, { state: 'redundant', active: false, cache: false })
   })
 })
+
+// FLAKY-001 — deterministic page-logic regression. In every natural failure RC2 stayed "installed" (waiting) while
+// RC1 remained active, and the recovery page kept pinging RC1 with postMessage. The page must not message the old
+// worker while a new one is waiting. Workers are simulated, so the outcome does not depend on scheduling.
+test('FLAKY-001: la pagina di recupero non interroga il worker precedente mentre RC2 è in attesa', { timeout: 30000 }, async () => {
+  const dir = new URL('.', import.meta.url)
+  const files = {
+    '/wealth-os/qa-recovery': ['text/html', await readFile(new URL('qa-recovery.html', dir))],
+    '/wealth-os/qa-recovery.js': ['text/javascript', await readFile(new URL('qa-recovery.js', dir))]
+  }
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    await page.route('https://qa.invalid/**', route => {
+      const file = files[new URL(route.request().url()).pathname]
+      return file ? route.fulfill({ status: 200, contentType: file[0], body: file[1] }) : route.fulfill({ status: 404 })
+    })
+    await page.addInitScript(() => {
+      const messages = []
+      const worker = (name, state) => ({ name, state, postMessage(_message, [port]) {
+        messages.push({ to: name, waiting: registration.waiting !== null })
+        port.postMessage(name)
+      } })
+      const rc1 = worker('RC1', 'activated')
+      const rc2 = worker('RC2', 'installed')
+      const registration = { installing: null, waiting: rc2, active: rc1, update: async () => {} }
+      // RC2 waits 1.2 s (several polling rounds) before taking over, as in the recorded failures.
+      setTimeout(() => {
+        rc1.state = 'redundant'
+        rc2.state = 'activated'
+        registration.waiting = null
+        registration.active = rc2
+      }, 1200)
+      Object.defineProperty(navigator, 'serviceWorker', { value: { register: async () => registration } })
+      window.__messages = messages
+    })
+    await page.goto('https://qa.invalid/wealth-os/qa-recovery')
+    await page.getByRole('button', { name: 'Aggiorna il worker QA' }).click()
+    await page.getByText('Worker RC2 attivo.', { exact: false }).waitFor({ timeout: 10000 })
+    const messages = await page.evaluate(() => window.__messages)
+    assert.deepEqual(messages.filter(message => message.waiting), [], 'no message while RC2 is waiting')
+    assert.deepEqual(messages.at(-1), { to: 'RC2', waiting: false })
+  } finally { await browser.close() }
+})
