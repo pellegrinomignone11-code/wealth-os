@@ -1,16 +1,28 @@
 // Application layer of the prototype: talks to the engine and to the experimental modules, returns plain data.
 // No HTML here. Presentation lives in ../ui, the ledger in /engine.
+//
+// D35 — Durable Financial Operations (approved 12 December 2026). IndexedDB, through the engine, is the ONLY
+// authoritative source of financial data. engine.dispatch() resolves only after the IndexedDB transaction completed:
+// an operation is confirmed to the user only after that. Nothing financial is kept elsewhere:
+// - the Quick Entry index (merchant, method, kind, date, hour) is DERIVED from the engine's command log (audit);
+// - localStorage keeps interface preferences only (demo hold labels, dismissed items, visual pairing, timings):
+//   losing them never changes a figure.
+// Tabs: the engine's revision CAS refuses a stale write (STALE_CONTEXT); the same command id is retried with a fresh
+// context, so nothing is lost and nothing is recorded twice. Other tabs are told through a BroadcastChannel.
 import { createEngine } from '../../../../engine/application/engine.js'
 import { memoryStore } from '../../../../engine/persistence/memory.js'
+import { openAccountsIndexedDB } from '../../../../engine/persistence/indexed-db.js'
+import { clockIn } from '../../../../engine/domain/calendar.js'
 import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../../../engine/experimental/quick-entry.js'
 import { metric, monthFigures } from '../../../../engine/experimental/metric-quality.js'
 import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../../../engine/experimental/reconciliation2.js'
 import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../../engine/experimental/card-matching.js'
-import { ensureIncomeCategories, METHODS, movementOf, seedBook } from '../seed.js'
+import { METHODS, movementOf, seedBook } from '../seed.js'
 
-const KEY = 'wealth-os-experience-v1'
+export const DATABASE = 'wealth-os-experience'
+const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
 const zone = 'Europe/Rome'
-export const store = { engine: null, port: null, revision: 0, index: [], holds: {}, timings: [], dismissed: [] }
+export const store = { engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {} }
 const ctx = () => ({ engine: store.engine, port: store.port })
 
 export function now() {
@@ -20,85 +32,101 @@ export function now() {
   return { date, hour: Number(p.hour), weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: new Date().toISOString() }
 }
 export const shiftDate = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10)
+const romeHour = iso => Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }).format(new Date(iso)))
 // Expenses and income are kept apart: suggestions, duplicates and card matching only see movements of their own kind.
 const live = (kind = 'expense') => store.index.filter(i => !i.reversed && (i.kind ?? 'expense') === kind)
 // Card expenses not linked to a hold, with the evidence the matcher needs: effective date and recording sequence.
-const unlinkedCard = (view, since) => live().filter(i => !i.linkedHold && METHODS[i.method].cardId && (!since || i.date >= since))
+const unlinkedCard = (view, since) => live().filter(i => !store.linked[i.id] && METHODS[i.method].cardId && (!since || i.date >= since))
   .map(i => ({ id: i.id, cardId: METHODS[i.method].cardId, minor: i.minor, date: i.date, holdId: null, sequence: view.sequenceOf(i.id) ?? null }))
 export const holdLabel = id => store.holds[id]?.label ?? 'Preautorizzazione'
 
-// ---------- Persistence (Codex review of 404640f) ----------
-// The book lives in memory and is saved to localStorage as one record with a revision number. Rules:
-// - an operation is confirmed to the user only after its record has been written (no confirmation on a storage error);
-// - when the write fails, memory is rolled back to the last saved record and the error reaches the UI (NOT_SAVED);
-// - tabs are serialized with the Web Locks API and compare the saved revision first: a tab that is behind reloads the
-//   newer record before applying its operation, so a second tab never overwrites the first one's movements.
-// This is the prototype's storage only. D35 (durable IndexedDB engine) is a separate proposal awaiting approval.
-const LOCK = 'wealth-os-experience'
-const fail = (code, cause) => Object.assign(new Error(code), { code, cause })
-const readSaved = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? 'null') } catch { return null } }
-const exclusive = work => globalThis.navigator?.locks?.request ? navigator.locks.request(LOCK, work) : work() // without Web Locks: revision check only
+// ---------- Interface preferences (localStorage, non-financial) ----------
+function readPreferences() {
+  try { return JSON.parse(globalThis.localStorage?.getItem(PREFERENCES) ?? 'null') ?? {} } catch { return {} }
+}
+function savePreferences() {
+  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ holds: store.holds, dismissed: store.dismissed, linked: store.linked, timings: store.timings })) }
+  catch { /* preferences only: a failure changes no figure */ }
+}
 
-async function load(saved) {
-  const port = memoryStore()
-  const e = createEngine(port, { accountsEnabled: true })
-  const p = await e.previewRestore(saved.backup)
-  const staged = await e.stageRestore({ raw: saved.backup, bookId: 'demo-restored', expected: p.expected, confirmation: p.confirmation })
-  await e.activate('demo-restored', p.expected, staged.checksum)
-  Object.assign(store, { engine: e, port, revision: saved.revision ?? 0, index: saved.index, holds: saved.holds ?? {},
-    timings: saved.timings ?? [], dismissed: saved.dismissed ?? [] })
-}
-async function write() {
-  const record = { version: 1, revision: store.revision + 1, backup: await store.engine.exportBackup(), index: store.index,
-    holds: store.holds, timings: store.timings, dismissed: store.dismissed }
-  try { localStorage.setItem(KEY, JSON.stringify(record)) } catch (error) { throw fail('NOT_SAVED', error) }
-  store.revision = record.revision
-}
-// Runs one user operation: catch up with other tabs, apply, save; on a failed save, undo in memory and report.
-async function transact(work) {
-  return exclusive(async () => {
-    const saved = readSaved()
-    if (saved?.version === 1 && (saved.revision ?? 0) !== store.revision) await load(saved)
-    const before = { index: structuredClone(store.index), holds: structuredClone(store.holds), timings: [...store.timings], dismissed: [...store.dismissed] }
-    let result
-    try {
-      result = await work()
-      await write()
-      return result
-    } catch (error) {
-      const last = readSaved()
-      if (last?.version === 1) await load(last) // memory returns to what is durably saved
-      else Object.assign(store, before)
-      throw error
-    }
+// ---------- Ledger-derived index ----------
+const METHOD_OF = { 'debit-card': 'debit', 'credit-card': 'credit', cash: 'cash', bank: 'bank' }
+const QUICK = /^(qe-|m-)/ // movements entered through Quick Entry, and the demo history of the same kind
+async function rebuildIndex() {
+  const rows = await store.port.transaction(['control', 'audit'], 'readonly', async tx => {
+    const control = await tx.get('control', 'active')
+    return control?.activeBookId ? tx.list('audit', [control.activeBookId]) : []
   })
+  const reversed = new Set(rows.filter(r => r.command.action === 'money.reverse').map(r => r.command.originalId))
+  store.index = rows.filter(r => r.command.action === 'money.record' && QUICK.test(r.command.id) && ['expense', 'income'].includes(r.command.movement.type))
+    .map(({ command: { id, movement: m }, clock }) => ({ kind: m.type, id, merchant: m.reason ?? '', categoryId: m.categoryId,
+      method: METHOD_OF[m.cardId ?? m.accountId], minor: m.minor, date: m.date, hour: romeHour(clock.timestamp),
+      weekday: new Date(m.date + 'T12:00:00Z').getUTCDay(), at: clock.timestamp, reversed: reversed.has(id) }))
 }
-// Another tab saved: reload when nothing is being edited here (main.js decides when).
-export async function syncFromSaved() {
-  const saved = readSaved()
-  if (saved?.version !== 1 || (saved.revision ?? 0) === store.revision) return false
-  await exclusive(() => load(saved))
-  return true
+
+// ---------- Engine, opening and other tabs ----------
+let channel = null
+const listeners = new Set()
+export const subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+function connectTabs() {
+  if (!globalThis.BroadcastChannel || channel) return
+  channel = new BroadcastChannel(DATABASE)
+  channel.unref?.() // Node: never keeps the process alive
+  channel.onmessage = async () => { await rebuildIndex(); Object.assign(store, pick(readPreferences())); for (const l of listeners) l() }
 }
-export async function boot(progress) {
-  const saved = readSaved()
-  if (saved?.version === 1) {
-    try {
-      await load(saved)
-      await ensureIncomeCategories(store.engine)
-      return
-    } catch { /* unreadable record: start again from the synthetic book */ }
+const pick = p => ({ holds: p.holds ?? store.holds, dismissed: p.dismissed ?? store.dismissed, linked: p.linked ?? store.linked, timings: p.timings ?? store.timings })
+const announce = () => { try { channel?.postMessage('commit') } catch { /* other tabs refresh on reopen */ } }
+
+// The demo book is prepared in memory and enters IndexedDB with ONE activation: an interrupted first opening never
+// leaves a partial book. Demo history keeps its synthetic recording times (engine clock during seeding only).
+async function seedDurably(progress) {
+  let instant = null
+  const memory = memoryStore()
+  const seeding = createEngine(memory, { accountsEnabled: true, clock: z => clockIn(z)(instant ?? new Date()) })
+  const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at => { instant = at ? new Date(at) : null })
+  const raw = await seeding.exportBackup()
+  const e = store.engine
+  const p = await e.previewRestore(raw)
+  const bookId = 'demo-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+  try {
+    const staged = await e.stageRestore({ raw, bookId, expected: p.expected, confirmation: p.confirmation })
+    await e.activate(bookId, p.expected, staged.checksum)
+  } catch (error) {
+    // Two tabs opened together for the first time: the other one activated its book first. Use that one.
+    if (error.code !== 'STALE_CONTEXT' || !(await e.context()).activeBookId) throw error
+    return
   }
-  store.port = memoryStore()
-  store.engine = createEngine(store.port, { accountsEnabled: true })
-  const seeded = await seedBook(ctx(), now().date, progress)
-  Object.assign(store, { index: seeded.index, holds: seeded.holds, timings: [], dismissed: [], revision: saved?.revision ?? 0 })
-  await exclusive(() => write()).catch(() => { /* the demo still runs; the first operation reports NOT_SAVED */ })
+  Object.assign(store, { holds: seeded.holds, dismissed: [], linked: {}, timings: [] })
+  savePreferences()
+}
+
+export async function boot(progress, { open = options => openAccountsIndexedDB(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
+  store.port = await open({ name: DATABASE, onBlocked, onVersionChange })
+  store.engine = createEngine(store.port, { accountsEnabled: true, notify: message => { if (message.type === 'commit') announce() } })
+  try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
+  Object.assign(store, pick(readPreferences()))
+  if (!(await store.engine.context()).activeBookId) await seedDurably(progress)
+  await rebuildIndex()
+  connectTabs()
 }
 export async function reset(progress) {
-  try { localStorage.removeItem(KEY) } catch { /* nothing stored */ }
-  store.revision = 0
-  await boot(progress)
+  await seedDurably(progress)
+  await rebuildIndex()
+  announce()
+}
+
+// One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
+// the engine either records it once or returns the stored result. Any other error, QUOTA included, reaches the UI.
+async function commit(command) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await store.engine.dispatch(command, await store.engine.context()) }
+    catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }
+  }
+}
+async function settled(result) {
+  await rebuildIndex()
+  savePreferences()
+  return result
 }
 
 // Daily net worth for the last `days` days, read from the ledger (verified, not interpolated).
@@ -143,24 +171,18 @@ export function quickContext(kind = 'expense') {
 }
 export const duplicateOf = (draft, kind = 'expense') => duplicateRisk(live(kind), draft, now())
 // One command id per sheet: a second tap returns the stored result instead of a second movement.
-// The result is returned only after the record is saved: a storage error never shows "Registrata".
+// Returned only after the IndexedDB transaction completed: a storage error never shows "Registrata".
 export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt }) {
-  return transact(async () => {
-    const t = now()
-    await store.engine.dispatch({ id, action: 'money.record', movement: movementOf(method, { type: kind, date, categoryId, minor, reason: merchant }) },
-      await store.engine.context())
-    const item = { kind, id, merchant, categoryId, method, minor, date, hour: t.hour, weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: t.at }
-    if (!store.index.some(i => i.id === id)) { store.index.push(item); store.timings.push(Math.round(performance.now() - openedAt)) }
-    return { item, ms: store.timings.at(-1) }
-  })
+  const result = await commit({ id, action: 'money.record', movement: movementOf(method, { type: kind, date, categoryId, minor, reason: merchant }) })
+  if (!result.retry) store.timings.push(Math.round(performance.now() - openedAt))
+  await settled()
+  const item = store.index.find(i => i.id === id)
+  return { item, ms: store.timings.at(-1) }
 }
 export async function undoExpense(item) {
-  return transact(async () => {
-    await store.engine.dispatch({ id: 'undo-' + item.id, action: 'money.reverse', originalId: item.id, date: item.date,
-      reason: 'Annullata subito dopo l’inserimento' }, await store.engine.context())
-    const stored = store.index.find(i => i.id === item.id); if (stored) stored.reversed = true
-    store.timings.pop()
-  })
+  await commit({ id: 'undo-' + item.id, action: 'money.reverse', originalId: item.id, date: item.date, reason: 'Annullata subito dopo l’inserimento' })
+  store.timings.pop()
+  return settled()
 }
 
 // ---------- Items to check ----------
@@ -169,24 +191,17 @@ export async function holdDetail(holdId) {
   const dup = probableDuplicates(evidence, unlinkedCard(evidence), now().at).find(d => d.holdId === holdId)
   return { hold: evidence.holds.find(h => h.id === holdId), paid: store.index.find(i => i.id === dup?.movementId) }
 }
-// Explicit confirmation only (D28): one command, no second expense; the pairing is remembered.
+// Explicit confirmation only (D28): one command, no second expense. The visual pairing is an interface preference.
 export async function releaseHold(holdId, movementId) {
-  return transact(async () => {
-    await store.engine.dispatch({ id: 'release-' + holdId, action: 'hold.release', holdId }, await store.engine.context())
-    const paid = store.index.find(i => i.id === movementId); if (paid) paid.linkedHold = holdId
-  })
+  await commit({ id: 'release-' + holdId, action: 'hold.release', holdId })
+  if (movementId) store.linked[movementId] = holdId
+  return settled()
 }
-export async function keepHold(holdId) { return transact(async () => { if (!store.dismissed.includes(holdId)) store.dismissed.push(holdId) }) }
+export async function keepHold(holdId) { if (!store.dismissed.includes(holdId)) store.dismissed.push(holdId); return settled() }
 export async function differenceRow(id) { return (await store.engine.accountsView()).reconciliations.find(r => r.id === id) }
-// Smart Reconciliation (#11): one deterministic key per difference, so a retry resumes instead of duplicating.
+// Smart Reconciliation (#11, D36 later): one deterministic key per difference, so a retry resumes instead of duplicating.
 export async function classifyDifference(row, choice, categoryId) {
-  return transact(async () => {
-    await classifyUnexplained(ctx(), { key: 'classify-' + row.id, reconciliationId: row.id, choice,
-      ...(choice === 'opening' ? {} : { date: row.date, categoryId }) })
-    if (choice === 'missing-expense' && !store.index.some(i => i.id === 'classify-' + row.id + ':movement')) {
-      const t = now()
-      store.index.push({ id: 'classify-' + row.id + ':movement', merchant: 'Spesa rilevata in verifica', categoryId, method: 'bank',
-        minor: row.evidence.delta.replace('-', ''), date: row.date, hour: t.hour, weekday: t.weekday, at: t.at })
-    }
-  })
+  await classifyUnexplained(ctx(), { key: 'classify-' + row.id, reconciliationId: row.id, choice,
+    ...(choice === 'opening' ? {} : { date: row.date, categoryId }) })
+  return settled()
 }

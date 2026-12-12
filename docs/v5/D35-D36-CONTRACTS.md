@@ -7,7 +7,7 @@ Approvate dal Founder il 12 dicembre 2026. Nessun merge o deploy senza autorizza
 |---|---|---|
 | Responsabile | Claude (Lead Developer) | Claude Code (Principal Engineer) |
 | Branch | `claude/d35-durable-signature` | a scelta di Claude Code, dalla stessa baseline |
-| File modificati | `prototypes/experience/**`, `docs/v5/D35-*.md`, `engine/integration/candidate-manifest.json` (solo gli hash dei file Signature) | `engine/application/engine.js`, `engine/experimental/reconciliation2.js`, i loro test, `engine/integration/candidate-manifest.json` (solo gli hash dei file D36) |
+| File modificati | `prototypes/experience/**`, `docs/v5/D35-*.md`, `engine/integration/candidate.test.js` (solo CAND02, Signature), `engine/integration/candidate-manifest.json` (solo gli hash dei file Signature) | `engine/application/engine.js`, `engine/experimental/reconciliation2.js`, i loro test, `engine/integration/candidate-manifest.json` (solo gli hash dei file D36) |
 | File che NON modifica | tutto `engine/**` tranne il manifesto | tutto `prototypes/experience/**` |
 
 ## 1. Contratti che D35 usa e che D36 deve mantenere

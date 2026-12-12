@@ -42,7 +42,11 @@ function typeKey(s, key) {
   s.text = text; s.minor = toMinor(text)
 }
 
+// Renders are not serialized: only the latest one may write the page. A Home render waiting on IndexedDB must never
+// overwrite a sheet opened in the meantime (D35: reads are asynchronous and slower than in memory).
+let renders = 0
 async function render() {
+  const id = ++renders
   const s = ui.sheet
   if (s?.kind === 'quick') { const ctx = data.quickContext(s.mode); app.innerHTML = quickView(s, { categories: ctx.categories, methods: methodsFor(s.mode), today: ctx.t.date }); return }
   if (s?.kind === 'done') { app.innerHTML = doneView(s, methodsFor(s.item.kind)); return }
@@ -50,6 +54,7 @@ async function render() {
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
     : placeholder(ui.tab, data.store.timings)
+  if (id !== renders) return
   app.innerHTML = view + nav(ui.tab)
 }
 
@@ -136,7 +141,12 @@ app.addEventListener('change', event => {
   if (s?.kind === 'quick' && event.target.dataset.field === 'date' && event.target.value) { s.date = event.target.value; s.picker = null; render() }
 })
 const MESSAGES = {
-  NOT_SAVED: 'Non salvata: lo spazio del browser non è disponibile. Nulla è stato registrato.',
+  QUOTA: 'Non registrata: lo spazio del dispositivo è esaurito. Nulla è stato salvato.',
+  INDEXEDDB_UNAVAILABLE: 'L’archivio del dispositivo non è disponibile in questa modalità del browser.',
+  STORAGE_ERROR: 'Non registrata: errore dell’archivio del dispositivo. Nulla è stato salvato.',
+  ABORTED: 'Non registrata: l’operazione è stata interrotta. Nulla è stato salvato.',
+  STORAGE_DENIED: 'L’archivio del dispositivo non è accessibile. Nulla è stato salvato.',
+  CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
   RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.'
 }
@@ -148,11 +158,11 @@ function toast(code) {
 const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">Preparo il libro dimostrativo…</p></div>`
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = `Registro i movimenti dimostrativi… ${n}` }
 
-// Another tab saved the book: reload it here when nothing is being edited, so this tab never shows stale figures.
-addEventListener('storage', async event => {
-  if (event.key !== null && event.key !== 'wealth-os-experience-v1') return
-  if (!ui.sheet && await data.syncFromSaved()) render()
-})
+// Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
+data.subscribe(() => { if (!ui.sheet) render() })
 
 app.innerHTML = bootScreen()
-data.boot(progress).then(render)
+data.boot(progress, {
+  onBlocked: () => toast('CONNECTION_CLOSED'),
+  onVersionChange: () => toast('CONNECTION_CLOSED')
+}).then(render, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })
