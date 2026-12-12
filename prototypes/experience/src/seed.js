@@ -31,7 +31,14 @@ export async function ensureIncomeCategories(engine) {
 }
 
 // ctx = { engine, port }: the reconciliation workflows (#11) read the store through the port.
-export async function seedBook(ctx, today, progress = () => {}) {
+// recordedAt(iso | null): D35 derives the Quick Entry index from the command log, so each demo expense is recorded with
+// its synthetic time of day (Europe/Rome) through the seeding engine's clock; null returns to the real clock.
+const romeInstant = (date, hour, minute) => {
+  const guess = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), hour, minute)
+  const local = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', hourCycle: 'h23' }).format(new Date(guess)))
+  return new Date(guess - (((local - hour) % 24 + 24) % 24) * 3600000).toISOString()
+}
+export async function seedBook(ctx, today, progress = () => {}, recordedAt = () => {}) {
   const { engine } = ctx
   const rnd = random(20261212)
   const start = addDays(new Date(today + 'T00:00:00Z'), -75)
@@ -67,7 +74,9 @@ export async function seedBook(ctx, today, progress = () => {}) {
   let creditDue = 0
   const expense = async (date, hour, merchant, categoryId, method, minor) => {
     const id = `m-${date}-${n}`
+    recordedAt(date < today ? romeInstant(date, hour, 10 + n % 40) : null)
     await send({ id, action: 'money.record', movement: movementOf(method, { type: 'expense', date, categoryId, minor: String(minor), reason: merchant }) })
+    recordedAt(null)
     if (method === 'credit') creditDue += minor
     index.push({ id, merchant, categoryId, method, minor: String(minor), date, hour,
       weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: `${date}T${String(hour).padStart(2, '0')}:${String(10 + n % 40).padStart(2, '0')}:00.000Z` })
