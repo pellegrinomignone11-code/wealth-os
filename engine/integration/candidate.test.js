@@ -73,11 +73,16 @@ test('CAND01 archive restore → hold and liquidity → reconciliation retry, on
   assert.equal(t.cash, (await a.query()).totals.cash, 'cash moved once: the balance was already aligned')
 })
 
-test('CAND02 Signature data layer and views run on the integrated modules', async () => {
+test('CAND02 Signature on the integrated modules (D35): durable commands, ledger-derived index, no confirmation on storage errors', async () => {
   const data = await import('../../prototypes/experience/src/app/data.js')
   const { homeView } = await import('../../prototypes/experience/src/ui/home.js')
   const { quickView } = await import('../../prototypes/experience/src/ui/quick.js')
-  await data.boot(() => {})
+  // The engine port is injectable: memoryStore stands for IndexedDB here; the browser suite uses the real one.
+  let failWrites = false
+  const port = memoryStore()
+  const failing = { ...port, transaction: (stores, mode, run) => failWrites && mode === 'readwrite'
+    ? Promise.reject(Object.assign(new Error('QUOTA'), { code: 'QUOTA' })) : port.transaction(stores, mode, run) }
+  await data.boot(() => {}, { open: async () => failing })
   const home = await data.homeData()
   assert.ok(home.prudent !== undefined && home.differences.length === 1)
   const html = homeView(home, { privacy: false, open: { prudent: true, tasks: true, why: true }, holdLabel: data.holdLabel })
@@ -86,6 +91,22 @@ test('CAND02 Signature data layer and views run on the integrated modules', asyn
   const ctx = data.quickContext('income')
   const methods = { ids: ['bank', 'cash'], label: id => id, detail: () => '', icon: () => 'bank', categoryIds: ['salary', 'refund', 'sale', 'other-income'], categoryLabel: id => id }
   assert.match(quickView({ mode: 'income', suggestions: ctx.suggestions, last: ctx.last, merchant: '', categoryId: null, method: 'bank', text: '', minor: '0', date: ctx.t.date, picker: null }, { categories: ctx.categories, methods, today: ctx.t.date }), /Entrata/)
-  // A save that cannot reach storage (Node has no localStorage) is reported, never confirmed.
-  await assert.rejects(data.recordMovement({ id: 'n1', merchant: 'Node', minor: '100', categoryId: 'refund', method: 'cash', date: ctx.t.date, kind: 'income', openedAt: 0 }), { code: 'NOT_SAVED' })
+
+  const income = async () => (await data.homeData()).month.income
+  const before = await income()
+  const entry = { id: 'qe-node', merchant: 'Node', minor: '100', categoryId: 'refund', method: 'cash', date: ctx.t.date, kind: 'income', openedAt: 0 }
+  const first = await data.recordMovement(entry)
+  assert.equal(first.item.merchant, 'Node', 'the Quick Entry index is derived from the command log')
+  await data.recordMovement(entry) // same id again: the stored result, not a second movement
+  assert.equal(BigInt(await income()) - BigInt(before), 100n)
+  assert.equal(data.store.index.filter(i => i.id === 'qe-node').length, 1)
+  await data.undoExpense(first.item)
+  assert.equal(await income(), before)
+  assert.equal(data.store.index.find(i => i.id === 'qe-node').reversed, true)
+  // A storage failure rejects before any confirmation and changes nothing.
+  failWrites = true
+  await assert.rejects(data.recordMovement({ ...entry, id: 'qe-node-2' }), { code: 'QUOTA' })
+  failWrites = false
+  assert.equal(await income(), before)
+  assert.equal(data.store.index.some(i => i.id === 'qe-node-2'), false)
 })
