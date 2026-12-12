@@ -15,6 +15,7 @@ permissions:
 
 env:
   PLAYWRIGHT_VERSION: '1.65.2'
+  ESBUILD_VERSION: '0.25.10' # the version that produced prototypes/experience/dist (bundle.test.mjs compares bytes)
   WEALTH_CI_RESULTS: ci-results
 
 jobs:
@@ -62,7 +63,8 @@ jobs:
           engine/accounts/accounts.test.js engine/accounts/hardening.test.js engine/accounts/property.test.js
           engine/accounts/qa/runner/runtime.test.js
           scripts/ci/ci.test.mjs
-      - run: node scripts/ci/run-suite.mjs "Integrazione V5" --if-present engine/integration/*.test.js
+      # Consolidation 001: required on the candidate. CAND00 fails if a candidate module is missing or not the pinned one.
+      - run: node scripts/ci/run-suite.mjs "Integrazione V5" engine/integration/baseline-engine.test.js engine/integration/candidate.test.js
       - if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
@@ -154,8 +156,14 @@ jobs:
         with:
           node-version: '24'
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends inkscape
-      - run: npm install --no-save --package-lock=false playwright@${{ env.PLAYWRIGHT_VERSION }}
+      - run: npm install --no-save --package-lock=false playwright@${{ env.PLAYWRIGHT_VERSION }} esbuild@${{ env.ESBUILD_VERSION }}
       - run: npx playwright install --with-deps chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - if: ${{ !cancelled() }}
+        run: >-
+          node scripts/ci/run-suite.mjs "Signature (pacchetto esatto)" --serial
+          prototypes/experience/bundle.test.mjs prototypes/experience/experience.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - run: >-

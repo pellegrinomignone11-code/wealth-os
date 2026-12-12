@@ -1,3 +1,5 @@
+// BASELINE scope (Codex review of 45933f5): the engine with its legacy backup and memoryStore only. It does NOT exercise
+// the candidate modules (Ledger Archive #9, liquidity #10, reconciliation workflows #11, Signature #6): see candidate.test.js.
 // Mandate 003 — integration of backup/restore with card operations and reconciliations, synthetic data only.
 // A restored book must reproduce every derived figure, keep the idempotency claims and refuse what the original
 // would refuse: no double counting, no silent loss, no conflict turned into success.
@@ -74,7 +76,7 @@ async function restoreInto(engine, raw, bookId) {
   return preview
 }
 
-test('INT01: restore on another device reproduces totals, holds, contracts, reconciliations and histories', async () => {
+test('BASELINE INT01: restore on another device reproduces totals, holds, contracts, reconciliations and histories', async () => {
   const { engine } = await richBook()
   const before = await observable(engine)
   // Sanity on the source book, so the comparison is not between two empty views.
@@ -88,7 +90,7 @@ test('INT01: restore on another device reproduces totals, holds, contracts, reco
   assert.deepEqual(await observable(device), before)
 })
 
-test('INT02: export → restore → export is stable (no silent loss or change across generations)', async () => {
+test('BASELINE INT02: export → restore → export is stable (no silent loss or change across generations)', async () => {
   const { engine } = await richBook()
   const first = await decodeBackup(await engine.exportBackup())
   const device = engineOn(memoryStore())
@@ -98,7 +100,7 @@ test('INT02: export → restore → export is stable (no silent loss or change a
   assert.deepEqual(second.compiled.totals, first.compiled.totals)
 })
 
-test('INT03: after restore, retries return the durable result and changed payloads are refused', async () => {
+test('BASELINE INT03: after restore, retries return the durable result and changed payloads are refused', async () => {
   const { engine } = await richBook()
   const device = engineOn(memoryStore())
   await restoreInto(device, await engine.exportBackup(), 'restored')
@@ -110,7 +112,7 @@ test('INT03: after restore, retries return the durable result and changed payloa
   assert.deepEqual((await device.query()).totals, totals, 'no retry moved money')
 })
 
-test('INT04: after restore, dependent operations are still refused (no double reversal, a released hold needs an explicit confirmation)', async () => {
+test('BASELINE INT04: after restore, dependent operations are still refused (no double reversal, a released hold needs an explicit confirmation)', async () => {
   const { engine } = await richBook()
   const device = engineOn(memoryStore())
   await restoreInto(device, await engine.exportBackup(), 'restored')
@@ -122,7 +124,7 @@ test('INT04: after restore, dependent operations are still refused (no double re
   assert.deepEqual((await device.query()).totals, totals)
 })
 
-test('INT05: restore over a populated book shows what it discards, stays CAS-protected and loses nothing on refusal', async () => {
+test('BASELINE INT05: restore over a populated book shows what it discards, stays CAS-protected and loses nothing on refusal', async () => {
   const { engine } = await richBook()
   const raw = await engine.exportBackup()
   const before = await observable(engine)
@@ -137,7 +139,7 @@ test('INT05: restore over a populated book shows what it discards, stays CAS-pro
   assert.deepEqual(await observable(engine), before)
 })
 
-test('INT06: a tampered backup is refused or exposed before anything is staged', async () => {
+test('BASELINE INT06: a tampered backup is refused or exposed before anything is staged', async () => {
   const { engine } = await richBook()
   const raw = await engine.exportBackup()
   const { snapshot } = await decodeBackup(raw)
