@@ -4,98 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Wealth OS — Quick Entry e Home</title>
-<meta name="claude:search" content="Prototipo interattivo di un'app di finanza personale con Home e registrazione rapida delle spese. Si registra una spesa con un tastierino numerico, suggerimenti dagli acquisti abituali e conferma immediata; la Home mostra patrimonio, disponibilità e cose da verificare. Stile scuro, nero ossidiana e oro champagne, simile a un'app bancaria premium. Dati sintetici.">
+<meta name="claude:search" content="Prototipo interattivo di un'app di finanza personale con Home e registrazione rapida delle spese. Si registra una spesa con un tastierino numerico, suggerimenti dagli acquisti abituali e conferma immediata; la Home mostra patrimonio, disponibilità e cose da verificare. Stile scuro, nero ossidiana e oro champagne, simile a un'app di private banking. Dati sintetici.">
 <meta name="theme-color" content="#080A0D">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@200;300;400;500;600&display=swap">
-<style>
-:root{color-scheme:dark;--bg:#080A0D;--surface:rgba(255,255,255,.035);--line:rgba(255,255,255,.075);--ink:#F4F2EE;--muted:#8E949C;--gold:#C4A875;--sage:#91B5A0;--warn:#D9A866;--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
-*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Manrope,system-ui,-apple-system,sans-serif;overflow-x:clip}
-body{background-image:radial-gradient(120% 60% at 50% -10%,rgba(196,168,117,.07),transparent 60%),repeating-linear-gradient(135deg,rgba(255,255,255,.012) 0 1px,transparent 1px 7px);min-height:100vh}
-button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
-button:focus-visible,input:focus-visible{outline:1.5px solid var(--gold);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style>
+<link rel="preload" href="assets/Manrope-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<style>/*CSS*/</style>
 </head>
 <body>
-<style>
-main{max-width:520px;margin:0 auto;padding:calc(var(--safe-t) + 14px) 16px calc(var(--safe-b) + 108px)}
-.top{display:flex;align-items:center;justify-content:space-between;min-height:44px}
-.top h1{font-size:28px;font-weight:500;margin:0;letter-spacing:-.01em}
-.date{margin:0;color:var(--muted);font-size:14px;text-transform:capitalize}
-.ghost{width:44px;height:44px;display:grid;place-items:center;color:var(--muted);border-radius:12px}
-.num{font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;color:#fff}
-.num small{font-size:.62em;color:rgba(255,255,255,.62);font-weight:300}
-.label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;color:var(--muted);font-size:13px;font-weight:500}
-.hero{padding:22px 2px 18px}
-.big{margin:6px 0 0;font-size:46px;line-height:1.05}
-.big .num{font-weight:200}
-.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:18px}
-.split p{margin:0;display:grid;gap:2px;font-size:20px}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}
-.panel h2{margin:0 0 12px;font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
-.mid{margin:4px 0 0;font-size:30px;line-height:1.1}
-.mid.gold .num{color:var(--gold)}
-.small-num{margin:2px 0 0;font-size:22px}
-.hint{margin:8px 0 0;color:var(--muted);font-size:13px}
-.hint.pad,.label.pad{margin:12px 2px}
-.center{text-align:center;justify-content:center}
-.alt{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.credit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.credit p{margin:0;display:grid;gap:2px;font-size:17px}.credit .num{color:rgba(255,255,255,.72)}
-.flows,.nas{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
-.nas{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.flow .mid{font-size:24px}
-.gap{margin:4px 0 0;color:var(--warn);font-size:12.5px}
-.why{margin:6px 0 0;color:var(--muted);font-size:12.5px}
-.badge{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid currentColor;line-height:1.4}
-.q-verified{color:var(--sage)}.q-recorded{color:#B9BEC4}.q-incomplete{color:var(--warn)}.q-estimate{color:var(--gold)}.q-unavailable{color:#7C828A}.q-demo{color:#A99BD8}
-.count{font-size:12px;color:var(--bg);background:var(--gold);border-radius:999px;padding:1px 8px}
-.task{display:grid;grid-template-columns:22px minmax(0,1fr) 12px;gap:12px;align-items:center;width:100%;text-align:left;padding:12px 0;border-top:1px solid var(--line);color:var(--gold)}
-.task:first-of-type{border-top:0}.task.quiet{color:var(--muted);grid-template-columns:22px minmax(0,1fr)}
-.task span{display:grid;gap:2px;color:var(--ink);font-size:14.5px}.task b{font-weight:500}.task em,.row em{font-style:normal;color:var(--muted);font-size:12.5px}
-.task i{font-style:normal;color:var(--muted);font-size:20px}
-.row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
-.row:first-of-type{border-top:0}.row .what{display:grid;font-size:14.5px}.row .when{color:var(--muted);font-size:12.5px}.row .amt{font-size:16px}
-.legend{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;align-items:start;padding:8px 0;font-size:13.5px;color:var(--muted)}
-.demo-note{text-align:center;color:#5F656C;font-size:12px;margin:20px 0 0}
-main.private .num{filter:blur(9px);transition:filter .2s}
-.boot{min-height:100vh;display:grid;place-content:center;text-align:center;gap:6px;color:var(--muted)}
-.boot .mark{color:var(--gold);font-size:22px;letter-spacing:.02em;margin:0}
-</style>
-<style>
-.bar{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;max-width:520px;margin:0 auto;padding:8px 10px calc(var(--safe-b) + 8px);background:rgba(8,10,13,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
-.tab{display:grid;justify-items:center;gap:3px;min-height:48px;color:#6E747B;font-size:11px;font-weight:500}.tab.on{color:var(--gold)}
-.plus{justify-self:center;width:54px;height:54px;border-radius:50%;background:var(--gold);color:#14110B;display:grid;place-items:center;box-shadow:0 0 0 6px rgba(196,168,117,.08)}
-.plus:active{transform:scale(.96)}
-</style>
-<style>
-.sheet{position:fixed;inset:0;z-index:5;background:var(--bg);overflow-y:auto;padding:calc(var(--safe-t) + 8px) 16px calc(var(--safe-b) + 16px);display:flex;flex-direction:column;gap:10px;max-width:520px;margin:0 auto;animation:rise .18s ease-out}
-@keyframes rise{from{transform:translateY(14px)}to{transform:none}}
-.sheet>*{flex-shrink:0}
-.sheet-top{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center}.sheet-top p{margin:0;text-align:center;font-weight:600}
-.amount{margin:4px 0 0;text-align:center;font-size:56px;line-height:1.05}.amount .num{font-weight:200}.amount.empty .num{color:#4D535A}
-.merchant{width:100%;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:16px Manrope,system-ui,sans-serif;padding:0 14px;text-align:center}
-.sugs{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:2px;scrollbar-width:none}
-.sug{flex:0 0 auto;scroll-snap-align:start;display:grid;gap:2px;text-align:left;min-width:150px;max-width:210px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--surface)}
-.sug.on{border-color:var(--gold)}.sug b{font-weight:600;font-size:14px}.sug span{font-size:13px;color:#fff;font-weight:300}.sug em{font-style:normal;font-size:11.5px;color:var(--muted)}
-.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:1px 0}
-.chip{flex:0 0 auto;min-height:38px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:13.5px;font-weight:500;color:#C9CDD2;display:inline-flex;align-items:center;gap:5px}
-.chip small{color:var(--muted);font-weight:400}.chip.on{border-color:var(--gold);color:var(--gold);background:rgba(196,168,117,.08)}
-.chip.small{min-height:34px;font-size:12.5px;color:var(--gold)}
-.keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:auto}
-.key{height:54px;border-radius:14px;background:rgba(255,255,255,.045);font-size:24px;font-weight:300;color:#fff}.key:active{background:rgba(196,168,117,.18)}
-.wide{width:100%;min-height:52px;border-radius:14px;font-weight:600;font-size:15.5px}
-.primary{background:var(--gold);color:#14110B}.primary:disabled{background:#2A2C30;color:#6E747B}
-.secondary{border:1px solid var(--line);background:var(--surface)}.ghost-btn{color:var(--muted)}
-.warn{display:flex;gap:8px;align-items:flex-start;margin:0;padding:10px 12px;border-radius:12px;background:rgba(217,168,102,.1);color:var(--warn);font-size:13px}
-.done{justify-content:center;text-align:center}.ok{width:68px;height:68px;border-radius:50%;margin:0 auto;display:grid;place-items:center;background:rgba(145,181,160,.14);color:var(--sage)}
-.done-title{margin:6px 0 0;font-size:18px;font-weight:600}.done-sub{margin:0 4px;color:var(--muted);text-align:center;font-size:14px}
-.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:18px}
-.toast{position:fixed;left:16px;right:16px;bottom:calc(var(--safe-b) + 90px);z-index:9;margin:0 auto;max-width:480px;padding:12px 14px;border-radius:12px;background:#2A1E14;color:var(--warn);font-size:13.5px}
-</style>
-<div id="app"><div class="boot"><p class="mark">Wealth OS</p><p>Avvio del prototipo…</p></div></div>
+<div id="app"></div>
 <script type="module">/*BUNDLE*/</script>
 </body>
 </html>
