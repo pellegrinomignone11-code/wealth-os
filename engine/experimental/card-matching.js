@@ -7,6 +7,7 @@ const DAY = 86_400_000
 export const RULES = Object.freeze({
   expiredGraceDays: 7,     // a capture often arrives a few days after the hold expired (hotels, car rental)
   tipToleranceBps: 2000,   // restaurants and fuel: the final amount may exceed the hold by up to 20%
+  partialMinShareBps: 2500, // a partial capture below 25% of the hold is more likely an unrelated purchase (a coffee)
   maxCandidates: 3
 })
 const bps = (part, whole) => whole === 0n ? 0n : part * 10000n / whole
@@ -23,13 +24,17 @@ export function suggestHoldMatches({ holds, cards }, movement, now) {
     const sameCard = hold.cardId === card.id
     if (!sameCard && hold.contractId !== card.contractId) continue
     const remaining = integer(hold.remaining)
+    if (hold.createdOn && movement.date < hold.createdOn) continue // a purchase cannot capture a later hold
     const expiredDays = (Math.max(Date.parse(now), at) - Date.parse(hold.expiresAt)) / DAY
     if (expiredDays > RULES.expiredGraceDays) continue
     const reasons = [sameCard ? 'stessa carta' : 'altra carta dello stesso contratto']
     let score = sameCard ? 40 : 20
     let capture
     if (amount === remaining) { score += 50; capture = 'total'; reasons.push('importo identico') }
-    else if (amount < remaining) { score += 30; capture = 'partial'; reasons.push('importo inferiore: cattura parziale') }
+    else if (amount < remaining) {
+      if (bps(amount, remaining) < BigInt(RULES.partialMinShareBps)) continue
+      score += 30; capture = 'partial'; reasons.push('importo inferiore: cattura parziale')
+    }
     else if (bps(amount - remaining, remaining) <= BigInt(RULES.tipToleranceBps)) {
       score += 15; capture = 'excess'; reasons.push('importo superiore entro il 20%: serve conferma')
     } else continue
@@ -50,13 +55,20 @@ export function suggestHoldMatches({ holds, cards }, movement, now) {
 
 // Open holds that an expense recorded WITHOUT a link probably captured: shown as "probably already paid"
 // instead of being subtracted a second time. movements: recent card expenses { id, cardId, minor, date, holdId }.
+// Each hold is paired with at most ONE movement and each movement with at most one hold, best score first, so that two
+// identical purchases on the same card and day never both "explain" a single hold (D28). Nothing is released here.
 export function probableDuplicates({ holds, cards }, movements, now) {
-  const flagged = []
+  const pairs = []
   for (const movement of movements.filter(m => !m.holdId)) {
-    const free = holds.filter(h => !flagged.some(f => f.holdId === h.id))
-    const best = suggestHoldMatches({ holds: free, cards }, movement, now).candidates
-      .find(c => c.capture === 'total' || c.capture === 'partial')
-    if (best) flagged.push({ holdId: best.holdId, movementId: movement.id, reasons: best.reasons })
+    for (const c of suggestHoldMatches({ holds, cards }, movement, now).candidates) {
+      if (c.capture === 'total' || c.capture === 'partial') pairs.push({ holdId: c.holdId, movementId: movement.id, score: c.score, reasons: c.reasons })
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score || (a.movementId < b.movementId ? -1 : 1))
+  const flagged = []
+  for (const pair of pairs) {
+    if (flagged.some(f => f.holdId === pair.holdId || f.movementId === pair.movementId)) continue
+    flagged.push({ holdId: pair.holdId, movementId: pair.movementId, reasons: pair.reasons })
   }
   return flagged
 }

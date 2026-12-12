@@ -86,3 +86,25 @@ test('D6 linked capture: a hold captured through the existing flow is not flagge
   assert.deepEqual(probableDuplicates(view, [{ id: 'fuel-paid', cardId: 'debit-a', minor: '6340', date, holdId: 'fuel' }], FIXED), [])
   assert.equal(liquidityBreakdown(view).committed, '3660')
 })
+
+test('D7 no false capture: a coffee never explains a fuel hold; a purchase before the hold never captures it', async () => {
+  const e = await book()
+  await send(e, hold('fuel', 'debit-a', '10000'))
+  const view = await e.accountsView()
+  assert.equal(suggestHoldMatches(view, expense('debit-a', '150'), FIXED).candidates.length, 0, '1,50 € is 1.5% of the hold')
+  const dated = { ...view, holds: view.holds.map(h => ({ ...h, createdOn: '2026-06-02' })) }
+  assert.equal(suggestHoldMatches(dated, expense('debit-a', '6340', { date: '2026-06-01' }), FIXED).candidates.length, 0)
+  assert.equal(suggestHoldMatches(dated, expense('debit-a', '6340', { date: '2026-06-02' }), FIXED).candidates.length, 1)
+})
+
+test('D8 D28: two identical purchases, same card and day, stay independent; one hold explains at most one of them', async () => {
+  const e = await book()
+  await send(e, hold('h1', 'debit-a', '2000'))
+  const view = await e.accountsView()
+  const twin = [{ id: 'm1', cardId: 'debit-a', minor: '2000', date, holdId: null }, { id: 'm2', cardId: 'debit-a', minor: '2000', date, holdId: null }]
+  const flagged = probableDuplicates(view, twin, FIXED)
+  assert.deepEqual(flagged.map(f => [f.holdId, f.movementId]), [['h1', 'm1']])
+  const breakdown = liquidityBreakdown(view, flagged)
+  assert.equal(breakdown.committed, '2000', 'nothing is released: the hold stays committed until the user confirms')
+  assert.equal(breakdown.committedLikelyPaid, '2000')
+})
