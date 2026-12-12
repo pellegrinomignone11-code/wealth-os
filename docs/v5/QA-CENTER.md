@@ -1,0 +1,86 @@
+# QA Center
+
+Collaudo automatico sul telefono, presente **solo nelle build QA**: il modulo `qa/center.js` viene caricato dal pacchetto QA, mai dal bundle dell'app. Si apre da **Altro → QA Center**. Base: Foundation PR #18 @ `23ca9ad`. F003-1 resta **aperto come blocco di produzione** ed è riportato nel report.
+
+## Riuso
+
+| Componente | Origine | Uso |
+|---|---|---|
+| Runtime del runner | `engine/accounts/qa/runner/runtime.js` (Phase 02) | Profili, stati, database sintetici del runner e loro pulizia, blocco esclusivo (Web Locks), guardia sul cambio di build, stato riprendibile |
+| Prove native | `engine/accounts/qa/runner/suites.js` (Phase 02) | 13 prove su IndexedDB reale (A02…K01); A-J01 è sostituita da S01, perché verifica la shell della Phase 02 |
+| Suite Node | `engine/**/*.test.js`, invariate | Eseguite nel browser del telefono con `node:test`/`node:assert` sostituiti da `src/qa/shims/`; il loro `memoryStore()` diventa un database IndexedDB reale del runner (`memory-on-indexeddb.js`), con lo stesso hook di iniezione dei guasti |
+
+Nessun test duplicato e nessuna modifica al motore. Tre file sono aggiunti solo nel bundle QA:
+- gli adattatori in `src/qa/shims/`;
+- la regola di risoluzione dei percorsi del runner;
+- la regola che porta `memoryStore` dei test su IndexedDB.
+
+## Profili
+
+| Profilo | Contenuto | Durata in Chromium |
+|---|---|---|
+| Quick Test | S01, S02, A02, B01, D16, D17, F01, G01, N-D36 (7), N-F002 (8), N-REC (18) | ~15 s |
+| Full Certification | Quick + B02, C01, C02, G02, H01, N-CARD (15), N-QE (6), N-ACC (14), N-HARD (6), N-BASE (6), N-CORE (16) | ~20 s |
+| Stress Test | Full + I01 (320 passi generativi), K01 (benchmark 1.000 eventi), N-ADV (9) | ~25 s |
+
+Su iPhone i tempi saranno maggiori.
+
+## Prove
+
+- **S01 Commit e service worker.**
+  - `BUILD.json` del pacchetto: versione = pagina, albero pulito.
+  - Worker controllante della stessa versione.
+  - Cache della build presente, nessun `index.html` in cache.
+  - Ogni file in cache con lo SHA-256 di `BUILD.json`.
+  - Offline o senza `BUILD.json`: BLOCKED.
+- **S02 Compatibilità.** La versione dell'archivio IndexedDB attivo non supera quella della build (nessun downgrade) e coincide con essa. Senza `indexedDB.databases()`: BLOCKED.
+- **Persistenza, integrità finanziaria, backup, restore, annullamento:** prove Phase 02 (G01, F01, H01, B01…) e suite N-BASE, N-ACC, N-CORE.
+- **Regressioni D35 e D36:** N-D36, N-F002, N-REC su IndexedDB reale, G02 (connessioni indipendenti, abort, quota iniettata).
+- **Isolamento:** prima e dopo ogni collaudo si confronta un'impronta del libro attivo (revisione, generazione, totali, backup). Nel report esce solo l'esito, mai identificativi o digest.
+
+## Checkpoint (chiusura e riapertura)
+
+| ID | Prova | PASS solo se |
+|---|---|---|
+| C01 | Chiusura completa e riapertura | nuova sessione del browser (un semplice ricaricamento non basta) e dati sintetici intatti |
+| C02 | Riapertura offline | nuova sessione, rete assente (`BUILD.json` irraggiungibile) e dati intatti |
+| C03 | Aggiornamento a una nuova build | versione cambiata e dati intatti |
+
+**Prepara** crea un database sintetico del runner con un movimento. All'apertura successiva del QA Center la verifica è automatica; senza evidenza il checkpoint resta in attesa (NOT RUN nel report).
+
+## Verifiche fisiche (mai simulate)
+
+| ID | Stato | Motivo |
+|---|---|---|
+| P01 | BLOCKED | durabilità dopo interruzione improvvisa: non verificabile via software, durabilità strict non attiva |
+| P02 | BLOCKED | saturazione reale della quota: il QA Center non satura il dispositivo |
+| P03 | NOT RUN | due schede Safari reali: prova manuale |
+| P04 | NOT RUN | VoiceOver, leggibilità e resa grafica: prova manuale |
+| P05 | NOT RUN | riavvio fisico del telefono: prova manuale |
+
+## Report JSON
+
+**Esporta report JSON** usa il foglio di condivisione di iOS o, in sua assenza, lo scaricamento. Schema `wealth-os-qa-center-report-1`:
+- **build:** versione, commit, worker, database, versione del backup con piani;
+- **dispositivo:**
+  - modello, indicato a mano perché Safari non lo espone;
+  - versione iOS dallo user agent;
+  - modalità Safari o standalone;
+  - schermo e lingua;
+- **archivio:** spazio usato/quota e persistenza;
+- **collaudo:** profilo, inizio, fine e durata; riepilogo PASS/FAIL/BLOCKED/NOT RUN/SKIP; prove con asserzioni ed evidenze; isolamento;
+- **altre voci:** checkpoint, verifiche fisiche, blocchi di produzione (F003-1) e limiti.
+
+## Osservazione per il motore (non modificato)
+
+Con i guasti iniettati nelle transazioni, l'adattatore IndexedDB lascia rifiuti di promesse non gestiti (`ABORTED`) per richieste ancora pendenti al momento dell'abort. Non cambiano alcun risultato. Il QA Center li registra nelle evidenze della riga (`unhandledRejections`) invece di nasconderli. Va valutato dal responsabile del motore.
+
+## Verifica automatica
+
+`prototypes/experience/qa-center.test.mjs` (CI, job browser) usa il pacchetto QA reale:
+- Quick Test con S01 veritiero;
+- isolamento PASS e report con schema completo;
+- verifiche fisiche mai PASS;
+- C01 resta in attesa dopo un ricaricamento e passa con una nuova sessione;
+- C02 offline e C03 dopo un nuovo deployment;
+- nessun database sintetico rimasto.

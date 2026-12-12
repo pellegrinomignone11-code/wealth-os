@@ -55,6 +55,8 @@ async function render() {
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
+  // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
+  if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
@@ -96,6 +98,7 @@ const actions = {
   quick: openQuick,
   close: () => { ui.sheet = null },
   'legacy-ok': () => { data.acknowledgeLegacy(); ui.sheet = null },
+  'qa-center': () => { if (globalThis.WEALTH_QA_CENTER) ui.sheet = { kind: 'qa' } },
   privacy: () => { ui.privacy = !ui.privacy },
   prudent: () => { ui.open.prudent = !ui.open.prudent },
   tasks: () => { ui.open.tasks = !ui.open.tasks },

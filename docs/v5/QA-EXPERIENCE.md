@@ -30,6 +30,10 @@ Per una nuova versione usa **Create deployment** nello stesso progetto. Se in qu
 
 Se su un'origine c'è un archivio di una versione precedente (per esempio aprendo il pacchetto in un progetto QA già usato), l'app lo segnala con un avviso, lo conserva intatto e non lo usa: le cifre mostrate sono un nuovo libro dimostrativo. La migrazione dei dati reali V4.2 → V5.0 è un lavoro separato e non riguarda questo pacchetto.
 
+## QA Center
+
+In **Altro → QA Center** il collaudo è automatico: Quick Test, Full Certification e Stress Test, checkpoint di chiusura e riapertura, report JSON da condividere. Usa solo database sintetici separati dal libro. Dettagli: `QA-CENTER.md`.
+
 ## Cosa provare
 
 - Home: leggibilità, gerarchia, prima schermata (si vedono titolo e numero di "Da verificare"), occhio che nasconde gli importi, dettagli espandibili.

@@ -87,7 +87,10 @@ async function detectLegacy() {
   const found = []
   try { if (globalThis.localStorage?.getItem(LEGACY_RECORD) !== null && globalThis.localStorage) found.push('Signature precedente (' + LEGACY_RECORD + ')') } catch { /* not readable: nothing claimed */ }
   try {
-    for (const { name } of await globalThis.indexedDB?.databases?.() ?? []) if (name && name !== DATABASE && /wealth/i.test(name)) found.push('archivio IndexedDB ' + name)
+    // The QA runner's synthetic databases (wealth-os-qa-runner-v1-<uuid>) are not archives of an earlier build.
+    for (const { name } of await globalThis.indexedDB?.databases?.() ?? []) {
+      if (name && name !== DATABASE && /wealth/i.test(name) && !name.startsWith('wealth-os-qa-runner-')) found.push('archivio IndexedDB ' + name)
+    }
   } catch { /* databases() unsupported: only the localStorage check applies */ }
   return found
 }
