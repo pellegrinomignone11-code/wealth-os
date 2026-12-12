@@ -120,6 +120,22 @@ export async function previewArchive(port, raw, expected, { digest = sha256 } = 
     confirmation: await digest(canonical([checksum, context])) }
 }
 
+// F4 (Codex review of face6d3) — provenance of a migrated archive is verified, never assumed. No bypass:
+//   no reader               → LEGACY_SOURCE_REQUIRED (unknown provenance is not "no source");
+//   reader fails            → the error propagates (an unreadable origin is not an empty one);
+//   origin with V4.2 data   → it must equal the archived source (else LEGACY_DIVERGED) and the book keeps guarding it;
+//   origin without V4.2 data → staged without guard: there is nothing on this origin the book could diverge from.
+// There is no cross-origin override. Integration: the reader must be the engine's own (single staging entry point).
+export function legacyProvenance(payload, legacyReader) {
+  if (payload.archive?.type !== 'v4.2') return { provenance: 'native', guard: false }
+  requireThat(typeof legacyReader === 'function', 'LEGACY_SOURCE_REQUIRED')
+  const existing = legacyReader()
+  requireThat(Array.isArray(existing), 'LEGACY_SOURCE_UNREADABLE')
+  if (!existing.some(([, value]) => value !== null)) return { provenance: 'origin-without-source', guard: false }
+  requireThat(canonical(existing) === canonical(payload.archive.source), 'LEGACY_DIVERGED')
+  return { provenance: 'same-source', guard: true }
+}
+
 // Stages an archive as an inactive candidate book. It writes the same rows and the same book record as the
 // engine's own staging, so that engine.activate() and every later dispatch work unchanged.
 // In the integration this would be a single `stageCompiled` entry point of the engine, not a copy.
@@ -139,12 +155,7 @@ export async function stageArchive(port, { bookId, raw, expected, confirmation, 
     requireThat(!control.purge, 'PURGE_PENDING')
     requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', payload.lineageId))?.lineage, 'RETIRED_BOOK')
     requireThat(!await tx.get('books', bookId), 'BOOK_EXISTS')
-    // F4 — same V4.2 provenance rule as the engine: when this origin still holds V4.2 data, the archive's source
-    // must match it exactly, and the book keeps guarding it after activation.
-    const hasLegacy = payload.archive?.type === 'v4.2'
-    const existing = hasLegacy && legacyReader ? legacyReader() : []
-    const guardLegacy = hasLegacy && existing.some(([, value]) => value !== null)
-    if (guardLegacy) requireThat(canonical(existing) === canonical(payload.archive.source), 'LEGACY_DIVERGED')
+    const guardLegacy = legacyProvenance(payload, legacyReader).guard
     await tx.add('books', { id: bookId, lineageId: payload.lineageId, timezone: payload.timezone, status: 'candidate',
       purpose: 'restore', checksum, datasetVersion: payload.datasetVersion, preparedGeneration: control.generation,
       preparedRevision: control.revision, meta: payload.meta, guardLegacy, diverged: false,
