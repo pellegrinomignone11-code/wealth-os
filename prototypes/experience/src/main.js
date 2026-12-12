@@ -135,12 +135,24 @@ app.addEventListener('change', event => {
   const s = ui.sheet
   if (s?.kind === 'quick' && event.target.dataset.field === 'date' && event.target.value) { s.date = event.target.value; s.picker = null; render() }
 })
+const MESSAGES = {
+  NOT_SAVED: 'Non salvata: lo spazio del browser non è disponibile. Nulla è stato registrato.',
+  STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
+  RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.'
+}
 function toast(code) {
-  const box = document.createElement('p'); box.className = 'toast'; box.textContent = 'Operazione non completata: ' + code
+  const box = document.createElement('p'); box.className = 'toast'; box.setAttribute('role', 'alert')
+  box.textContent = MESSAGES[code] ?? 'Operazione non completata: ' + code
   document.body.append(box); setTimeout(() => box.remove(), 4000)
 }
 const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">Preparo il libro dimostrativo…</p></div>`
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = `Registro i movimenti dimostrativi… ${n}` }
+
+// Another tab saved the book: reload it here when nothing is being edited, so this tab never shows stale figures.
+addEventListener('storage', async event => {
+  if (event.key !== null && event.key !== 'wealth-os-experience-v1') return
+  if (!ui.sheet && await data.syncFromSaved()) render()
+})
 
 app.innerHTML = bootScreen()
 data.boot(progress).then(render)

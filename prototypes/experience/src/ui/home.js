@@ -46,10 +46,11 @@ export function homeView(d, { privacy, open, holdLabel }) {
     <section class="block">
       <div class="dominant">
         <div class="dominant-head">${glyph('shield', ICON_LARGE, 'accent')}<p class="label">Disponibilità prudenziale</p></div>
-        <p class="dominant-value">${money(d.prudent)}</p>
+        <p class="dominant-value">${d.prudent === null ? '<span class="money">N/D</span>' : money(d.prudent)}</p>
         ${disclosure({ action: 'prudent', open: open.prudent, label: open.prudent ? 'Nascondi i dettagli' : 'Come è calcolata' })}
         ${open.prudent ? `<div class="details">
           <p class="caption">Saldo dei conti disponibili meno ${plain(d.committed)} di preautorizzazioni aperte. Il conto deposito vincolato è escluso.</p>
+          ${d.unknownAccess.length ? `<p class="caption">Esclusi perché la disponibilità non è nota: ${escape(d.unknownAccess.join(', '))}.</p>` : ''}
           ${d.estimated ? `<p class="line"><span>Dopo gli abbinamenti suggeriti<span class="caption">Stima, da confermare</span></span>${money(d.estimated)}</p>` : ''}
           <p class="line"><span>Fido utilizzabile<span class="caption">Debito, non patrimonio</span></span>${money(d.overdraft, { cls: 'dim' })}</p>
           <p class="line"><span>Credito carte<span class="caption">Debito, non patrimonio</span></span>${money(d.cardCredit, { cls: 'dim' })}</p>

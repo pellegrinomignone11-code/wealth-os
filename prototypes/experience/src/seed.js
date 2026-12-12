@@ -1,6 +1,6 @@
 // Synthetic demo book for the experience prototype. Fictional people, merchants and amounts; deterministic.
 // It runs through the REAL engine: every movement is a command validated by the planner.
-import { ensureSuspense, resolveDifference } from '../../../engine/experimental/reconciliation2.js'
+import { ensureSuspense, explainDifference, resolveDifference } from '../../../engine/experimental/reconciliation2.js'
 
 export const CATEGORIES = {
   groceries: 'Spesa', bar: 'Bar e caffè', restaurants: 'Ristoranti', transport: 'Trasporti', fuel: 'Carburante',
@@ -30,7 +30,9 @@ export async function ensureIncomeCategories(engine) {
     account: { id, class: 'income', label, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }, await engine.context())
 }
 
-export async function seedBook(engine, today, progress = () => {}) {
+// ctx = { engine, port }: the reconciliation workflows (#11) read the store through the port.
+export async function seedBook(ctx, today, progress = () => {}) {
+  const { engine } = ctx
   const rnd = random(20261212)
   const start = addDays(new Date(today + 'T00:00:00Z'), -75)
   const opening = iso(start)
@@ -105,7 +107,8 @@ export async function seedBook(engine, today, progress = () => {}) {
   // Statement of yesterday shows 12,40 € less than the book at that date (not counting today's movements).
   const base = { accountId: 'bank', date: yesterday, minor: '0', source: 'Estratto conto online', kind: 'statement-eod' }
   const atDate = (await engine.previewReconciliation(base)).evidence.balance
-  await resolveDifference(engine, { key: 'demo-reconciliation', choice: 'unexplained', observation: { ...base, minor: String(BigInt(atDate) - 1240n) } })
+  const shown = await explainDifference(ctx, { ...base, minor: String(BigInt(atDate) - 1240n) })
+  await resolveDifference(ctx, { key: 'demo-reconciliation', preview: shown, choice: 'unexplained' })
   progress(n)
   return { index, holds: { 'hold-hotel': { label: 'Hotel Bellavista', createdOn: today }, 'hold-fuel': { label: 'Q8', createdOn: today } } }
 }
