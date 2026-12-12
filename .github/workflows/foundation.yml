@@ -1,5 +1,9 @@
 name: Foundation checks
 
+# Every job checks out the exact commit under test: the PR head for pull_request, the pushed commit otherwise.
+# No retries: a flaky test fails the job and is tracked in docs/v5/FLAKY-TESTS.md.
+# Suites absent on a commit are SKIP (not applicable), never PASS. Hardware gates are listed as BLOCKED.
+
 on:
   push:
   pull_request:
@@ -8,21 +12,174 @@ on:
 permissions:
   contents: read
 
+env:
+  PLAYWRIGHT_VERSION: '1.65.2'
+
 jobs:
-  verify:
+  v42-regressions:
+    name: Regressioni V4.2 (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '22']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node scripts/ci/run-suite.mjs "Regressioni V4.2" tests/foundation.test.js tests/precache.test.js tests/hardening.test.js tests/persistence-races.test.js
+
+  engine-v5:
+    name: Motore V5 (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '22']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: >-
+          node scripts/ci/run-suite.mjs "Motore V5"
+          engine/qa/core.test.js engine/qa/adversarial.test.js
+          engine/accounts/accounts.test.js engine/accounts/hardening.test.js engine/accounts/property.test.js
+          engine/accounts/qa/runner/runtime.test.js
+      - run: node scripts/ci/run-suite.mjs "Integrazione V5" --if-present engine/integration/*.test.js
+
+  compat:
+    name: Compatibilità storica (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '22']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node scripts/ci/run-suite.mjs "Compatibilità storica" --if-present engine/compat/compat.test.js
+
+  prototypes:
+    name: Prototipi (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '22']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node scripts/ci/run-suite.mjs "Prototipi" --if-present engine/experimental/*.test.js
+
+  indexeddb-native:
+    name: IndexedDB nativo (Chromium)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-save --package-lock=false playwright@${{ env.PLAYWRIGHT_VERSION }}
+      - run: npx playwright install --with-deps chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+
+  browser:
+    name: Test browser (Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm test
-      - run: npm install --no-save --package-lock=false playwright@1.65.2
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends inkscape
+      - run: npm install --no-save --package-lock=false playwright@${{ env.PLAYWRIGHT_VERSION }}
       - run: npx playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - run: npm run test:browser
+      - run: >-
+          node scripts/ci/run-suite.mjs "Browser V4.2" --serial
+          tests/browser.test.js tests/browser-hardening.test.js
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - if: ${{ !cancelled() }}
+        run: >-
+          node scripts/ci/run-suite.mjs "Browser V5 QA" --serial
+          engine/qa/iphone/smoke.test.mjs engine/accounts/qa/mobile.test.mjs engine/accounts/qa/signature.test.mjs
+          engine/accounts/qa/certification.test.mjs engine/accounts/qa/automated.test.mjs
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          WEALTH_FLAKY_DIR: ${{ runner.temp }}/wealth-flaky
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flaky-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/wealth-flaky
+          if-no-files-found: ignore
+          retention-days: 14
+
+  assets:
+    name: Verifica degli asset
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends inkscape
+      - run: node scripts/ci/verify-assets.mjs
+
+  security:
+    name: Controlli di sicurezza
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/ci/security-check.mjs
+
+  summary:
+    name: Riepilogo PASS / FAIL / SKIP / BLOCKED
+    if: ${{ always() }}
+    needs: [v42-regressions, engine-v5, compat, prototypes, indexeddb-native, browser, assets, security]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/ci/summary.mjs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
