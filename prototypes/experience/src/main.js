@@ -9,7 +9,7 @@ import { differenceView, holdView, nav, placeholder } from './ui/sheets.js'
 import { CATEGORIES, METHODS } from './seed.js'
 
 const app = document.querySelector('#app')
-const ui = { tab: 'home', privacy: false, prudentOpen: false, sheet: null }
+const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
 const methods = {
   ids: Object.keys(METHODS), label: id => METHODS[id].label + (METHODS[id].detail.startsWith('••') ? ' ' + METHODS[id].detail : ''),
   detail: id => ({ debit: 'Conto principale', credit: 'Addebito mensile sul conto', cash: 'Portafoglio', bank: 'Addebito diretto' })[id],
@@ -43,7 +43,7 @@ async function render() {
   if (s?.kind === 'done') { app.innerHTML = doneView(s, methods); return }
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
-  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.prudentOpen, holdLabel: data.holdLabel })
+  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
     : placeholder(ui.tab, data.store.timings)
   app.innerHTML = view + nav(ui.tab)
 }
@@ -76,9 +76,9 @@ const actions = {
   quick: openQuick,
   close: () => { ui.sheet = null },
   privacy: () => { ui.privacy = !ui.privacy },
-  prudent: () => { ui.prudentOpen = !ui.prudentOpen },
-  cash: () => { ui.prudentOpen = true },
-  debts: () => { ui.prudentOpen = true },
+  prudent: () => { ui.open.prudent = !ui.open.prudent },
+  tasks: () => { ui.open.tasks = !ui.open.tasks },
+  why: () => { ui.open.why = !ui.open.why },
   'pick-merchant': s => { s.picker = 'merchant' }, 'pick-category': s => { s.picker = 'category' },
   'pick-method': s => { s.picker = 'method' }, 'pick-date': s => { s.picker = 'date' },
   'close-picker': s => { s.picker = null },

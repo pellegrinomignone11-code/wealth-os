@@ -59,11 +59,40 @@ Separazione: `src/app/data.js` (logica applicativa, motore e moduli sperimentali
 |---|---|---|---|
 | Formato importi | "€ 487.320,00" | "16.808,94 €" | Coerenza con la schermata Conti approvata |
 | Icona in alto a destra della Home | Calendario | Occhio (nasconde gli importi) | Nessuna funzione calendario esiste: non aggiungo funzioni solo perché disegnate |
-| Tasto in basso a destra del tastierino | "+" | "00" | La somma di importi sarebbe una funzione nuova; la virgola decimale è stata aggiunta |
+| Tasto in basso a destra del tastierino | "+" | Cancella (⌫) | La somma di importi sarebbe una funzione nuova. Dal refinement il tasto "00" è sostituito da ⌫, che prima stava accanto all'importo: "00" si ottiene con due tocchi su 0 |
 | Navigazione | Solo icone, ordine diverso | Barra approvata con etichette | Indicazione del mandato |
 | Marcatore di qualità sulle figure verificate | Assente | Assente; segnalate solo stime, figure incomplete e N/D | D25: le figure verificabili restano disponibili senza rumore visivo |
-| Selezione del conto o della carta | Non disegnata | Pillola sotto l'importo | Requisito del mandato |
+| Selezione del conto o della carta | Non disegnata | Pillola sotto l'importo, affiancata alla data | Requisito del mandato |
 | Texture | Pietra dorata | Onda dorata originale | Vincolo: solo asset del repository |
+
+## Visual refinement (dicembre 2026)
+
+Stessa identità (palette, Manrope, texture, monogramma), meno disordine. Confronto: `screens/signature/confronto-refinement.jpg`.
+
+**Sistema**
+- Spaziature solo da una scala 4/8: 4, 8, 12, 16, 24, 32, 48, 64. Margine laterale unico di 24 px, uguale anche nella navigazione e nei fogli.
+- Scala tipografica con un ruolo per gradino: display 32–40 (200), importo in inserimento 48–64 (200), titolo 28 (300), cifra dominante 28 (300), cifra secondaria 20 (300), intestazione di sezione 17, corpo 15, etichetta 13, didascalia 12, data 11 maiuscoletto.
+- Icone in due misure: 20 px nelle righe e nei valori, 24 px nelle azioni, nella navigazione e nel tastierino. Tratto unico 1,45.
+- 48 px tra sezioni concettualmente diverse; dentro una sezione 8–24 px.
+
+**Home**: quattro sezioni, ognuna con un solo elemento dominante.
+- Patrimonio: invariato. Liquidità e Debiti diventano due colonne senza riquadri, separate da un filetto.
+- Disponibilità prudenziale: l'unico contenitore della schermata. Formula, stima dopo gli abbinamenti, fido e credito carte restano dietro "Come è calcolata".
+- Da verificare: righe con filetti, senza pannello. Ne mostra 2; "Mostra tutti (n)" apre le altre. Le scadenze mostrano la data come didascalia e l'importo a destra, come le altre righe.
+- Mese: titolo con il nome del mese, entrate e uscite in due colonne, indicatori senza pannello; i motivi degli N/D sono dietro "Perché N/D".
+
+**Navigazione**: cinque colonne uguali; ogni icona in uno slot di 24 px sulla stessa riga e ogni etichetta sulla stessa linea di base. Il disco dorato di "Nuovo" è disegnato dietro lo slot e non sposta l'etichetta.
+
+**Quick Entry**
+- Intestazione su una riga: chiudi, titolo, "Ripeti l'ultima spesa" (icona, prima era un pulsante in fondo).
+- Esercente come riga con filetto, senza riquadro; categorie come icone piatte, riempita solo quella selezionata.
+- Conto e data affiancati sotto l'importo (3:2, perché il conto mostra le ultime cifre della carta).
+- Tastierino senza riquadri: 1–9, virgola, 0, ⌫. Il tocco dà un riscontro di sfondo.
+- "Registra" in fondo, nella zona del pollice. Sta tutto in 664 px di altezza (iPhone 13 con barre di Safari): fondo del pulsante a 648 px.
+
+**Funzioni e informazioni**: nessuna rimossa. Cambiano solo posizione o livello (dettagli espandibili). Le aree di tocco restano almeno 44 px.
+
+**Effetto collaterale da valutare**: con più spazio tra le sezioni, "Da verificare" scende sotto la piega sulla Home a 664 px; prima se ne vedeva la prima riga.
 
 ## Dati
 
