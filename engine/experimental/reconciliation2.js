@@ -15,8 +15,12 @@
 // - command ids derive from the key: calling again with the same arguments resumes after the last committed step;
 // - if someone else wrote in between, the flow stops with RECONCILIATION_INTERRUPTED (completed and pending steps)
 //   instead of reconciling against a book it has not shown to the user.
-import { reconciliationToken } from '../accounts/commands.js'
+import { planAccounts, reconciliationToken } from '../accounts/commands.js'
+import { ACCOUNT_STORE_NAMES } from '../accounts/schema.js'
+import { civilDate, clockIn } from '../domain/calendar.js'
 import { integer, requireThat } from '../domain/money.js'
+import { BOOK_STORES } from '../persistence/schema.js'
+import { canonical } from '../application/canonical.js'
 
 export const SUSPENSE = Object.freeze({ id: 'suspense-unexplained', class: 'equity', label: 'Differenze da classificare' })
 export const CHOICES = Object.freeze(['opening', 'missing-expense', 'missing-income', 'unexplained'])
@@ -59,9 +63,35 @@ export async function explainDifference({ engine }, observation) {
     candidates: preview.evidence.candidates, options }
 }
 
+// Dry run (Codex review of bcd9881): the engine's own planner validates a command against the current book in a
+// READ-ONLY transaction. Nothing is written; every rule the real dispatch would apply (civil date, account open on that
+// date, category, amounts, closed periods) fails here, before the first commit of a plan.
+async function dryRun(ctx, command) {
+  const stores = [...new Set(['control', 'books', ...BOOK_STORES, ...ACCOUNT_STORE_NAMES])]
+  await ctx.port.transaction(stores, 'readonly', async tx => {
+    const control = await tx.get('control', 'active')
+    requireThat(control?.activeBookId && !control.purge, 'NO_ACTIVE_BOOK')
+    const id = control.activeBookId
+    const book = await tx.get('books', id)
+    const strip = rows => rows.map(({ bookId, ...row }) => row)
+    await planAccounts(book.meta, command, (ctx.clock ?? clockIn(book.timezone))(), {
+      timezone: book.timezone,
+      getExtra: (store, key) => tx.get(store, [id, key]),
+      listExtra: async store => strip(await tx.list(store, [id])),
+      accountRows: accountId => tx.list('postings', [id, accountId], 'accountDate'),
+      getEvent: key => tx.get('journal', [id, key], 'eventId'),
+      getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key])))).filter(Boolean).map(row => [row.id, row])),
+      getBalances: async keys => new Map(await Promise.all(keys.map(async key => [key, integer((await tx.get('balances', [id, key]))?.minor ?? '0')]))),
+      getClaim: async (type, key) => (await tx.get('claims', [id, type, key]))?.value,
+      listEvents: () => tx.list('journal', [id])
+    }, true)
+  })
+}
+
 // Validates a missing movement before anything is written.
 async function checkMovement(port, { choice, date, categoryId, statementDate }) {
-  requireThat(typeof date === 'string' && date <= statementDate, 'MOVEMENT_AFTER_STATEMENT')
+  civilDate(date) // an impossible civil date (2026-02-30) is refused before any write
+  requireThat(date <= statementDate, 'MOVEMENT_AFTER_STATEMENT')
   await read(port, async ({ tx, bookId, book }) => {
     const category = typeof categoryId === 'string' ? await tx.get('accounts', [bookId, categoryId]) : null
     requireThat(category && category.class === (choice === 'missing-expense' ? 'expense' : 'income') && !category.monetary, 'INVALID_CATEGORY')
@@ -74,7 +104,15 @@ async function checkMovement(port, { choice, date, categoryId, statementDate }) 
 async function execute({ engine, port }, plan, first) {
   const status = await read(port, async ({ tx, bookId, book }) => {
     const done = []
-    for (const step of plan) if (await tx.get('claims', [bookId, 'command', step.id]) !== undefined) done.push(step.id)
+    for (const step of plan) {
+      const claim = await tx.get('claims', [bookId, 'command', step.id])
+      if (claim === undefined) continue
+      // The key is bound to the payload (Codex review of bcd9881): a stored step whose command differs from the one
+      // planned now (another amount, date or category under the same key) is a different request, never a success.
+      const stored = (await tx.get('audit', [bookId, claim.value]))?.command
+      if (!stored || !step.matches(stored)) fail('RECONCILIATION_KEY_REUSED', { step: step.id })
+      done.push(step.id)
+    }
     const last = book.meta.entries ? (await tx.get('audit', [bookId, book.meta.entries]))?.command.id : null
     return { done, last }
   })
@@ -116,19 +154,31 @@ export async function resolveDifference(ctx, { key, preview: shown, choice, date
     remainder = delta < 0n ? delta + part : delta - part
     const movement = { type: choice === 'missing-expense' ? 'expense' : 'income', date, minor: part.toString(),
       accountId: observation.accountId, categoryId, reason: reason || 'Rilevata in verifica saldo' }
-    plan.push({ id: key + ':movement', run: context => ctx.engine.dispatch({ id: key + ':movement', action: 'money.record', movement }, context) })
+    plan.push(await commandStep(ctx, { id: key + ':movement', action: 'money.record', movement }))
   }
   const target = remainder === 0n ? null : choice === 'opening' ? equityId : SUSPENSE.id
   plan.push(reconcileStep(ctx, key, observation, plan.length === 0 ? shown.preview : null, remainder, target,
     remainder === 0n ? reason : choice === 'opening' ? reason || 'Correzione del saldo iniziale' : 'Differenza da classificare'))
-  return finish(ctx, key, await execute(ctx, plan, expected), remainder)
+  await execute(ctx, plan, expected)
+  return finish(ctx, key)
+}
+
+// A plan step for a fixed command: validated now by a dry run, bound to its exact payload when found already stored.
+async function commandStep(ctx, command) {
+  const stored = await read(ctx.port, async ({ tx, bookId }) => await tx.get('claims', [bookId, 'command', command.id]) !== undefined)
+  if (!stored) await dryRun(ctx, command) // a step already committed is checked against its payload in execute()
+  return { id: command.id, matches: stored => canonical(stored) === canonical(command), run: context => ctx.engine.dispatch(command, context) }
 }
 
 // The verification step. When it follows a movement of the same plan, the evidence is read again and must show
-// exactly the planned remainder; otherwise the shown preview is used as is.
+// exactly the planned remainder; otherwise the shown preview is used as is. Its payload depends on the evidence read
+// at run time, so a stored step is matched on what the key promised: observation, decision, target and amount.
 function reconcileStep(ctx, key, observation, shownPreview, remainder, target, reason) {
   const id = key + ':reconcile'
-  return { id, run: async expected => {
+  const decision = remainder === 0n ? 'matched' : 'adjusted'
+  return { id, matches: stored => stored.action === 'reconcile.record' && stored.decision === decision &&
+    stored.equityId === (target ?? 'equity') && canonical(stored.observation) === canonical(observation) &&
+    integer(stored.evidence.delta) === remainder, run: async expected => {
     const preview = shownPreview ?? await ctx.engine.previewReconciliation(observation)
     if (!shownPreview && (preview.expected.revision !== expected.revision || integer(preview.evidence.delta) !== remainder)) {
       fail('RECONCILIATION_INTERRUPTED', { completed: [], pending: [id] })
@@ -140,10 +190,12 @@ function reconcileStep(ctx, key, observation, shownPreview, remainder, target, r
   } }
 }
 
-async function finish({ engine }, key, outcome, remainder) {
+// The answer is read back from the durable row, never from the arguments of this call.
+async function finish({ engine }, key) {
   const row = (await engine.accountsView()).reconciliations.find(r => r.id === key + ':reconcile')
   requireThat(row, 'RECONCILIATION_INTERRUPTED')
-  return { reconciliationId: row.id, decision: row.decision, unexplained: row.decision === 'adjusted' ? remainder.toString() : '0' }
+  return { reconciliationId: row.id, decision: row.decision,
+    unexplained: row.decision === 'adjusted' ? integer(row.evidence.delta).toString() : '0' }
 }
 
 // Open suspense differences, each identified by its reconciliation (D24). Reads every suspense posting: no window.
@@ -190,17 +242,20 @@ export async function classifyUnexplained(ctx, { key, reconciliationId, choice, 
     await checkMovement(ctx.port, { choice, date, categoryId, statementDate: observation.date })
   }
   const remainder = choice === 'opening' ? delta : delta < 0n ? delta + part : delta - part
-  const plan = [{ id: undoId, run: context => ctx.engine.dispatch({ id: undoId, action: 'reconcile.reverse', reconciliationId: row.id,
-    date: row.effectiveDate, reason: 'Differenza classificata' }, context) }]
+  const undo = { id: undoId, action: 'reconcile.reverse', reconciliationId: row.id, date: row.effectiveDate, reason: 'Differenza classificata' }
+  // Once this plan has reversed the difference, the reversal is not validated again: it is matched to its payload.
+  const plan = [undone ? { id: undoId, matches: stored => canonical(stored) === canonical(undo), run: context => ctx.engine.dispatch(undo, context) }
+    : await commandStep(ctx, undo)]
   if (choice !== 'opening') {
     const movement = { type: choice === 'missing-expense' ? 'expense' : 'income', date, minor: part.toString(),
       accountId: observation.accountId, categoryId, reason: reason || 'Classificata da verifica saldo' }
-    plan.push({ id: key + ':movement', run: context => ctx.engine.dispatch({ id: key + ':movement', action: 'money.record', movement }, context) })
+    plan.push(await commandStep(ctx, { id: key + ':movement', action: 'money.record', movement }))
   }
   const target = remainder === 0n ? null : choice === 'opening' ? 'equity' : SUSPENSE.id
   plan.push(reconcileStep(ctx, key, observation, null, remainder, target,
     remainder === 0n ? reason : choice === 'opening' ? reason || 'Correzione del saldo iniziale' : 'Differenza da classificare'))
-  return finish(ctx, key, await execute(ctx, plan, first), remainder)
+  await execute(ctx, plan, first)
+  return finish(ctx, key)
 }
 
 // Month figures with explicit quality (D25). Recorded income and expenses stay visible with the open differences of the
