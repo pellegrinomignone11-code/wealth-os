@@ -1,6 +1,6 @@
 # Wealth OS · Design System Signature
 
-Stato: direzione estetica approvata dal Product Owner il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6).
+Stato: direzione estetica approvata dal Founder il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6), con le ultime due modifiche: navigazione solo icone e texture confinata all'angolo dell'intestazione.
 Questa approvazione è estetica: i workflow finanziari restano soggetti alle correzioni tecniche e alla revisione indipendente.
 
 Fonte di verità del codice: `prototypes/experience/src/ui/tokens.css` (token) e `components.css` (componenti).
@@ -85,7 +85,7 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 - Raggi: 16 px per riquadri e pulsanti larghi, 12 px per pillole, campi, tasti e categorie; 24 px per l'angolo superiore dei fogli.
 - Area di tocco minima 44 × 44 px (`--target`). Righe a due livelli: 64 px.
 - Movimento: 140 ms (riscontri), 220 ms (fogli, dettagli). Curva `cubic-bezier(.2,.7,.2,1)`. Rispetto di "riduci movimento".
-- Texture: onda dorata del repository solo in alto, mascherata. Opacità .62 in Home, .40 nei fogli. Mai come sfondo di contenuti.
+- Texture: onda dorata del repository. In Home è confinata all'angolo superiore destro dell'intestazione (64% della larghezza, 96 px di altezza), con sfumatura radiale verso il nero; finisce prima del grafico del patrimonio e non lo tocca. Nei fogli: solo in alto, opacità .40. Mai come sfondo di contenuti.
 
 ## 7. Componenti
 
@@ -111,7 +111,7 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 | Azione testuale | `.text-button` | Testo `--muted`, 44 px |
 | Foglio di scelta | `.picker` / `.option` | Pannello dal basso, righe con filetti: icona 20 · testo · spunta oro sulla scelta attiva |
 | Avviso | `.warning` | Testo `--warn` su fondo tenue, icona 20 |
-| Navigazione | `.signature-nav` | Barra approvata: Home, Conti, Nuovo, Patrimonio, Altro. Cinque colonne uguali, icone 24 sulla stessa riga, etichette sulla stessa linea di base; disco oro di 44 px dietro l'icona di "Nuovo" |
+| Navigazione | `.signature-nav` | Barra approvata: Home, Conti, Nuovo, Patrimonio, Altro. **Solo icone**, senza etichette visibili; i nomi restano per l'accessibilità (testo nascosto visivamente, `aria-label` su Nuovo). Cinque colonne uguali, aree di tocco 56 px, icone 24 centrate sulla stessa riga; disco oro di 44 px dietro l'icona di "Nuovo"; scheda attiva in oro |
 
 ## 8. Struttura delle schermate
 

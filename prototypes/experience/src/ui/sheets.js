@@ -6,7 +6,7 @@ import { CATEGORY_GLYPH, glyph } from './glyphs.js'
 // Five equal columns; every label on the same baseline; the central action differs only by its gold disc.
 export function nav(tab) {
   const item = (id, icon, label, extra = '') => `<button class="${extra} ${id === tab ? 'on' : ''}" ${id === 'new' ? 'data-action="quick" aria-label="Nuovo movimento"' : `data-tab="${id}"`} ${id === tab ? 'aria-current="page"' : ''}>
-    <span class="nav-icon">${glyph(icon, ICON_LARGE)}</span><span class="nav-label">${label}</span></button>`
+    <span class="nav-icon">${glyph(icon, ICON_LARGE)}</span><span class="nav-label visually-hidden">${label}</span></button>`
   return `<nav class="signature-nav">${item('home', 'home', 'Home')}${item('accounts', 'accounts', 'Conti')}${item('new', 'plus', 'Nuovo', 'new')}${item('wealth', 'wealth', 'Patrimonio')}${item('more', 'more', 'Altro')}</nav>`
 }
 
