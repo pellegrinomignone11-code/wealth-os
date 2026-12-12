@@ -7,7 +7,7 @@ Nessun dato personale utilizzato. Ambiente di verifica: Node 22.23.5 (la CI usa 
 
 ### Produzione — V4.2 Foundation Hardening
 - `main` @ `86e3f00`, package `4.2.0`. `pages-production` @ `b0b09f1` "Publish Wealth OS V4.2
-  production assets": i 39 asset pubblicati coincidono byte per byte con `main`.
+  production assets": i 37 asset pubblicati coincidono byte per byte con `main`.
 - PWA statica, localStorage con busta versionata, Web Locks, worker con fingerprint SHA-256.
 - `npm test`: **66/66 PASS** (verificato). Suite browser non rieseguita in questa analisi; la CI
   `verify` è verde su tutti i branch delle PR.
