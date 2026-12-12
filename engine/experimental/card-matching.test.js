@@ -19,7 +19,10 @@ async function book() {
   return e
 }
 const hold = (id, card, minor, expiresAt = '2026-06-09T10:00:00.000Z') => command(id, 'hold.create', { cardId: card, minor, expiresAt })
-const expense = (cardId, minor, extra = {}) => ({ cardId, minor, date, ...extra })
+// Expenses in these scenarios happen on the day the hold is recorded (fixture clock: 2026-06-02). Since the Codex review
+// of 67418aa an expense dated before the hold's day can never be its capture (test D9).
+const TODAY = '2026-06-02'
+const expense = (cardId, minor, extra = {}) => ({ cardId, minor, date: TODAY, ...extra })
 
 test('D1 fuel: one smaller capture on the same card is preselected, still to be confirmed by the user', async () => {
   const e = await book()
@@ -76,7 +79,7 @@ test('D5 liquidity: an unlinked capture is counted once; overdraft and card cred
   const naive = liquidityBreakdown(view)
   assert.equal(naive.booked, '8000')
   assert.equal(naive.availablePrudential, '6000', 'confirmed figure: the 20 € stay committed until the user confirms')
-  const duplicates = probableDuplicates(view, [{ id: 'fuel-paid', cardId: 'debit-a', minor: '2000', date, holdId: null, sequence: view.sequenceOf('fuel-paid') }], FIXED)
+  const duplicates = probableDuplicates(view, [{ id: 'fuel-paid', cardId: 'debit-a', minor: '2000', date: TODAY, holdId: null, sequence: view.sequenceOf('fuel-paid') }], FIXED)
   assert.deepEqual(duplicates.map(d => d.holdId), ['fuel'])
   const fixed = liquidityBreakdown(view, duplicates)
   assert.deepEqual(fixed, { booked: '8000', committed: '2000', committedLikelyPaid: '2000', availablePrudential: '6000',
@@ -108,11 +111,34 @@ test('D8 D28: two identical purchases, same card and day, stay independent; one 
   await send(e, hold('h1', 'debit-a', '2000'))
   for (const id of ['m1', 'm2']) await send(e, movement(id, 'expense', { cardId: 'debit-a', categoryId: 'expense', minor: '2000' }))
   const view = await holdEvidence(port, await e.accountsView())
-  const twin = ['m1', 'm2'].map(id => ({ id, cardId: 'debit-a', minor: '2000', date, holdId: null, sequence: view.sequenceOf(id) }))
+  const twin = ['m1', 'm2'].map(id => ({ id, cardId: 'debit-a', minor: '2000', date: TODAY, holdId: null, sequence: view.sequenceOf(id) }))
   const flagged = probableDuplicates(view, twin, FIXED)
   assert.deepEqual(flagged.map(f => [f.holdId, f.movementId, f.ambiguous]), [['h1', 'm1', true]], 'one hold, at most one movement; the tie is declared')
   const breakdown = liquidityBreakdown(view, flagged)
   assert.equal(breakdown.committed, '2000', 'nothing is released: the hold stays committed until the user confirms')
   assert.equal(breakdown.committedLikelyPaid, '2000')
   assert.equal(breakdown.availableEstimated, breakdown.availablePrudential, 'an ambiguous pairing never moves the estimate')
+})
+
+test('D9 Codex 67418aa: recording order and effective date are two conditions; incomplete evidence never estimates', async () => {
+  const e = await book()
+  await send(e, command('terms', 'account.terms', { accountId: 'bank', terms: { access: 'available', overdraftMinor: '0' } }))
+  await send(e, hold('fuel', 'debit-a', '500'))
+  // Recorded AFTER the hold, but dated before the hold's day (Codex used 2020 against 2026): it cannot be its capture.
+  await send(e, movement('old', 'expense', { cardId: 'debit-a', categoryId: 'expense', minor: '500', date: '2026-06-01' }))
+  const view = await holdEvidence(port, await e.accountsView())
+  assert.equal(view.holds[0].createdOn, TODAY, 'the hold day comes from the audit clock, no format change')
+  const old = { id: 'old', cardId: 'debit-a', minor: '500', date: '2026-06-01', holdId: null, sequence: view.sequenceOf('old') }
+  assert.equal(suggestHoldMatches(view, old, FIXED).candidates.length, 0)
+  assert.deepEqual(probableDuplicates(view, [old], FIXED), [])
+  const base = liquidityBreakdown(view)
+  assert.equal(liquidityBreakdown(view, probableDuplicates(view, [old], FIXED)).availableEstimated, base.availableEstimated, 'the estimate does not grow by 5 €')
+  // Only one of the two conditions known: a candidate to confirm, never preselected, never in the estimate.
+  const noDate = { id: 'x', cardId: 'debit-a', minor: '500', holdId: null, sequence: view.nextSequence }
+  const s = suggestHoldMatches(view, noDate, FIXED)
+  assert.equal(s.candidates.length, 1); assert.equal(s.preselect, null); assert.equal(s.candidates[0].needsConfirmation, true)
+  assert.ok(s.candidates[0].reasons.includes('evidenza temporale incompleta: serve conferma'))
+  assert.deepEqual(probableDuplicates(view, [noDate], FIXED), [])
+  // Both known and both after: preselected as before.
+  assert.equal(suggestHoldMatches(view, { ...noDate, date: TODAY }, FIXED).preselect, 'fuel')
 })

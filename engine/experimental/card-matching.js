@@ -25,26 +25,32 @@ const live = hold => ['open', 'partial'].includes(hold.state)
 const expiredAt = (hold, now) => hold.expiresAt <= now // engine: pending() is zero from expiresAt on
 
 // Read-only evidence the engine already stores, without any format change: the audit sequence of each hold.create and
-// of each recorded command. A purchase recorded before its hold existed cannot be that hold's capture.
-// (D34 approves storing the creation date; until its contract is approved, the audit sequence is the evidence.)
+// of each recorded command, and the book's civil date at which the hold was recorded (audit clock.today).
+// A purchase recorded before its hold existed, or dated before the day the hold was created, cannot be its capture.
+// (D34 approves storing the creation date; until its contract is approved, the audit entry is the evidence.)
 export async function holdEvidence(port, view) {
   const bookId = view.control.activeBookId
   const audit = await port.transaction(['audit'], 'readonly', tx => tx.list('audit', [bookId]))
   const sequence = new Map(audit.map(entry => [entry.command.id, entry.sequence]))
-  return { ...view, holds: view.holds.map(hold => ({ ...hold, createdSequence: sequence.get(hold.id) ?? null })),
+  const day = new Map(audit.map(entry => [entry.command.id, entry.clock?.today ?? null]))
+  return { ...view, holds: view.holds.map(hold => ({ ...hold, createdSequence: sequence.get(hold.id) ?? null,
+    createdOn: hold.createdOn ?? day.get(hold.id) ?? null })),
     sequenceOf: commandId => sequence.get(commandId),
     // An expense being entered now (Quick Entry) follows every recorded command.
     nextSequence: audit.length + 1 }
 }
 
-// Temporal evidence: 'after' when the expense provably follows the hold, 'before' when it provably precedes it,
-// 'unknown' otherwise. Dates are used only when both are known.
+// Temporal evidence (Codex review of 67418aa): recording order and effective date are TWO conditions.
+//   'before'     — either one proves the expense precedes the hold (recorded earlier, or dated before the hold's day);
+//   'after'      — both are known and both say the expense follows the hold;
+//   'incomplete' — nothing contradicts the pairing, but one of the two is missing: never preselected, never estimated.
+const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
 function chronology(hold, movement) {
-  if (Number.isSafeInteger(hold.createdSequence) && Number.isSafeInteger(movement.sequence)) {
-    return movement.sequence > hold.createdSequence ? 'after' : 'before'
-  }
-  if (hold.createdOn && movement.date) return movement.date >= hold.createdOn ? 'after' : 'before'
-  return 'unknown'
+  const sequences = Number.isSafeInteger(hold.createdSequence) && Number.isSafeInteger(movement.sequence)
+  const dates = isDate(hold.createdOn) && isDate(movement.date)
+  if (sequences && movement.sequence <= hold.createdSequence) return 'before'
+  if (dates && movement.date < hold.createdOn) return 'before'
+  return sequences && dates ? 'after' : 'incomplete'
 }
 
 // movement: { cardId, minor, date (YYYY-MM-DD), sequence?, merchant? }; view from accountsView() (+ holdEvidence).
@@ -72,13 +78,13 @@ export function suggestHoldMatches({ holds, cards }, movement, now) {
       score += 15; capture = 'excess'; reasons.push('importo superiore entro il 20%: serve conferma')
     } else continue
     if (expired) { score -= 15; reasons.push('preautorizzazione scaduta: serve conferma') }
-    if (when === 'unknown') reasons.push('ordine temporale non verificabile: serve conferma')
+    if (when === 'incomplete') reasons.push('evidenza temporale incompleta: serve conferma')
     else reasons.push('registrata dopo la preautorizzazione')
     if (movement.merchant && hold.merchant && movement.merchant.toLowerCase() === hold.merchant.toLowerCase()) {
       score += 10; reasons.push('stesso esercente')
     }
     candidates.push({ holdId: hold.id, score, capture, remaining: remaining.toString(), reasons,
-      needsConfirmation: capture === 'excess' || expired || when === 'unknown' })
+      needsConfirmation: capture === 'excess' || expired || when === 'incomplete' })
   }
   candidates.sort((a, b) => b.score - a.score || (a.holdId < b.holdId ? -1 : 1))
   const top = candidates.slice(0, RULES.maxCandidates)
