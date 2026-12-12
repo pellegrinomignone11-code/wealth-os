@@ -35,6 +35,22 @@ Integrazione: **NO-GO confermato** fino alla nuova revisione indipendente. Ogni 
 | F6 — contratto dei decoder legacy | Sezione "Decoder legacy" qui sotto | revisione documentale |
 | F7 — risorse | Riconoscimento del formato per prefisso limitato, senza parse; una sola serializzazione in decodifica; chiusure verificate con un indice per mese in un unico passaggio | `F7`, `benchmark.mjs` |
 
+## Seconda revisione Codex (commit `5414ab6`), numerazione del revisore
+
+Regressioni in `engine/compat/review2.test.js`. Stato da riverificare da Codex sul commit corrente.
+
+| Finding | Correzione | Test | Prima della correzione |
+|---|---|---|---|
+| R2-F1 timezone accettata, vista Conti bloccata | Controllo `Intl` di `93b8135`; ogni zona accettata deve lasciare leggibili `accountsView` e `query` dopo l'attivazione | `R2-F1` | già PASS su `93b8135` |
+| R2-F2 claim card-event mancante su una cattura | Insieme completo dei claim di `93b8135`; ora provato rimuovendo **ogni** claim singolarmente | `R2-F2` | già PASS su `93b8135` |
+| R2-F3 mese chiuso omesso | Chiusure derivate dall'audit (`93b8135`); provato per ogni mese chiuso | `R2-F3` | già PASS su `93b8135` |
+| R2-F4 provenienza V4.2 | Stessa regola del motore; provato confrontando i due percorsi con la stessa fonte divergente | `R2-F4` | già PASS su `93b8135` |
+| R2-F5 conferma non legata al contesto | `previewArchive` restituisce una conferma `SHA-256([checksum, contesto])`; `stageArchive` la richiede (`RESTORE_CONFIRMATION_MISMATCH`), come `stageRestore` | `R2-F5` | FAIL |
+| R2-F6 `formatVersion` 0 e proiezione sconosciuta | Versione intera ≥ 1 (`INCOMPATIBLE_BACKUP`); proiezioni esattamente quelle note e vuote per il dataset 1 (`ARCHIVE_UNKNOWN_PROJECTION`) | `R2-F6` | FAIL |
+| Residuo: export su schema nativo Phase 01 → `STORAGE_ERROR` | Perimetro esplicito: `exportArchive(port, { accounts: false })` per un database versione 1; su un libro dataset 2 → `ARCHIVE_SCHEMA_MISMATCH` | `R2 residual` | FAIL |
+
+Restano aperti: misure su IndexedDB reale e iPhone, quote, e la segnalazione "claim cercati linearmente" (posizione nel codice da precisare dal revisore). Le prove R2 usano l'adattatore in memoria; la riproduzione su Chromium nativo non è stata ripetuta.
+
 ## Problema, riprodotto
 
 Oggi `compileSnapshot` ricostruisce il libro rieseguendo ogni comando con il planner corrente, ed `exportBackup` verifica il libro con lo stesso replay. Il test `A2` di `engine/compat/compat.test.js` applica due modifiche plausibili a una copia del motore:

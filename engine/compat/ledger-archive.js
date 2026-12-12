@@ -25,15 +25,19 @@ const byClaim = rows => [...rows].sort((a, b) => {
 })
 
 // Reads the active (or named) book straight from storage. No planner is involved.
-export async function exportArchive(port, { bookId, producer = 'prototype', digest = sha256 } = {}) {
-  const payload = await port.transaction([...CORE_STORES, ...ACCOUNT_STORE_NAMES], 'readonly', async tx => {
+// Review 2 residual: a Phase 01 database (IndexedDB version 1) has no account stores. Pass accounts: false for it;
+// the archive then carries empty projections, exactly what a dataset 1 book holds.
+export async function exportArchive(port, { bookId, producer = 'prototype', digest = sha256, accounts = true } = {}) {
+  const projectionStores = accounts ? ACCOUNT_STORE_NAMES : []
+  const payload = await port.transaction([...CORE_STORES, ...projectionStores], 'readonly', async tx => {
     const control = await tx.get('control', 'active')
     const id = bookId ?? control?.activeBookId
     requireThat(id && !control?.purge, 'NO_ACTIVE_BOOK')
     const book = await tx.get('books', id)
     requireThat(book && book.status !== 'candidate', 'BOOK_NOT_AVAILABLE')
     const extras = {}
-    for (const store of ACCOUNT_STORE_NAMES) extras[store] = byId(strip(await tx.list(store, [id])))
+    for (const store of ACCOUNT_STORE_NAMES) extras[store] = projectionStores.includes(store) ? byId(strip(await tx.list(store, [id]))) : []
+    requireThat(accounts || (book.datasetVersion ?? 1) === 1, 'ARCHIVE_SCHEMA_MISMATCH')
     return {
       datasetVersion: book.datasetVersion ?? 1, lineageId: book.lineageId, timezone: book.timezone, producer,
       meta: book.meta, accounts: byId(strip(await tx.list('accounts', [id]))),
@@ -77,7 +81,9 @@ export async function decodeArchive(raw, digest = sha256) {
   let envelope
   try { envelope = JSON.parse(raw) } catch { requireThat(false, 'INVALID_JSON') }
   requireThat(envelope && envelope.format === ARCHIVE_FORMAT && envelope.algorithm === 'SHA-256', 'INCOMPATIBLE_BACKUP')
-  requireThat(Number.isSafeInteger(envelope.formatVersion) && envelope.formatVersion <= ARCHIVE_VERSION, 'BACKUP_FROM_NEWER_RELEASE')
+  // Review 2 F6: version 0, negative or fractional versions were accepted. Only 1..ARCHIVE_VERSION exist.
+  requireThat(Number.isSafeInteger(envelope.formatVersion) && envelope.formatVersion >= 1, 'INCOMPATIBLE_BACKUP')
+  requireThat(envelope.formatVersion <= ARCHIVE_VERSION, 'BACKUP_FROM_NEWER_RELEASE')
   // One serialization only: in canonical form the payload is the tail of the envelope ("payload" sorts last).
   const text = raw.trim()
   const head = canonical({ ...envelope, payload: null })
@@ -93,19 +99,37 @@ export async function decodeArchive(raw, digest = sha256) {
   requireThat(KNOWN_DATASETS.includes(payload.datasetVersion), 'BACKUP_FROM_NEWER_RELEASE')
   requireThat(validTimezone(payload.timezone), 'INVALID_TIMEZONE')
   requireThat(typeof payload.lineageId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/.test(payload.lineageId), 'INVALID_RECORD')
+  // Review 2 F6: a projection this release cannot store would be dropped silently at the next export.
+  // The archive must name exactly the known projections; a dataset 1 book has none of their rows.
+  const extras = payload.extras
+  requireThat(extras && typeof extras === 'object' && !Array.isArray(extras) &&
+    canonical(Object.keys(extras).sort()) === canonical([...ACCOUNT_STORE_NAMES].sort()), 'ARCHIVE_UNKNOWN_PROJECTION')
+  requireThat(payload.datasetVersion !== 1 || ACCOUNT_STORE_NAMES.every(store => Array.isArray(extras[store]) && !extras[store].length),
+    'ARCHIVE_UNKNOWN_PROJECTION')
   const { balances, rows, totals } = verifyLedger(payload)
   requireThat(canonical(totals) === canonical(payload.totals), 'ARCHIVE_TOTALS_MISMATCH')
   return { payload, checksum: envelope.checksum, balances, rows, totals }
 }
 
+// Preview bound to the active context, as the engine's previewRestore: the user confirms what is shown, and staging
+// accepts only that confirmation (review 2 F5). The context is copied before the first await.
+export async function previewArchive(port, raw, expected, { digest = sha256 } = {}) {
+  const context = Object.freeze({ generation: expected?.generation, activeBookId: expected?.activeBookId, revision: expected?.revision })
+  const { checksum, totals, payload } = await decodeArchive(raw, digest)
+  return { checksum, expected: context, totals, counts: { accounts: payload.accounts.length, events: payload.events.length },
+    confirmation: await digest(canonical([checksum, context])) }
+}
+
 // Stages an archive as an inactive candidate book. It writes the same rows and the same book record as the
 // engine's own staging, so that engine.activate() and every later dispatch work unchanged.
 // In the integration this would be a single `stageCompiled` entry point of the engine, not a copy.
-export async function stageArchive(port, { bookId, raw, expected, digest = sha256, legacyReader = null }) {
+export async function stageArchive(port, { bookId, raw, expected, confirmation, digest = sha256, legacyReader = null }) {
   // F5 — the compare-and-swap guard is captured BEFORE any await: a caller object mutated during the digest
   // cannot rebase the request onto a newer revision.
   const guard = Object.freeze({ generation: expected?.generation, activeBookId: expected?.activeBookId, revision: expected?.revision })
   const { payload, checksum, balances, rows } = await decodeArchive(raw, digest)
+  // Review 2 F5: the confirmation binds this file to the context the user saw in the preview.
+  requireThat(typeof confirmation === 'string' && await digest(canonical([checksum, guard])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
   const stores = [...CORE_STORES, ...ACCOUNT_STORE_NAMES]
   return port.transaction(stores, 'readwrite', async tx => {
     // An origin that never stored a book has no control row yet: the engine reads its initial values.
