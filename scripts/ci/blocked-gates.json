@@ -1,0 +1,8 @@
+[
+  { "id": "T24", "gate": "Safari iPhone e modalità standalone: installazione, persistenza, offline, tastiera", "reason": "Richiede iPhone fisico; WebKit non disponibile nei runner", "evidence": "docs/v5/IPHONE-QA.md" },
+  { "id": "T31", "gate": "Saturazione fisica della quota IndexedDB", "reason": "Chromium ignora l'override della quota; prova opt-in WEALTH_REAL_QUOTA=1 (SKIP nella suite IndexedDB)", "evidence": "docs/v5/TEST-MATRIX.md" },
+  { "id": "T42", "gate": "Prestazioni p50/p95 e ripresa su iPhone approvato con dataset grandi", "reason": "Richiede iPhone fisico", "evidence": "docs/v5/PERFORMANCE.md" },
+  { "id": "QA01–QA18", "gate": "Checklist V5 Core QA RC2 su iPhone", "reason": "Attestazione del PO su dispositivo", "evidence": "docs/v5/QA-IPHONE-CHECKLIST.md" },
+  { "id": "PHASE02-HW", "gate": "Phase 02 Accounts QA: VoiceOver, tastiera, quota fisica, spegnimento", "reason": "Attestazione del PO su dispositivo", "evidence": "docs/v5/PHASE02-ACCOUNTS.md" },
+  { "id": "SIGNATURE-HW", "gate": "Leggibilità dei pesi Manrope leggeri e resa delle texture su Safari", "reason": "Richiede iPhone fisico", "evidence": "docs/v5/SIGNATURE-COLLECTION.md" }
+]

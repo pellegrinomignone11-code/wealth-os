@@ -12,7 +12,7 @@ import { decodeBackup } from '../application/snapshot.js'
 import { canonical } from '../application/canonical.js'
 import { memoryStore } from '../persistence/memory.js'
 import { clock as accountsClock, movement } from '../accounts/fixtures.js'
-import { decodeArchive, exportArchive, exportLegacyIfLossless, stageArchive } from './ledger-archive.js'
+import { decodeArchive, exportArchive, exportLegacyIfLossless, previewArchive, stageArchive } from './ledger-archive.js'
 import { sha256 } from '../application/canonical.js'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -47,10 +47,12 @@ async function restoreLegacy(engineFactory, raw, bookId, port = memoryStore()) {
   await e.activate(bookId, p.expected, staged.checksum)
   return { e, port }
 }
+// The archive path is preview → confirmation → stage, as the engine's restore (review 2 F5).
+const confirm = async (raw, expected) => (await previewArchive(null, raw, expected)).confirmation
 async function restoreArchive(engineFactory, raw, bookId, port = memoryStore()) {
   const e = engineFactory(port, { accountsEnabled: true, clock: accountsClock })
   const expected = await e.context()
-  const staged = await stageArchive(port, { bookId, raw, expected })
+  const staged = await stageArchive(port, { bookId, raw, expected, confirmation: await confirm(raw, expected) })
   await e.activate(bookId, expected, staged.checksum)
   return { e, port }
 }
@@ -204,15 +206,16 @@ test('A10 interrupted restore: a failure in the middle of staging leaves no cand
   const port = memoryStore({ beforeOperation: ({ action }) => { if (action === 'add' && ++writes === 400) throw Object.assign(new Error('ABORTED'), { code: 'ABORTED' }) } })
   const e = createEngine(port, { accountsEnabled: true, clock: accountsClock })
   const expected = await e.context()
-  const first = await stageArchive(port, { bookId: 'first', raw, expected })
+  const first = await stageArchive(port, { bookId: 'first', raw, expected, confirmation: await confirm(raw, expected) })
   await e.activate('first', expected, first.checksum)
   const before = { query: await e.query(), catalog: await e.catalog() }
-  await assert.rejects(stageArchive(port, { bookId: 'second', raw, expected: await e.context() }), { code: 'ABORTED' })
+  const second = await e.context()
+  await assert.rejects(stageArchive(port, { bookId: 'second', raw, expected: second, confirmation: await confirm(raw, second) }), { code: 'ABORTED' })
   assert.deepEqual(await e.query(), before.query)
   assert.deepEqual(await e.catalog(), before.catalog)
   // The same file can then be staged again from a clean state.
   writes = -1e9
-  const retry = await stageArchive(port, { bookId: 'second', raw, expected: await e.context() })
+  const retry = await stageArchive(port, { bookId: 'second', raw, expected: second, confirmation: await confirm(raw, second) })
   assert.equal(retry.checksum, first.checksum)
 })
 
@@ -264,9 +267,10 @@ test('F4 V4.2 provenance: a divergent local V4.2 source blocks archive staging, 
   const fresh = () => ({ generation: 1, activeBookId: null, revision: 0 })
   const changed = source.findIndex(([, value]) => value !== null)
   const divergent = () => source.map(([key, value], i) => [key, i === changed ? value + ' ' : value])
-  await assert.rejects(stageArchive(memoryStore(), { bookId: 'x', raw, expected: fresh(), legacyReader: divergent }), { code: 'LEGACY_DIVERGED' })
+  const confirmation = await confirm(raw, fresh())
+  await assert.rejects(stageArchive(memoryStore(), { bookId: 'x', raw, expected: fresh(), confirmation, legacyReader: divergent }), { code: 'LEGACY_DIVERGED' })
   const port = memoryStore()
-  await stageArchive(port, { bookId: 'x', raw, expected: fresh(), legacyReader: () => source })
+  await stageArchive(port, { bookId: 'x', raw, expected: fresh(), confirmation, legacyReader: () => source })
   const book = await port.transaction(['books'], 'readonly', tx => tx.get('books', 'x'))
   assert.equal(book.guardLegacy, true, 'the activated book keeps guarding the V4.2 source')
 })
@@ -275,12 +279,13 @@ test('F5 compare-and-swap: a context object mutated during the digest cannot reb
   const { raw, port } = await archiveOf(accountsFile())
   const e = createEngine(port, { accountsEnabled: true, clock: accountsClock })
   const expected = { ...await e.context() }
+  const confirmation = await confirm(raw, expected)
   const digest = async text => {
     await e.dispatch(movement('during-digest', 'expense', { accountId: 'bank', categoryId: 'expense', minor: '1' }), await e.context())
     Object.assign(expected, await e.context())
     return sha256(text)
   }
-  await assert.rejects(stageArchive(port, { bookId: 'rebased', raw, expected, digest }), { code: 'STALE_CONTEXT' })
+  await assert.rejects(stageArchive(port, { bookId: 'rebased', raw, expected, confirmation, digest }), { code: 'STALE_CONTEXT' })
 })
 
 test('F7 resources: routing sniffs a bounded prefix and never parses', async () => {
