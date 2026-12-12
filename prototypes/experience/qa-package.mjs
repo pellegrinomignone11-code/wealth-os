@@ -5,6 +5,7 @@
 // Synthetic data only; the book lives in this origin's localStorage (key wealth-os-experience-v1), never in production.
 import { execFileSync, execSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,10 +15,15 @@ const here = dirname(fileURLToPath(import.meta.url))
 const output = process.argv[2]
 if (!output) throw new Error('usage: node prototypes/experience/qa-package.mjs OUTPUT.zip')
 const SCOPE = 'wealth-os/experience-qa'
-const commit = execSync('git rev-parse --short HEAD', { cwd: here }).toString().trim()
-const dirty = execSync('git status --porcelain -- .', { cwd: here }).toString().trim() !== ''
+const git = args => execSync('git ' + args, { cwd: here }).toString().trim()
+const commitFull = git('rev-parse HEAD')
+const commit = commitFull.slice(0, 7)
+// --release: the definitive package must come from a clean tree, so that it corresponds exactly to the commit.
+const dirty = git('status --porcelain --untracked-files=no -- ' + JSON.stringify(git('rev-parse --show-toplevel'))) !== ''
+if (process.argv.includes('--release') && dirty) throw new Error('--release: the working tree has changes; commit them first')
 const version = commit + (dirty ? '-modificato' : '')
-const built = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+// Reproducible: the build time is the commit time, so the same commit always yields the same files.
+const built = git('show -s --format=%cI HEAD').replace('T', ' ').slice(0, 16) + ' (commit)'
 
 const stage = mkdtempSync(join(tmpdir(), 'experience-qa-'))
 const dir = join(stage, SCOPE)
@@ -133,7 +139,14 @@ html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" 
 writeFileSync(join(dir, 'index.html'), html)
 writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>Wealth OS · Experience QA</title><a href="/${SCOPE}/">Apri Experience QA</a>`)
 
+// BUILD.json: exact commit and SHA-256 of every file, for the check between sources and artifact (verify-qa-package.mjs).
+const list = dir2 => readdirSync(dir2, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
+  .map(f => join(f.parentPath ?? f.path, f.name)).sort()
+const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+writeFileSync(join(stage, 'BUILD.json'), JSON.stringify({ commit: commitFull, version, built, clean: !dirty,
+  files: Object.fromEntries(list(stage).map(path => [path.slice(stage.length + 1), sha(path)])) }, null, 2) + '\n')
 rmSync(output, { force: true })
 execFileSync('zip', ['-qrX', output, '.'], { cwd: stage })
+writeFileSync(output + '.sha256', `${sha(output)}  ${output.split('/').pop()}\n`)
 rmSync(stage, { recursive: true, force: true })
-console.log(`${output} · build ${version} · ${built}`)
+console.log(`${output} · build ${version} · commit ${commitFull} · sha256 ${sha(output)}`)
