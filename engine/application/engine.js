@@ -16,6 +16,14 @@ const INITIAL = Object.freeze({ id: CONTROL, activeBookId: null, revision: 0, ge
 const READ = 'readonly'
 const WRITE = 'readwrite'
 
+// D36: a plan is a user operation, not a batch import.
+const PLAN_LIMIT = 16
+// D36 covers reconciliation: only the accounting commands a reconciliation workflow is made of.
+const PLAN_ACTIONS = new Set(['money.record', 'money.reverse', 'reconcile.record', 'reconcile.reverse'])
+// Binds a whole plan (including every reconcile.record field) to the context the user confirmed. Plain canonical
+// text, like reconciliationToken: no asynchronous digest inside an IndexedDB transaction.
+export const planToken = (expected, commands) => canonical(['plan', expected, commands])
+
 function bump(number) {
   requireThat(Number.isSafeInteger(number) && number < Number.MAX_SAFE_INTEGER, 'REVISION_LIMIT')
   return number + 1
@@ -65,6 +73,130 @@ export function createEngine(port, {
   clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false
 } = {}) {
   const run = (stores, mode, action) => port.transaction(stores, mode, action)
+
+  // ---- shared write path (dispatch and D36 plans) ----
+  const claimOf = async (tx, id, key) => (await tx.get('claims', [id, 'command', key]))?.value
+
+  // Opens the active book for a write: same generation, no purge, active book, legacy source unchanged.
+  async function openForWrite(tx, context) {
+    const control = await readControl(tx)
+    requireThat(sameGeneration(context, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
+    const id = control.activeBookId
+    const book = await tx.get('books', id)
+    requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
+    if (book.diverged) throw diagnostic('LEGACY_DIVERGED')
+    if (!await sourceMatches(tx, book, legacyReader)) {
+      const revision = bump(control.revision)
+      await tx.put('books', { ...book, diverged: true })
+      await tx.put('control', { ...control, revision })
+      return { divergence: true, revision }
+    }
+    return { control, id, book }
+  }
+
+  const readerFor = (tx, id) => ({
+    ...(accountsEnabled ? accountReader(tx, id) : {}),
+    getEvent: key => tx.get('journal', [id, key], 'eventId'),
+    getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key]))))
+      .filter(Boolean).map(row => [row.id, row])),
+    getBalances: async keys => new Map(await Promise.all(keys.map(async key =>
+      [key, integer((await tx.get('balances', [id, key]))?.minor ?? '0')]))),
+    getClaim: async (type, key) => (await tx.get('claims', [id, type, key]))?.value,
+    listEvents: () => tx.list('journal', [id])
+  })
+
+  // Plans one command against the book as the transaction sees it and writes every row it produces.
+  async function applyCommand(tx, id, book, command) {
+    const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
+      timezone: book.timezone, ...readerFor(tx, id)
+    }, true)
+    if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
+    await addRows(tx, 'journal', id, change.events)
+    await addRows(tx, 'postings', id, postingRows(change.events))
+    for (const [accountId, minor] of change.balances) {
+      await tx.put('balances', { bookId: id, accountId, minor: exactBalance(minor) })
+    }
+    for (const claim of change.claims) {
+      const row = { ...claim, bookId: id }
+      if (['posted', 'refund-total', 'reconciliation-head'].includes(row.type)) await tx.put('claims', row)
+      else await tx.add('claims', row)
+    }
+    for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
+    await tx.add('audit', { ...change.audit, bookId: id })
+    await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
+    return { book: { ...book, meta: change.next }, result: change.audit.result }
+  }
+
+  // D36 — validation of the whole plan before the transaction: 1..PLAN_LIMIT steps, distinct valid ids, reconciliation
+  // actions only, every reconcile.record complete when written.
+  function planInput(input, complete) {
+    requireThat(Array.isArray(input) && input.length > 0 && input.length <= PLAN_LIMIT, 'INVALID_PLAN')
+    const steps = copyJSON(input)
+    const ids = new Set()
+    for (const step of steps) {
+      requireThat(step && typeof step === 'object' && !Array.isArray(step) && PLAN_ACTIONS.has(step.action), 'INVALID_PLAN')
+      identifier(step.id)
+      requireThat(!ids.has(step.id), 'INVALID_PLAN')
+      ids.add(step.id)
+      if (complete && step.action === 'reconcile.record') requireThat(step.evidence !== undefined, 'INVALID_PLAN')
+    }
+    return steps
+  }
+
+  // A stored reconcile.record is compared without the evidence the plan asked the transaction to derive.
+  const withoutDerived = (step, stored) => {
+    if (step.action !== 'reconcile.record' || step.evidence !== undefined) return stored
+    const { evidence, ...rest } = stored
+    return rest
+  }
+
+  // Executes a plan inside the caller's transaction. Idempotency is decided on the whole plan before any check of
+  // context: all steps stored with the same payloads → stored results; none stored → CAS, token, then every step.
+  async function executePlan(tx, context, steps, { preview = false, token } = {}) {
+    const opened = await openForWrite(tx, context)
+    if (opened.divergence) return opened
+    const { control, id } = opened
+    let { book } = opened
+    const stored = []
+    for (const step of steps) {
+      const claimed = await claimOf(tx, id, step.id)
+      if (claimed === undefined) { stored.push(null); continue }
+      const existing = await tx.get('audit', [id, claimed])
+      requireThat(existing && canonical(withoutDerived(step, existing.command)) === canonical(step), 'COMMAND_PAYLOAD_MISMATCH')
+      stored.push(existing)
+    }
+    if (stored.every(Boolean)) {
+      // Every step id is bound to its payload: nothing is written, the durable results are returned.
+      const commands = stored.map(entry => entry.command)
+      return { retry: true, revision: control.revision, commands, results: stored.map(entry => ({ ...entry.result, retry: true })) }
+    }
+    if (stored.some(Boolean)) {
+      throw Object.assign(diagnostic('PLAN_PARTIALLY_APPLIED'), {
+        completed: steps.filter((_, i) => stored[i]).map(step => step.id),
+        pending: steps.filter((_, i) => !stored[i]).map(step => step.id)
+      })
+    }
+    compare(context, control)
+    requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+    if (!preview) requireThat(token === planToken(context, steps), 'INVALID_PLAN_TOKEN')
+    const commands = []
+    const results = []
+    let revision = control.revision
+    for (const step of steps) {
+      const command = preview && step.action === 'reconcile.record' && step.evidence === undefined
+        ? { ...step, evidence: await reconciliationEvidence(book.meta, step.observation, readerFor(tx, id), clock(book.timezone).today) }
+        : step
+      const applied = await applyCommand(tx, id, book, command)
+      book = applied.book
+      // One revision per command, exactly as sequential dispatch() calls would leave the control row.
+      revision = bump(revision)
+      commands.push(command)
+      results.push({ ...applied.result, revision, retry: false })
+    }
+    await tx.put('books', book)
+    await tx.put('control', { ...control, revision })
+    return { retry: false, revision, commands, results }
+  }
   const stores = accountsEnabled ? [...STORE_NAMES, ...ACCOUNT_STORE_NAMES] : STORE_NAMES
   const bookStores = accountsEnabled ? [...BOOK_STORES, ...ACCOUNT_STORE_NAMES] : BOOK_STORES
   async function readControl(tx) {
@@ -265,20 +397,10 @@ export function createEngine(port, {
       identifier(command.id)
       const context = copyJSON(expected)
       const result = await run(stores, WRITE, async tx => {
-        const control = await readControl(tx)
-        requireThat(sameGeneration(context, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
-        const id = control.activeBookId
-        const book = await tx.get('books', id)
-        requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
-        const getClaim = async (type, key) => (await tx.get('claims', [id, type, key]))?.value
-        if (book.diverged) throw diagnostic('LEGACY_DIVERGED')
-        if (!await sourceMatches(tx, book, legacyReader)) {
-          const revision = bump(control.revision)
-          await tx.put('books', { ...book, diverged: true })
-          await tx.put('control', { ...control, revision })
-          return { divergence: true, revision }
-        }
-        const claimed = await getClaim('command', command.id)
+        const opened = await openForWrite(tx, context)
+        if (opened.divergence) return opened
+        const { control, id, book } = opened
+        const claimed = await claimOf(tx, id, command.id)
         if (claimed !== undefined) {
           const existing = await tx.get('audit', [id, claimed])
           requireThat(existing && canonical(existing.command) === canonical(command), 'COMMAND_PAYLOAD_MISMATCH')
@@ -291,35 +413,56 @@ export function createEngine(port, {
             requireThat(token === reconciliationToken(context, command), 'INVALID_RECONCILIATION_TOKEN')
           }
         }
-        const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
-          timezone: book.timezone,
-          ...(accountsEnabled ? accountReader(tx, id) : {}),
-          getEvent: key => tx.get('journal', [id, key], 'eventId'),
-          getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key]))))
-            .filter(Boolean).map(row => [row.id, row])),
-          getBalances: async keys => new Map(await Promise.all(keys.map(async key =>
-            [key, integer((await tx.get('balances', [id, key]))?.minor ?? '0')]))),
-          getClaim, listEvents: () => tx.list('journal', [id])
-        }, true)
-        if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
-        await addRows(tx, 'journal', id, change.events)
-        await addRows(tx, 'postings', id, postingRows(change.events))
-        for (const [accountId, minor] of change.balances) {
-          await tx.put('balances', { bookId: id, accountId, minor: exactBalance(minor) })
-        }
-        for (const claim of change.claims) {
-          const row = { ...claim, bookId: id }
-          if (['posted', 'refund-total', 'reconciliation-head'].includes(row.type)) await tx.put('claims', row)
-          else await tx.add('claims', row)
-        }
-        for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
-        await tx.add('audit', { ...change.audit, bookId: id })
-        await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
+        const applied = await applyCommand(tx, id, book, command)
         const revision = bump(control.revision)
-        await tx.put('books', { ...book, meta: change.next })
+        await tx.put('books', applied.book)
         await tx.put('control', { ...control, revision })
-        return { ...change.audit.result, revision, retry: false }
+        return { ...applied.result, revision, retry: false }
       })
+      if (result.divergence) {
+        signal({ type: 'legacy-divergence', revision: result.revision })
+        throw diagnostic('LEGACY_DIVERGED')
+      }
+      if (!result.retry) signal({ type: 'commit', revision: result.revision })
+      return result
+    },
+    // D36 — Atomic Reconciliation. A plan is an ordered list of EXISTING commands written in ONE transaction: every
+    // step is planned against the writes of the previous steps, and any failure aborts the whole transaction, so no
+    // partial financial state can remain. The journal, audit, claims and backup log hold the same commands a sequence
+    // of dispatch() calls would hold: no new action, event type or stored field.
+    //
+    // previewPlan runs the plan in a write transaction that is always rolled back. A reconcile.record step without
+    // `evidence` receives the evidence of the book as the previous steps leave it. The returned commands are the exact
+    // payloads dispatchPlan will store, and `token` binds them to the context the user confirmed.
+    async previewPlan(input, expected) {
+      requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
+      const steps = planInput(input, false)
+      const context = copyJSON(expected)
+      const rollback = Symbol('preview')
+      let preview
+      try {
+        await run(stores, WRITE, async tx => {
+          preview = await executePlan(tx, context, steps, { preview: true })
+          if (!preview.retry && !preview.divergence) throw rollback // never commit a preview (a divergence flag is kept)
+          return null
+        })
+      } catch (error) {
+        if (error !== rollback) throw error
+      }
+      if (preview.divergence) {
+        signal({ type: 'legacy-divergence', revision: preview.revision })
+        throw diagnostic('LEGACY_DIVERGED')
+      }
+      return { ...preview, expected: context, token: planToken(context, preview.commands) }
+    },
+    // Writes a plan returned by previewPlan. The same plan again returns the stored results (retry: true); a step id
+    // already used with another payload is COMMAND_PAYLOAD_MISMATCH; a plan only partly present (steps written one by
+    // one before D36) is PLAN_PARTIALLY_APPLIED, never completed silently. Success is reported only after `complete`.
+    async dispatchPlan(input, expected, token) {
+      requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
+      const steps = planInput(input, true)
+      const context = copyJSON(expected)
+      const result = await run(stores, WRITE, tx => executePlan(tx, context, steps, { token }))
       if (result.divergence) {
         signal({ type: 'legacy-divergence', revision: result.revision })
         throw diagnostic('LEGACY_DIVERGED')
