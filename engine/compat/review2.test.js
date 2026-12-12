@@ -9,6 +9,7 @@ import { memoryStore } from '../persistence/memory.js'
 import { ACCOUNT_STORE_NAMES } from '../accounts/schema.js'
 import { clock as accountsClock, movement } from '../accounts/fixtures.js'
 import { decodeArchive, exportArchive, previewArchive, stageArchive } from './ledger-archive.js'
+import { legacyProvenance } from './ledger-archive.js'
 
 const corpus = new URL('./corpus/', import.meta.url)
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', corpus), 'utf8'))
@@ -94,6 +95,28 @@ test('R2-F4: with a divergent V4.2 source the archive path refuses exactly like 
   const expected = await createEngine(port, { accountsEnabled: true, clock: accountsClock }).context()
   const { confirmation } = await previewArchive(port, raw, expected)
   await assert.rejects(stageArchive(port, { bookId: 'a', raw, expected, confirmation, legacyReader: divergent }), { code: 'LEGACY_DIVERGED' })
+})
+
+test('R3-F4 (Codex review of face6d3): a migrated archive is never staged without verifying its source; no bypass', async () => {
+  const migrated = 'codex-phase01-migrazione.backup.json'
+  const { raw } = await archiveOf(migrated)
+  const source = JSON.parse(raw).payload.archive.source
+  const changed = source.findIndex(([, value]) => value !== null)
+  const divergent = () => source.map(([key, value], i) => [key, i === changed ? value + ' ' : value])
+  const port = memoryStore()
+  const engine = createEngine(port, { accountsEnabled: true, clock: accountsClock, legacyReader: divergent })
+  const expected = await engine.context()
+  const { confirmation } = await previewArchive(port, raw, expected)
+  // Omitting the reader was the bypass: it disarmed the guard and activation then reported compatible=true.
+  for (const legacyReader of [undefined, null, 'yes']) {
+    await assert.rejects(stageArchive(port, { bookId: 'a', raw, expected, confirmation, legacyReader }), { code: 'LEGACY_SOURCE_REQUIRED' })
+  }
+  await assert.rejects(stageArchive(port, { bookId: 'a', raw, expected, confirmation, legacyReader: () => { throw Object.assign(new Error('READ'), { code: 'READ' }) } }), { code: 'READ' })
+  await assert.rejects(stageArchive(port, { bookId: 'a', raw, expected, confirmation, legacyReader: divergent }), { code: 'LEGACY_DIVERGED' })
+  assert.equal((await engine.catalog()).books.length, 0, 'no candidate was written')
+  // Same source: guarded (the engine keeps checking it with its own reader after activation); no V4.2 data: nothing to guard.
+  assert.deepEqual(legacyProvenance(JSON.parse(raw).payload, () => source), { provenance: 'same-source', guard: true })
+  assert.deepEqual(legacyProvenance(JSON.parse(raw).payload, () => []), { provenance: 'origin-without-source', guard: false })
 })
 
 test('R2-F5: the confirmation binds the archive to the previewed context; a rebased or missing one is refused', async () => {
