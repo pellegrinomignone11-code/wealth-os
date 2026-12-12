@@ -18,14 +18,43 @@ async function book() {
 const observation = (minor = '7000', day = date) => ({ accountId: 'bank', date: day, minor, source: 'Estratto sintetico', kind: 'statement-eod' })
 const expense = (id, minor) => command(id, 'money.record', { movement: { type: 'expense', date, minor, accountId: 'bank', categoryId: 'expense' } })
 const totals = async engine => (await engine.query()).totals
-// Interrupts the workflow after its N-th own write, as a crash or a closed tab would.
-function crashAfter(engine, writes) {
-  let count = 0
-  return { ...engine, dispatch: async (...args) => {
-    if (count === writes) throw Object.assign(new Error('INTERRUPTED'), { code: 'INTERRUPTED' })
-    count++
-    return engine.dispatch(...args)
-  } }
+// D36 — interrupts the workflow INSIDE the transaction that writes the plan (the second write transaction of a
+// call; the first is the rolled-back previewPlan): the n-th put/add fails, as a crash, an abort or a full quota would.
+// Returns the port and a probe telling whether the fault fired.
+function faultInCommit(port, n) {
+  let transactions = 0
+  const probe = { fired: false }
+  return { probe, port: { ...port, transaction: (stores, mode, action) => {
+    if (mode !== 'readwrite') return port.transaction(stores, mode, action)
+    const index = ++transactions
+    let writes = 0
+    return port.transaction(stores, mode, tx => action({ ...tx,
+      put: async (...args) => { if (index === 2 && ++writes === n) { probe.fired = true; throw Object.assign(new Error('INTERRUPTED'), { code: 'INTERRUPTED' }) } return tx.put(...args) },
+      add: async (...args) => { if (index === 2 && ++writes === n) { probe.fired = true; throw Object.assign(new Error('INTERRUPTED'), { code: 'INTERRUPTED' }) } return tx.add(...args) }
+    }))
+  } } }
+}
+// The whole durable state a partial write could alter.
+const snapshotOf = async engine => ({ context: await engine.context(), totals: (await engine.query()).totals,
+  backup: await engine.exportBackup(), view: await engine.accountsView() })
+
+// Runs `call(ctx)` with a fault at every write of the plan's transaction in turn, until a run completes untouched.
+// Each failed run must leave the book exactly as it was; returns the number of writes the plan needed.
+async function everyStepFails(engine, port, call) {
+  for (let n = 1; ; n++) {
+    const before = await snapshotOf(engine)
+    const fault = faultInCommit(port, n)
+    const faulty = { engine: createEngine(fault.port, { accountsEnabled: true, clock }), port: fault.port }
+    let error
+    try { await call(faulty) } catch (caught) { error = caught }
+    if (!fault.probe.fired) {
+      assert.equal(error, undefined, 'a run without fault succeeds')
+      return n - 1
+    }
+    assert.equal(error?.code, 'INTERRUPTED', 'write ' + n)
+    assert.deepEqual(await snapshotOf(engine), before, 'write ' + n + ' failed: no partial state')
+    if (n > 200) throw new Error('runaway')
+  }
 }
 
 test('P1 CAS: a concurrent expense between preview and confirmation is never recorded twice', async () => {
@@ -57,44 +86,63 @@ test('P1 classification: an invalid category or a non-suspense reconciliation is
     { code: 'NOT_A_SUSPENSE_DIFFERENCE' })
 })
 
-test('P1 classification: interrupted after any step, the same call resumes and moves cash exactly once', async () => {
-  for (const writes of [1, 2]) {
-    const { engine, ctx } = await book()
-    const first = await resolveDifference(ctx, { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'unexplained' })
-    const args = { key: 'r2', reconciliationId: first.reconciliationId, choice: 'missing-expense', date, categoryId: 'expense' }
-    await assert.rejects(classifyUnexplained({ ...ctx, engine: crashAfter(engine, writes) }, args), { code: 'INTERRUPTED' })
-    const resumed = await classifyUnexplained(ctx, args)
-    assert.equal(resumed.decision, 'matched', 'after ' + writes)
-    const t = await totals(engine)
-    assert.equal(t.cash, '7000', 'after ' + writes); assert.equal(t.expenses, '3000', 'after ' + writes)
-    assert.deepEqual((await suspenseDifferences(ctx)).map(d => d.reconciliationId), [], 'nothing left to classify')
-  }
+test('P1 classification (D36): a failure at any write of the plan leaves no partial state; the same call then completes once', async () => {
+  const { engine, port, ctx } = await book()
+  const first = await resolveDifference(ctx, { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'unexplained' })
+  const args = { key: 'r2', reconciliationId: first.reconciliationId, choice: 'missing-expense', date, categoryId: 'expense' }
+  // reverse + expense + verification: every write of the single transaction is tried; the last run commits.
+  const writes = await everyStepFails(engine, port, faulty => classifyUnexplained(faulty, args))
+  assert.ok(writes >= 15, 'the plan writes all three commands in one transaction: ' + writes)
+  const resumed = await classifyUnexplained(ctx, args)
+  assert.equal(resumed.decision, 'matched')
+  const t = await totals(engine)
+  assert.equal(t.cash, '7000'); assert.equal(t.expenses, '3000')
+  assert.deepEqual((await suspenseDifferences(ctx)).map(d => d.reconciliationId), [], 'nothing left to classify')
 })
 
-test('P2 retry: interrupted between the expense and the verification, the same call completes the verification', async () => {
-  const { engine, ctx } = await book()
-  const shown = await explainDifference(ctx, observation())
+test('P2 retry (D36): a failure at any write between the expense and the verification never leaves the expense alone', async () => {
   for (const [amount, decision] of [[undefined, 'matched'], ['2000', 'adjusted']]) {
-    const { engine: e, ctx: c } = amount ? await book() : { engine, ctx }
-    const preview = amount ? await explainDifference(c, observation()) : shown
-    const args = { key: 'r1', preview, choice: 'missing-expense', date, categoryId: 'expense', amount }
-    await assert.rejects(resolveDifference({ ...c, engine: crashAfter(e, 1) }, args), { code: 'INTERRUPTED' })
-    const done = await resolveDifference(c, args)
+    const { engine, port, ctx } = await book()
+    const args = { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'missing-expense', date, categoryId: 'expense', amount }
+    await everyStepFails(engine, port, faulty => resolveDifference(faulty, args))
+    const done = await resolveDifference(ctx, args)
     assert.equal(done.decision, decision)
-    assert.equal((await totals(e)).cash, '7000', 'balance verified: ' + decision)
-    assert.equal((await e.accountsView()).reconciliations.length, 1, 'exactly one verification')
-    assert.deepEqual(await resolveDifference(c, args), done, 'a further retry returns the same outcome')
+    assert.equal((await totals(engine)).cash, '7000', 'balance verified: ' + decision)
+    assert.equal((await engine.accountsView()).reconciliations.length, 1, 'exactly one verification')
+    assert.deepEqual(await resolveDifference(ctx, args), done, 'a further retry returns the same outcome')
   }
 })
 
-test('P2 retry: a write by someone else during an interrupted workflow stops it instead of reconciling blindly', async () => {
-  const { engine, ctx } = await book()
+test('P2 retry (D36): after a failed plan, a write by someone else makes the shown preview stale; nothing is recorded', async () => {
+  const { engine, port, ctx } = await book()
   const args = { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'missing-expense', date, categoryId: 'expense' }
-  await assert.rejects(resolveDifference({ ...ctx, engine: crashAfter(engine, 1) }, args), { code: 'INTERRUPTED' })
+  const fault = faultInCommit(port, 3)
+  await assert.rejects(resolveDifference({ engine: createEngine(fault.port, { accountsEnabled: true, clock }), port: fault.port }, args), { code: 'INTERRUPTED' })
   await send(engine, expense('meanwhile', '100'))
-  await assert.rejects(resolveDifference(ctx, args), error => error.code === 'RECONCILIATION_INTERRUPTED' &&
-    error.completed.includes('r1:movement') && error.pending.includes('r1:reconcile'))
+  await assert.rejects(resolveDifference(ctx, args), { code: 'STALE_CONTEXT' })
   assert.equal((await engine.accountsView()).reconciliations.length, 0, 'the verification is left to a fresh preview')
+  assert.equal((await totals(engine)).expenses, '100', 'only the other write exists')
+})
+
+test('D36 compatibility: a book where a pre-D36 workflow wrote only its first step resumes atomically, or stops if someone wrote since', async () => {
+  for (const foreign of [false, true]) {
+    const { engine, ctx } = await book()
+    const args = { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'missing-expense', date, categoryId: 'expense' }
+    // The step the previous prototype committed alone, with the id and payload it used.
+    await send(engine, command('r1:movement', 'money.record', { movement: { type: 'expense', date, minor: '3000', accountId: 'bank',
+      categoryId: 'expense', reason: 'Rilevata in verifica saldo' } }))
+    if (foreign) {
+      await send(engine, expense('meanwhile', '100'))
+      await assert.rejects(resolveDifference(ctx, args), error => error.code === 'RECONCILIATION_INTERRUPTED' &&
+        error.completed.includes('r1:movement') && error.pending.includes('r1:reconcile'))
+      assert.equal((await engine.accountsView()).reconciliations.length, 0)
+      continue
+    }
+    const done = await resolveDifference(ctx, args)
+    assert.equal(done.decision, 'matched')
+    assert.equal((await totals(engine)).expenses, '3000', 'the stored expense is not recorded again')
+    assert.deepEqual(await resolveDifference(ctx, args), done)
+  }
 })
 
 test('P2 metrics: opposite differences never cancel; each stays identifiable; an unreadable history is an error, not zero', async () => {
