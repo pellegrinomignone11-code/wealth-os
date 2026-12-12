@@ -22,7 +22,8 @@ import { createEmptyBook } from './structure.js'
 
 // D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
-export const DATABASE = 'wealth-os-v5'
+export { DATABASE } from './database.js'
+import { DATABASE } from './database.js'
 // Build variant (app/build.mjs --qa): only QA builds prepare the synthetic demo book and carry the QA Center.
 export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
@@ -102,6 +103,10 @@ async function detectLegacy() {
 export const legacyNoticeDue = () => store.legacy.length > 0 && store.legacyAcknowledged !== store.legacy.join('|')
 export function acknowledgeLegacy() { store.legacyAcknowledged = store.legacy.join('|'); savePreferences() }
 const announce = () => { try { channel?.postMessage('commit') } catch { /* other tabs refresh on reopen */ } }
+// Every screen writes through the same engine (Quick Entry, Conti e Carte, reconciliation, restore): any commit marks the
+// ledger-derived index stale, and the next view rebuilds it before reading. One book, no per-screen copies.
+let stale = false
+export async function fresh() { if (stale) { stale = false; await rebuildIndex() } }
 
 // The demo book is prepared in memory and enters IndexedDB with ONE activation: an interrupted first opening never
 // leaves a partial book. Demo history keeps its synthetic recording times (engine clock during seeding only).
@@ -128,7 +133,7 @@ async function seedDurably(progress) {
 
 export async function boot(progress, { open = options => openAccountsIndexedDB(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
   store.port = await open({ name: DATABASE, onBlocked, onVersionChange })
-  store.engine = createEngine(store.port, { accountsEnabled: true, notify: message => { if (message.type === 'commit') announce() } })
+  store.engine = createEngine(store.port, { accountsEnabled: true, notify: message => { if (message.type === 'commit') { stale = true; announce() } } })
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
   store.legacy = await detectLegacy()
@@ -165,6 +170,7 @@ export async function netWorthSeries(days = 30) {
 }
 
 export async function homeData() {
+  await fresh()
   const t = now()
   const e = store.engine
   const [{ totals }, view, series] = await Promise.all([e.query(), e.accountsView(), netWorthSeries(30)])

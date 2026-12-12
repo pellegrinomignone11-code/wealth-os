@@ -7,6 +7,7 @@ import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
 import { differenceView, holdView, nav, placeholder, legacyView } from './ui/sheets.js'
 import { CATEGORIES, INCOME_CATEGORIES, INCOME_METHODS, METHODS } from './seed.js'
+import { mountAccounts } from './accounts/conti.js'
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
@@ -57,6 +58,20 @@ async function render() {
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
+  await data.fresh()
+  if (id !== renders) return
+  // Conti e Carte (Phase 02, approved) and backup/restore: same engine, same book, their own Shadow DOM.
+  if (ui.tab === 'accounts' || ui.tab === 'backup') {
+    app.innerHTML = '<div class="phase02-host"></div>' + nav(ui.tab === 'backup' ? 'more' : ui.tab)
+    await mountAccounts(app.firstElementChild, { engine: data.store.engine, route: ui.tab === 'backup' ? 'recovery' : 'accounts',
+      qa: data.QA_BUILD, navigate: next => {
+        if (next === 'entry' || next === 'expense' || next === 'income') { openQuick(next === 'income' ? 'income' : 'expense'); return render() }
+        ui.tab = next === 'wealth' ? 'wealth' : next === 'home' ? 'home' : 'more'
+        render()
+      } })
+    dispatchEvent(new Event('wealth:idle'))
+    return
+  }
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
@@ -64,9 +79,9 @@ async function render() {
   dispatchEvent(new Event('wealth:idle'))
 }
 
-function openQuick() {
+function openQuick(mode = 'expense') {
   ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now() }
-  setMode(ui.sheet, 'expense')
+  setMode(ui.sheet, mode)
 }
 // Spesa · Entrata: same sheet and command id; switching mode reloads suggestions and defaults for that kind.
 function setMode(s, mode) {
@@ -95,7 +110,8 @@ async function confirm(s) {
 }
 
 const actions = {
-  quick: openQuick,
+  quick: () => openQuick(),
+  backup: () => { ui.tab = 'backup' },
   close: () => { ui.sheet = null },
   'legacy-ok': () => { data.acknowledgeLegacy(); ui.sheet = null },
   'qa-center': () => { if (globalThis.WEALTH_QA_CENTER) ui.sheet = { kind: 'qa' } },

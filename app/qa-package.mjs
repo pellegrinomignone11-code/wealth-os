@@ -68,9 +68,8 @@ writeFileSync(join(dir, 'manifest.webmanifest'), JSON.stringify({
 
 // F002-3: canonical URLs only. index.html is never precached: Cloudflare Pages answers /index.html with a 308 to ./
 const files = ['./', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png',
-  ...readdirSync(join(dir, 'assets')).map(name => 'assets/' + name),
-  ...readdirSync(join(dir, 'qa'), { recursive: true, withFileTypes: true }).filter(f => f.isFile())
-    .map(f => join(f.parentPath ?? f.path, f.name).slice(dir.length + 1)).sort()]
+  ...['assets', 'qa'].flatMap(folder => readdirSync(join(dir, folder), { recursive: true, withFileTypes: true }).filter(f => f.isFile())
+    .map(f => join(f.parentPath ?? f.path, f.name).slice(dir.length + 1)).sort())]
 writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker (F002-3).
 // - Precache of this build, canonical URLs only, fetched past the HTTP cache; any non-OK answer fails the install.
 // - A redirected answer is stored as a clean copy under its canonical URL (Safari refuses redirected responses for

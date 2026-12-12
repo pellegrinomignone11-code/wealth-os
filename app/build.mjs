@@ -12,7 +12,8 @@ const out = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? join(her
 // --qa: QA variant (synthetic demo book on first opening). The normal build starts from an empty book.
 const qa = process.argv.includes('--qa')
 const result = await build({ entryPoints: [join(here, 'src/main.js')], bundle: true, format: 'esm', minify: true,
-  target: ['safari16'], write: false, legalComments: 'none', define: { __QA_BUILD__: String(qa) } })
+  target: ['safari16'], write: false, legalComments: 'none', define: { __QA_BUILD__: String(qa) },
+  loader: { '.css': 'text' } }) // qa.css of Conti e Carte goes into its Shadow DOM as text
 const code = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 const css = ['tokens.css', 'components.css'].map(file => readFileSync(join(here, 'src/ui', file), 'utf8')).join('\n')
 const page = readFileSync(join(here, 'template.html'), 'utf8').replace('/*CSS*/', () => css).replace('/*BUNDLE*/', () => code)
@@ -21,4 +22,8 @@ writeFileSync(join(out, 'index.html'), page)
 copyFileSync(join(root, 'engine/accounts/qa/fonts/Manrope-Variable.woff2'), join(out, 'assets/Manrope-Variable.woff2'))
 copyFileSync(join(root, 'engine/accounts/qa/fonts/OFL.txt'), join(out, 'assets/Manrope-OFL.txt'))
 copyFileSync(join(root, 'assets/signature/textures/signature-gold-wave.webp'), join(out, 'assets/signature-gold-wave.webp'))
+// Conti e Carte (qa.css) reads its textures from ./assets/signature/textures/, as in Phase 02.
+mkdirSync(join(out, 'assets/signature/textures'), { recursive: true })
+for (const name of ['signature-gold-wave.webp', 'signature-titanium-blue.webp', 'signature-champagne-bronze.webp'])
+  copyFileSync(join(root, 'assets/signature/textures', name), join(out, 'assets/signature/textures', name))
 console.log(`${out}/index.html — ${(page.length / 1024).toFixed(0)} KB${qa ? ' (QA)' : ''}`)

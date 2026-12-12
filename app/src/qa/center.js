@@ -15,7 +15,7 @@ import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js
 import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
 
-const ACTIVE_DATABASE = 'wealth-os-experience'
+import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the isolation fingerprint
 const CENTER_VERSION = 1
 const all = ['quick', 'full', 'stress'], full = ['full', 'stress'], stress = ['stress']
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
