@@ -292,3 +292,43 @@ test('FLAKY-001: la pagina di recupero non interroga il worker precedente mentre
     assert.deepEqual(messages.at(-1), { to: 'RC2', waiting: false })
   } finally { await browser.close() }
 })
+
+// Codex review of f1fb422: the watchdog must start before the first await. A register() that never settles left the
+// button disabled with no message; a completion after the timeout must be reported as late, not as an ordinary success.
+test('FLAKY-001: il watchdog parte prima di register e distingue timeout e completamento tardivo', { timeout: 30000 }, async () => {
+  const dir = new URL('.', import.meta.url)
+  const files = {
+    '/wealth-os/qa-recovery': ['text/html', await readFile(new URL('qa-recovery.html', dir))],
+    '/wealth-os/qa-recovery.js': ['text/javascript', await readFile(new URL('qa-recovery.js', dir))]
+  }
+  const browser = await chromium.launch()
+  try {
+    for (const late of [false, true]) {
+      const page = await browser.newPage()
+      await page.route('https://qa.invalid/**', route => {
+        const file = files[new URL(route.request().url()).pathname]
+        return file ? route.fulfill({ status: 200, contentType: file[0], body: file[1] }) : route.fulfill({ status: 404 })
+      })
+      await page.addInitScript(late => {
+        window.QA_RECOVERY_TIMEOUT_MS = 600
+        const rc2 = { state: 'activated', postMessage(_m, [port]) { port.postMessage('RC2') } }
+        const registration = { waiting: null, active: rc2, update: async () => {} }
+        let release
+        const pending = new Promise(resolve => { release = resolve })
+        // register() hangs; in the "late" case it settles 900 ms later, after the 600 ms deadline.
+        if (late) setTimeout(() => release(registration), 900)
+        Object.defineProperty(navigator, 'serviceWorker', { value: { register: () => pending, getRegistration: async () => registration } })
+      }, late)
+      await page.goto('https://qa.invalid/wealth-os/qa-recovery')
+      const button = page.getByRole('button', { name: 'Aggiorna il worker QA' })
+      await button.click()
+      await page.getByText('entro il tempo massimo', { exact: false }).waitFor({ timeout: 5000 })
+      assert.equal(await button.isEnabled(), true, 'the button is usable again after the timeout')
+      if (late) {
+        await page.getByText('completamento tardivo', { exact: false }).waitFor({ timeout: 5000 })
+        assert.equal(await page.getByText('Worker RC2 attivo.', { exact: false }).count(), 0, 'a late completion is not an ordinary success')
+      }
+      await page.close()
+    }
+  } finally { await browser.close() }
+})
