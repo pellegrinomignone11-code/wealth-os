@@ -123,3 +123,34 @@ test('P2 metrics: no 100-movement limit on the suspense history', async () => {
   assert.ok(open.some(d => d.reconciliationId === first.reconciliationId))
   assert.equal(open.length, 121)
 })
+
+// Codex review of bcd9881 (second round). Probes reproduced as regressions.
+test('R2-P1 an impossible civil date or an account constraint is refused before the first commit; nothing is reversed', async () => {
+  const { engine, ctx } = await book()
+  const first = await resolveDifference(ctx, { key: 'r1', preview: await explainDifference(ctx, observation()), choice: 'unexplained' })
+  const before = { totals: await totals(engine), context: await engine.context() }
+  for (const day of ['2026-02-30', '2026-06-31', '2000-01-01']) { // impossible, impossible, before the account was opened
+    await assert.rejects(classifyUnexplained(ctx, { key: 'k-' + day, reconciliationId: first.reconciliationId, choice: 'missing-expense', date: day, categoryId: 'expense' }),
+      error => typeof error.code === 'string' && error.code !== 'INTERRUPTED', day)
+    assert.deepEqual(await totals(engine), before.totals, day + ': cash stays 70 €, the difference is not reversed')
+    assert.deepEqual(await engine.context(), before.context, day)
+  }
+  const other = await book()
+  const shown = await explainDifference(other.ctx, observation())
+  const ctxBefore = await other.engine.context()
+  await assert.rejects(resolveDifference(other.ctx, { key: 'd1', preview: shown, choice: 'missing-expense', date: '2026-02-30', categoryId: 'expense' }), { code: 'INVALID_DATE' })
+  assert.deepEqual(await other.engine.context(), ctxBefore)
+})
+
+test('R2-P2 the same key with another payload is a different request: refused, and the answer comes from the book', async () => {
+  const { engine, ctx } = await book()
+  const shown = await explainDifference(ctx, observation())                 // 30 € missing
+  const done = await resolveDifference(ctx, { key: 'k', preview: shown, choice: 'missing-expense', date, categoryId: 'expense', amount: '1000' })
+  assert.equal(done.unexplained, '-2000', 'durable remainder: 20 €')
+  await assert.rejects(resolveDifference(ctx, { key: 'k', preview: shown, choice: 'missing-expense', date, categoryId: 'expense', amount: '2000' }),
+    { code: 'RECONCILIATION_KEY_REUSED' })
+  const t = await totals(engine)
+  assert.equal(t.expenses, '1000'); assert.equal(t.cash, '7000')
+  const again = await resolveDifference(ctx, { key: 'k', preview: shown, choice: 'missing-expense', date, categoryId: 'expense', amount: '1000' })
+  assert.deepEqual(again, done, 'an identical retry reads back the same durable outcome')
+})
