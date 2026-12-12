@@ -15,7 +15,7 @@ permissions:
 
 env:
   PLAYWRIGHT_VERSION: '1.65.2'
-  ESBUILD_VERSION: '0.25.10' # the version that produced prototypes/experience/dist (bundle.test.mjs compares bytes)
+  ESBUILD_VERSION: '0.25.10' # the version that produced app/dist (bundle.test.mjs compares bytes)
   WEALTH_CI_RESULTS: ci-results
 
 jobs:
@@ -163,8 +163,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: >-
           node scripts/ci/run-suite.mjs "Signature (pacchetto esatto)" --serial
-          prototypes/experience/bundle.test.mjs prototypes/experience/experience.test.mjs prototypes/experience/qa-package.test.mjs
-          prototypes/experience/qa-center.test.mjs
+          app/bundle.test.mjs app/experience.test.mjs app/qa-package.test.mjs
+          app/qa-center.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - run: >-

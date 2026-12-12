@@ -13,7 +13,7 @@ import { chromium } from 'playwright'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const out = mkdtempSync(join(tmpdir(), 'experience-'))
-execFileSync(process.execPath, [join(here, 'build.mjs'), out], { stdio: 'ignore' })
+execFileSync(process.execPath, [join(here, 'build.mjs'), out, '--qa'], { stdio: 'ignore' })
 const types = { '.html': 'text/html', '.woff2': 'font/woff2', '.webp': 'image/webp', '.txt': 'text/plain' }
 let server, origin, browser
 before(async () => {

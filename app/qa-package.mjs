@@ -1,7 +1,7 @@
 // QA package of the Experience prototype for iPhone, kept apart from production.
-//   node prototypes/experience/qa-package.mjs OUTPUT.zip
+//   node app/qa-package.mjs OUTPUT.zip
 // Output: a static ZIP for a NEW Cloudflare Pages project (same procedure as docs/v5/QA-CLOUDFLARE.md).
-// Contents under wealth-os/experience-qa/: the prototype, web manifest, icons, versioned service worker.
+// Contents under wealth-os/app-qa/: the prototype, web manifest, icons, versioned service worker.
 // Synthetic data only; the book lives in this origin's localStorage (key wealth-os-experience-v1), never in production.
 import { execFileSync, execSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -14,8 +14,8 @@ import { build as bundle } from 'esbuild'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const output = process.argv[2]
-if (!output) throw new Error('usage: node prototypes/experience/qa-package.mjs OUTPUT.zip')
-const SCOPE = 'wealth-os/experience-qa'
+if (!output) throw new Error('usage: node app/qa-package.mjs OUTPUT.zip')
+const SCOPE = 'wealth-os/app-qa'
 const git = args => execSync('git ' + args, { cwd: here }).toString().trim()
 const commitFull = git('rev-parse HEAD')
 const commit = commitFull.slice(0, 7)
@@ -26,9 +26,9 @@ const version = commit + (dirty ? '-modificato' : '')
 // Reproducible: the build time is the commit time, so the same commit always yields the same files.
 const built = git('show -s --format=%cI HEAD').replace('T', ' ').slice(0, 16) + ' (commit)'
 
-const stage = mkdtempSync(join(tmpdir(), 'experience-qa-'))
+const stage = mkdtempSync(join(tmpdir(), 'app-qa-'))
 const dir = join(stage, SCOPE)
-execFileSync('node', [join(here, 'build.mjs'), dir], { stdio: 'ignore' })
+execFileSync('node', [join(here, 'build.mjs'), dir, '--qa'], { stdio: 'ignore' })
 
 // QA Center (QA builds only): its own ES-module bundle with chunks under qa/. Only here, node:test and
 // node:assert/strict resolve to browser stand-ins, and the suites' memoryStore to a runner-owned IndexedDB database.
@@ -40,7 +40,7 @@ await bundle({
   plugins: [{ name: 'suites-on-indexeddb', setup(b) {
     b.onResolve({ filter: /persistence\/memory\.js$/ }, args => /\.test\.js$/.test(args.importer) ? { path: join(shims, 'memory-on-indexeddb.js') } : undefined)
     // The Phase 02 runner imports with the layout of the deployed QA site (/qa next to /engine): map it to the repo.
-    const repo = join(here, '../..')
+    const repo = join(here, '..')
     b.onResolve({ filter: /^(\.\.\/)+engine\// }, args => args.importer.includes('/engine/accounts/qa/')
       ? { path: join(repo, 'engine', args.path.replace(/^(\.\.\/)+engine\//, '')) } : undefined)
   } }]
@@ -61,7 +61,7 @@ for (const size of [180, 192, 512]) {
 await browser.close()
 
 writeFileSync(join(dir, 'manifest.webmanifest'), JSON.stringify({
-  name: 'Wealth OS · Experience QA', short_name: 'WOS QA', id: './', start_url: './', scope: './', display: 'standalone',
+  name: 'Wealth OS · QA', short_name: 'WOS QA', id: './', start_url: './', scope: './', display: 'standalone',
   background_color: '#080A0D', theme_color: '#080A0D',
   icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
 }, null, 2))
@@ -78,7 +78,7 @@ writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker (F002-3).
 // - The new worker WAITS: the page tells it to take over only when no sheet is open, so no draft is ever lost.
 // - The page can ask which build controls it ('VERSION').
 const VERSION = ${JSON.stringify(version)}
-const CACHE = 'wealth-experience-qa-' + VERSION
+const CACHE = 'wealth-os-app-qa-' + VERSION
 const FILES = ${JSON.stringify(files)}
 const canonical = path => new URL(path, self.registration.scope).href
 async function fresh(path) {
@@ -90,7 +90,7 @@ self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).the
   for (const path of FILES) await cache.put(canonical(path), await fresh(path))
 })))
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys
-  .filter(key => key.startsWith('wealth-experience-qa-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())))
+  .filter(key => key.startsWith('wealth-os-app-qa-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())))
 self.addEventListener('message', event => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
   if (event.data === 'VERSION') event.ports[0]?.postMessage(VERSION)
@@ -155,9 +155,9 @@ const tail = `<p class="qa-mark" aria-hidden="true">QA</p>
 })()
 </script>`
 let html = readFileSync(join(dir, 'index.html'), 'utf8')
-html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" type="image/svg+xml">').replace(/<title>[^<]*<\/title>/, '<title>Wealth OS · Experience QA</title>').replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
+html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" type="image/svg+xml">').replace(/<title>[^<]*<\/title>/, '<title>Wealth OS · QA</title>').replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
 writeFileSync(join(dir, 'index.html'), html)
-writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>Wealth OS · Experience QA</title><a href="/${SCOPE}/">Apri Experience QA</a>`)
+writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>Wealth OS · QA</title><a href="/${SCOPE}/">Apri Experience QA</a>`)
 
 // BUILD.json: exact commit and SHA-256 of every file, for the check between sources and artifact (verify-qa-package.mjs).
 const list = dir2 => readdirSync(dir2, { recursive: true, withFileTypes: true }).filter(f => f.isFile())

@@ -9,17 +9,22 @@
 //   losing them never changes a figure.
 // Tabs: the engine's revision CAS refuses a stale write (STALE_CONTEXT); the same command id is retried with a fresh
 // context, so nothing is lost and nothing is recorded twice. Other tabs are told through a BroadcastChannel.
-import { createEngine } from '../../../../engine/application/engine.js'
-import { memoryStore } from '../../../../engine/persistence/memory.js'
-import { openAccountsIndexedDB } from '../../../../engine/persistence/indexed-db.js'
-import { clockIn } from '../../../../engine/domain/calendar.js'
-import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../../../engine/experimental/quick-entry.js'
-import { metric, monthFigures } from '../../../../engine/experimental/metric-quality.js'
-import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../../../engine/experimental/reconciliation2.js'
-import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../../engine/experimental/card-matching.js'
+import { createEngine } from '../../../engine/application/engine.js'
+import { memoryStore } from '../../../engine/persistence/memory.js'
+import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
+import { clockIn } from '../../../engine/domain/calendar.js'
+import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../../engine/experimental/quick-entry.js'
+import { metric, monthFigures } from '../../../engine/experimental/metric-quality.js'
+import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../../engine/experimental/reconciliation2.js'
+import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../engine/experimental/card-matching.js'
 import { METHODS, movementOf, seedBook } from '../seed.js'
+import { createEmptyBook } from './structure.js'
 
-export const DATABASE = 'wealth-os-experience'
+// D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
+// wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
+export const DATABASE = 'wealth-os-v5'
+// Build variant (app/build.mjs --qa): only QA builds prepare the synthetic demo book and carry the QA Center.
+export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
 const zone = 'Europe/Rome'
 export const store = { engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {}, legacy: [], legacyAcknowledged: null }
@@ -127,7 +132,7 @@ export async function boot(progress, { open = options => openAccountsIndexedDB(o
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
   store.legacy = await detectLegacy()
-  if (!(await store.engine.context()).activeBookId) await seedDurably(progress)
+  if (!(await store.engine.context()).activeBookId) await (QA_BUILD ? seedDurably(progress) : createEmptyBook(store.engine))
   await rebuildIndex()
   connectTabs()
 }

@@ -11,8 +11,8 @@ export const MODULES = Object.freeze({
   '#11 Smart Reconciliation': 'engine/experimental/reconciliation2.js',
   '#6 Quick Entry': 'engine/experimental/quick-entry.js',
   '#6 Metric quality': 'engine/experimental/metric-quality.js',
-  '#6 Signature application layer': 'prototypes/experience/src/app/data.js',
-  '#6 Signature seed': 'prototypes/experience/src/seed.js'
+  '#6 Signature application layer': 'app/src/app/data.js',
+  '#6 Signature seed': 'app/src/seed.js'
 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
 export const hashOf = path => createHash('sha256').update(readFileSync(root + path)).digest('hex')

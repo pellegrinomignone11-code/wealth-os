@@ -1,6 +1,6 @@
 // Synthetic demo book for the experience prototype. Fictional people, merchants and amounts; deterministic.
 // It runs through the REAL engine: every movement is a command validated by the planner.
-import { ensureSuspense, explainDifference, resolveDifference } from '../../../engine/experimental/reconciliation2.js'
+import { ensureSuspense, explainDifference, resolveDifference } from '../../engine/experimental/reconciliation2.js'
 
 export const CATEGORIES = {
   groceries: 'Spesa', bar: 'Bar e caffè', restaurants: 'Ristoranti', transport: 'Trasporti', fuel: 'Carburante',

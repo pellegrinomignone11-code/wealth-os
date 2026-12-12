@@ -2,6 +2,7 @@
 // Four sections, one dominant element each: net worth · prudential availability · items to check · the month.
 import { brand, disclosure, escape, figurePair, ICON, ICON_LARGE, listRow, money, plain, sectionHead, sparkline } from './components.js'
 import { glyph } from './glyphs.js'
+import { QA_BUILD } from '../app/data.js'
 
 const longDate = date => new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
 const monthName = date => new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { month: 'long', timeZone: 'UTC' }).replace(/^./, c => c.toUpperCase())
@@ -75,6 +76,6 @@ export function homeView(d, { privacy, open, holdLabel }) {
       ${open.why ? `<div class="details">${reasons.map(m => `<p class="line"><span>${m.label}<span class="caption">${escape(m.limitation)}</span></span></p>`).join('')}</div>` : ''}
     </section>
 
-    <p class="footnote">Prototipo con dati sintetici · patrimonio, liquidità e debiti verificati dal libro contabile</p>
+    <p class="footnote">${QA_BUILD ? 'Prototipo con dati sintetici · ' : ''}patrimonio, liquidità e debiti verificati dal libro contabile</p>
   </main>`
 }

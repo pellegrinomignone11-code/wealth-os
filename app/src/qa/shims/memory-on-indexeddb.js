@@ -2,7 +2,7 @@
 // Every store is a new synthetic database owned by the QA runner (wealth-os-qa-runner-v1-<uuid>), never the active
 // book. beforeOperation, the fault-injection hook of the reference adapter, is kept: it is called with the same
 // { name, action, value } before each operation, and a throw aborts the real transaction.
-import { openAccountsIndexedDB } from '../../../../../engine/persistence/indexed-db.js'
+import { openAccountsIndexedDB } from '../../../../engine/persistence/indexed-db.js'
 
 const WRAPPED = ['get', 'list', 'put', 'add', 'remove', 'removePrefix']
 export function memoryStore({ beforeOperation = () => {} } = {}) {

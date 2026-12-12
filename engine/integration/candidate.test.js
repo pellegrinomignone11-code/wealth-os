@@ -86,9 +86,10 @@ test('CAND01 archive restore → hold and liquidity → reconciliation retry, on
 })
 
 test('CAND02 Signature on the integrated modules (D35): durable commands, ledger-derived index, no confirmation on storage errors', async () => {
-  const data = await import('../../prototypes/experience/src/app/data.js')
-  const { homeView } = await import('../../prototypes/experience/src/ui/home.js')
-  const { quickView } = await import('../../prototypes/experience/src/ui/quick.js')
+  globalThis.__QA_BUILD__ = true // QA variant: the synthetic demo book (the normal build starts empty)
+  const data = await import('../../app/src/app/data.js')
+  const { homeView } = await import('../../app/src/ui/home.js')
+  const { quickView } = await import('../../app/src/ui/quick.js')
   // The engine port is injectable: memoryStore stands for IndexedDB here; the browser suite uses the real one.
   let failWrites = false
   const port = memoryStore()

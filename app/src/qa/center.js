@@ -5,14 +5,14 @@
 // shims/memory-on-indexeddb.js, the commit / service worker check against BUILD.json, the no-downgrade check, proof that
 // the active book is untouched, checkpoints that need the app closed and reopened, and the exportable JSON report.
 // Physical checks are never simulated: they stay BLOCKED or NOT RUN with their reason.
-import { executeRun, exclusive, forgetDatabase, newRun, RUNNER_VERSION, SUITE_VERSION } from '../../../../engine/accounts/qa/runner/runtime.js'
-import { suite } from '../../../../engine/accounts/qa/runner/suites.js'
-import { ACCOUNT_VERSIONS } from '../../../../engine/accounts/schema.js'
-import { PLAN_BACKUP_VERSION } from '../../../../engine/application/plan.js'
-import { canonical, sha256 } from '../../../../engine/application/canonical.js'
-import { createEngine } from '../../../../engine/application/engine.js'
-import { openAccountsIndexedDB } from '../../../../engine/persistence/indexed-db.js'
-import { clock, seed, movement, send } from '../../../../engine/accounts/fixtures.js'
+import { executeRun, exclusive, forgetDatabase, newRun, RUNNER_VERSION, SUITE_VERSION } from '../../../engine/accounts/qa/runner/runtime.js'
+import { suite } from '../../../engine/accounts/qa/runner/suites.js'
+import { ACCOUNT_VERSIONS } from '../../../engine/accounts/schema.js'
+import { PLAN_BACKUP_VERSION } from '../../../engine/application/plan.js'
+import { canonical, sha256 } from '../../../engine/application/canonical.js'
+import { createEngine } from '../../../engine/application/engine.js'
+import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
+import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
 
 const ACTIVE_DATABASE = 'wealth-os-experience'
@@ -24,16 +24,16 @@ const blocked = message => Object.assign(new Error(message), { code: 'QA_UNSUPPO
 
 // ---------- Existing Node suites, on native IndexedDB ----------
 const NODE_SUITES = [
-  ['N-D36', 'D36 · piano atomico', 'engine/accounts/d36.test.js', all, () => import('../../../../engine/accounts/d36.test.js')],
-  ['N-F002', 'F002-1 · identità durevole del piano', 'engine/accounts/d36-identity.test.js', all, () => import('../../../../engine/accounts/d36-identity.test.js')],
-  ['N-REC', 'Riconciliazione e revisioni', 'engine/experimental/reconciliation2*.test.js', all, () => import('../../../../engine/experimental/reconciliation2.test.js'), () => import('../../../../engine/experimental/reconciliation2.review.test.js')],
-  ['N-CARD', 'Carte, preautorizzazioni e liquidità', 'engine/experimental/card-matching*.test.js', full, () => import('../../../../engine/experimental/card-matching.test.js'), () => import('../../../../engine/experimental/card-matching.review.test.js')],
-  ['N-QE', 'Quick Entry', 'engine/experimental/quick-entry.test.js', full, () => import('../../../../engine/experimental/quick-entry.test.js')],
-  ['N-ACC', 'Conti, carte e contratti', 'engine/accounts/accounts.test.js', full, () => import('../../../../engine/accounts/accounts.test.js')],
-  ['N-HARD', 'Hardening del motore', 'engine/accounts/hardening.test.js', full, () => import('../../../../engine/accounts/hardening.test.js')],
-  ['N-BASE', 'Backup, restore, carte e verifiche (baseline)', 'engine/integration/baseline-engine.test.js', full, () => import('../../../../engine/integration/baseline-engine.test.js')],
-  ['N-CORE', 'Motore V5 core', 'engine/qa/core.test.js', full, () => import('../../../../engine/qa/core.test.js')],
-  ['N-ADV', 'Avversariale', 'engine/qa/adversarial.test.js', stress, () => import('../../../../engine/qa/adversarial.test.js')]
+  ['N-D36', 'D36 · piano atomico', 'engine/accounts/d36.test.js', all, () => import('../../../engine/accounts/d36.test.js')],
+  ['N-F002', 'F002-1 · identità durevole del piano', 'engine/accounts/d36-identity.test.js', all, () => import('../../../engine/accounts/d36-identity.test.js')],
+  ['N-REC', 'Riconciliazione e revisioni', 'engine/experimental/reconciliation2*.test.js', all, () => import('../../../engine/experimental/reconciliation2.test.js'), () => import('../../../engine/experimental/reconciliation2.review.test.js')],
+  ['N-CARD', 'Carte, preautorizzazioni e liquidità', 'engine/experimental/card-matching*.test.js', full, () => import('../../../engine/experimental/card-matching.test.js'), () => import('../../../engine/experimental/card-matching.review.test.js')],
+  ['N-QE', 'Quick Entry', 'engine/experimental/quick-entry.test.js', full, () => import('../../../engine/experimental/quick-entry.test.js')],
+  ['N-ACC', 'Conti, carte e contratti', 'engine/accounts/accounts.test.js', full, () => import('../../../engine/accounts/accounts.test.js')],
+  ['N-HARD', 'Hardening del motore', 'engine/accounts/hardening.test.js', full, () => import('../../../engine/accounts/hardening.test.js')],
+  ['N-BASE', 'Backup, restore, carte e verifiche (baseline)', 'engine/integration/baseline-engine.test.js', full, () => import('../../../engine/integration/baseline-engine.test.js')],
+  ['N-CORE', 'Motore V5 core', 'engine/qa/core.test.js', full, () => import('../../../engine/qa/core.test.js')],
+  ['N-ADV', 'Avversariale', 'engine/qa/adversarial.test.js', stress, () => import('../../../engine/qa/adversarial.test.js')]
 ]
 const collected = new Map()
 async function collect(id, loaders) {
@@ -96,7 +96,7 @@ async function buildRow(q) {
   q.equal('Pacchetto generato da un albero pulito', build.clean, true)
   q.equal('Worker controllante presente', Boolean(navigator.serviceWorker?.controller), true)
   q.equal('Versione del worker = pagina', await workerVersion(), qa().version)
-  const cacheName = 'wealth-experience-qa-' + build.version
+  const cacheName = 'wealth-os-app-qa-' + build.version
   q.equal('Cache della build presente', (await caches.keys()).includes(cacheName), true)
   const cache = await caches.open(cacheName)
   const scope = new URL('./', location.href)

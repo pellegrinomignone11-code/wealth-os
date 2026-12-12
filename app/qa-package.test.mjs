@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const SCOPE = '/wealth-os/experience-qa/'
+const SCOPE = '/wealth-os/app-qa/'
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webp': 'image/webp', '.txt': 'text/plain' }
 const euro = text => Math.round(Number(text.replace(/[^\d,−-]/g, '').replace('−', '-').replace(/\./g, '').replace(',', '.')) * 100)
@@ -99,7 +99,7 @@ test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiorna
     assert.match(await page.evaluate(() => window.WEALTH_QA.version), /-next$/)
     await page.waitForFunction(() => window.WEALTH_QA.worker?.state === 'attivo', null, { timeout: 10000 })
     assert.equal(await income() - start, 600, 'the update keeps the IndexedDB book')
-    assert.deepEqual((await page.evaluate(() => caches.keys())).filter(name => name.startsWith('wealth-experience-qa-')).map(name => name.endsWith('-next')), [true], 'the old cache is removed')
+    assert.deepEqual((await page.evaluate(() => caches.keys())).filter(name => name.startsWith('wealth-os-app-qa-')).map(name => name.endsWith('-next')), [true], 'the old cache is removed')
 
     assert.deepEqual(failed, [], 'no 4xx/5xx response (favicon included)')
     assert.deepEqual(errors, [])

@@ -1,5 +1,5 @@
 // Checks that a QA package corresponds exactly to its sources:
-//   node prototypes/experience/verify-qa-package.mjs Wealth-OS-Experience-QA-<commit>.zip
+//   node app/verify-qa-package.mjs Wealth-OS-Experience-QA-<commit>.zip
 // 1. the ZIP matches its .sha256; 2. every file matches BUILD.json; 3. BUILD.json names a clean commit;
 // 4. the package rebuilt from that commit (in a temporary worktree) has byte-identical files.
 import assert from 'node:assert/strict'
@@ -30,7 +30,7 @@ execFileSync('git', ['worktree', 'add', '--detach', '-q', tree, build.commit], {
 try {
   if (existsSync(join(repo, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'))
   const again = join(mkdtempSync(join(tmpdir(), 'verify-out-')), 'again.zip')
-  execFileSync(process.execPath, [join(tree, 'prototypes/experience/qa-package.mjs'), again, '--release'], { cwd: tree, stdio: 'ignore' })
+  execFileSync(process.execPath, [join(tree, 'app/qa-package.mjs'), again, '--release'], { cwd: tree, stdio: 'ignore' })
   const rebuilt = unpack(again)
   assert.deepEqual(files(rebuilt), files(got), 'same files when rebuilt from the commit')
   for (const name of files(got)) assert.equal(sha(join(rebuilt, name)), sha(join(got, name)), 'rebuilt ' + name)
