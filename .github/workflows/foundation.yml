@@ -3,6 +3,7 @@ name: Foundation checks
 # Every job checks out the exact commit under test: the PR head for pull_request, the pushed commit otherwise.
 # No retries: a flaky test fails the job and is tracked in docs/v5/FLAKY-TESTS.md.
 # Suites absent on a commit are SKIP (not applicable), never PASS. Hardware gates are listed as BLOCKED.
+# Each suite writes its outcome to ci-results/ (uploaded per job); the summary reads those, not only job results.
 
 on:
   push:
@@ -14,6 +15,7 @@ permissions:
 
 env:
   PLAYWRIGHT_VERSION: '1.65.2'
+  WEALTH_CI_RESULTS: ci-results
 
 jobs:
   v42-regressions:
@@ -32,6 +34,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node scripts/ci/run-suite.mjs "Regressioni V4.2" tests/foundation.test.js tests/precache.test.js tests/hardening.test.js tests/persistence-races.test.js
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-v42-${{ matrix.node }}
+          path: ci-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   engine-v5:
     name: Motore V5 (Node ${{ matrix.node }})
@@ -52,7 +61,15 @@ jobs:
           engine/qa/core.test.js engine/qa/adversarial.test.js
           engine/accounts/accounts.test.js engine/accounts/hardening.test.js engine/accounts/property.test.js
           engine/accounts/qa/runner/runtime.test.js
+          scripts/ci/ci.test.mjs
       - run: node scripts/ci/run-suite.mjs "Integrazione V5" --if-present engine/integration/*.test.js
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-engine-${{ matrix.node }}
+          path: ci-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   compat:
     name: Compatibilità storica (Node ${{ matrix.node }})
@@ -68,7 +85,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: node scripts/ci/run-suite.mjs "Compatibilità storica" --if-present engine/compat/compat.test.js
+      - run: node scripts/ci/run-suite.mjs "Compatibilità storica" --if-present engine/compat/*.test.js
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-compat-${{ matrix.node }}
+          path: ci-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   prototypes:
     name: Prototipi (Node ${{ matrix.node }})
@@ -85,6 +109,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node scripts/ci/run-suite.mjs "Prototipi" --if-present engine/experimental/*.test.js
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-prototypes-${{ matrix.node }}
+          path: ci-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   indexeddb-native:
     name: IndexedDB nativo (Chromium)
@@ -103,6 +134,13 @@ jobs:
       - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-indexeddb
+          path: ci-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   browser:
     name: Test browser (Chromium)
@@ -138,6 +176,13 @@ jobs:
         with:
           name: flaky-diagnostics-${{ github.run_id }}
           path: ${{ runner.temp }}/wealth-flaky
+          if-no-files-found: ignore
+          retention-days: 14
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-browser
+          path: ci-results
           if-no-files-found: ignore
           retention-days: 14
 
@@ -179,7 +224,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-results-*
+          path: ci-results
+          merge-multiple: true
       - run: node scripts/ci/summary.mjs
         env:
+          SUITE_JOBS: v42-regressions engine-v5 compat prototypes indexeddb-native browser
           NEEDS: ${{ toJSON(needs) }}
           TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

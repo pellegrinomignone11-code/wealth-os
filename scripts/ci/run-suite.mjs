@@ -1,9 +1,11 @@
 // Runs one CI suite with node:test, without retries, and records PASS / FAIL / SKIP in the job summary.
+// Codex review of 20711b8: the outcome is also written as JSON (WEALTH_CI_RESULTS, default ci-results/), uploaded by the
+// job and read by summary.mjs, so that a job that succeeded with a skipped suite is never reported as PASS.
 // Usage: node scripts/ci/run-suite.mjs "<suite name>" [--serial] [--if-present] <test files…>
 //   --if-present  missing files are not applicable on this branch: the suite is SKIP when none exists.
 //   --serial      one test file at a time (browser suites share CPU and loopback ports).
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -40,6 +42,11 @@ process.exit(status === 'PASS' ? 0 : 1)
 function report(status, { pass, fail, skipped }, note) {
   const line = `| ${name} | **${status}** | ${pass} | ${fail} | ${skipped} | ${process.version} | ${note.replaceAll('|', '/')} |`
   console.log('\n' + line)
+  const dir = process.env.WEALTH_CI_RESULTS ?? 'ci-results'
+  mkdirSync(dir, { recursive: true })
+  const slug = name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  writeFileSync(join(dir, `${slug}-node${process.versions.node.split('.')[0]}.json`), JSON.stringify({
+    suite: name, status, pass, fail, skipped, node: process.version, note, job: process.env.GITHUB_JOB ?? null }, null, 2))
   if (!process.env.GITHUB_STEP_SUMMARY) return
   appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     '| Suite | Esito | PASS | FAIL | SKIP | Node | Note |\n|---|---|---:|---:|---:|---|---|\n' + line + '\n')
