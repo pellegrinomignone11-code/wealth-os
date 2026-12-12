@@ -1,5 +1,5 @@
-// The iPhone QA package, as deployed: start, offline use and update to a new deployment, with the book in IndexedDB.
-// Builds the real ZIP (qa-package.mjs), serves it under /wealth-os/experience-qa/ and drives it in Chromium.
+// The iPhone QA package, as deployed (F002-3, F002-4). Builds the real ZIP (qa-package.mjs) and serves it like
+// Cloudflare Pages: /index.html and the scope without its trailing slash answer 308. Drives it in Chromium.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
+const SCOPE = '/wealth-os/experience-qa/'
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webp': 'image/webp', '.txt': 'text/plain' }
 const euro = text => Math.round(Number(text.replace(/[^\d,−-]/g, '').replace('−', '-').replace(/\./g, '').replace(',', '.')) * 100)
@@ -21,35 +22,58 @@ function unpack() {
   execFileSync('unzip', ['-q', join(dir, 'p.zip'), '-d', join(dir, 'site')])
   return join(dir, 'site')
 }
+function nextDeployment() {
+  const root = unpack()
+  const sw = join(root, SCOPE, 'sw.js')
+  writeFileSync(sw, readFileSync(sw, 'utf8').replace(/const VERSION = "([^"]+)"/, 'const VERSION = "$1-next"'))
+  const index = join(root, SCOPE, 'index.html')
+  writeFileSync(index, readFileSync(index, 'utf8').replace(/"version":"([^"]+)"/, '"version":"$1-next"'))
+  return root
+}
 
-test('pacchetto QA: avvio, uso offline e aggiornamento a un nuovo deployment senza perdere dati', { timeout: 240000 }, async () => {
+test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiornamento che protegge la bozza, nessun 404', { timeout: 300000 }, async () => {
   let root = unpack()
+  const requests = []
   const server = createServer((req, res) => {
-    let path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
-    if (path.endsWith('/')) path += 'index.html'
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+    requests.push(path)
+    // Cloudflare Pages behaviour reproduced by Codex: canonical URLs, 308 for index.html and for the bare scope.
+    if (path.endsWith('/index.html')) { res.writeHead(308, { location: path.slice(0, -'index.html'.length) }); return res.end() }
+    if (path === SCOPE.slice(0, -1)) { res.writeHead(308, { location: SCOPE }); return res.end() }
     try {
-      const body = readFileSync(join(root, path))
-      res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }); res.end(body)
+      const body = readFileSync(join(root, path.endsWith('/') ? path + 'index.html' : path))
+      res.writeHead(200, { 'content-type': types[extname(path)] ?? 'text/html', 'cache-control': 'no-cache' }); res.end(body)
     } catch { res.writeHead(404); res.end() }
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const app = `http://127.0.0.1:${server.address().port}/wealth-os/experience-qa/`
+  const origin = `http://127.0.0.1:${server.address().port}`
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 664 }, timezoneId: 'Europe/Rome' })
     const page = await context.newPage()
-    const errors = []
+    const errors = [], failed = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto(app); await page.waitForSelector('.worth', { timeout: 60000 })
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('response', response => { if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`) })
+    await page.goto(origin + SCOPE.slice(0, -1)) // bare scope: 308 to the canonical URL
+    await page.waitForSelector('.worth', { timeout: 60000 })
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })
-    assert.equal(await page.evaluate(() => Boolean(navigator.serviceWorker.controller)), true, 'the service worker controls the app')
+    // Controller check: the worker that controls the page is the build of the page.
+    await page.waitForFunction(() => window.WEALTH_QA.worker?.state === 'attivo', null, { timeout: 10000 })
+    const qa = await page.evaluate(() => window.WEALTH_QA)
+    assert.equal(qa.worker.version, qa.version)
+    assert.equal(requests.some(path => path.endsWith('/index.html')), false, 'index.html is never requested: precache uses canonical URLs')
+    assert.deepEqual(await page.evaluate(async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r => new URL(r.url).pathname).filter(p => p.endsWith('.html'))), [])
+    await page.click('[data-tab=more]')
+    assert.match(await page.locator('.home .body-muted').textContent(), new RegExp(`Service worker: attivo \\(${qa.version}\\)`))
+    await page.click('[data-tab=home]')
     const income = async () => euro(await page.locator('.flows .money').nth(0).textContent())
     const start = await income()
 
-    // Offline: the app starts from the cache and records into IndexedDB.
+    // Offline: navigations (canonical, index.html, bare scope) are answered from the cache; recording goes to IndexedDB.
     await context.setOffline(true)
-    await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })
+    for (const path of [SCOPE, SCOPE + 'index.html']) { await page.goto(origin + path); await page.waitForSelector('.worth', { timeout: 60000 }) }
     await page.click('[data-action=quick]'); await page.click('[data-action=mode][data-id=income]')
     for (let i = 0; i < 12; i++) await page.click('[data-key=del]')
     await page.click('[data-key="6"]'); await page.click('[data-action=category][data-id=sale]')
@@ -57,25 +81,27 @@ test('pacchetto QA: avvio, uso offline e aggiornamento a un nuovo deployment sen
     await page.click('[data-action=confirm]'); await page.waitForSelector('.done'); await page.click('.done [data-action=close]')
     await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })
     assert.equal(await income() - start, 600, 'recorded offline, still there after an offline restart')
-
-    // A new deployment: different build identity, new cache name. Back online, the app moves to it; the book stays.
     await context.setOffline(false)
-    root = unpack()
-    const sw = join(root, 'wealth-os/experience-qa/sw.js')
-    writeFileSync(sw, readFileSync(sw, 'utf8').replace(/wealth-experience-qa-([^']+)'/, "wealth-experience-qa-$1-next'"))
-    const index = join(root, 'wealth-os/experience-qa/index.html')
-    writeFileSync(index, readFileSync(index, 'utf8').replace(/"version":"([^"]+)"/, '"version":"$1-next"'))
-    let version = ''
-    for (let attempt = 0; attempt < 4 && !version.includes('-next'); attempt++) {
-      await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })
-      await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r?.update())).catch(() => {})
-      await page.waitForTimeout(500)
-      version = await page.evaluate(() => window.WEALTH_QA?.version ?? '')
-    }
-    assert.match(version, /-next$/, 'the new deployment is active after reopening')
+
+    // New deployment while a draft is open: the new worker waits, the draft stays, nothing reloads.
+    root = nextDeployment()
+    await page.click('[data-action=quick]')
+    for (let i = 0; i < 12; i++) await page.click('[data-key=del]')
+    await page.click('[data-key="4"]'); await page.click('[data-key="2"]')
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()))
+    await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then(r => Boolean(r?.waiting)), null, { timeout: 30000 })
+    await page.waitForTimeout(1500)
+    assert.equal(await page.locator('.quick .entry span').first().textContent(), '42', 'the draft is untouched')
+    assert.equal(await page.evaluate(() => window.WEALTH_QA.version.endsWith('-next')), false, 'no reload while a sheet is open')
+    // Closing the sheet makes the app idle: the new build takes over and the page reloads into it.
+    await Promise.all([page.waitForEvent('load', { timeout: 30000 }), page.click('[data-action=close]')])
+    await page.waitForSelector('.worth', { timeout: 60000 })
+    assert.match(await page.evaluate(() => window.WEALTH_QA.version), /-next$/)
+    await page.waitForFunction(() => window.WEALTH_QA.worker?.state === 'attivo', null, { timeout: 10000 })
     assert.equal(await income() - start, 600, 'the update keeps the IndexedDB book')
-    const caches = await page.evaluate(() => caches.keys())
-    assert.deepEqual(caches.filter(name => name.startsWith('wealth-experience-qa-')).map(name => name.endsWith('-next')), [true], 'the old cache is removed')
+    assert.deepEqual((await page.evaluate(() => caches.keys())).filter(name => name.startsWith('wealth-experience-qa-')).map(name => name.endsWith('-next')), [true], 'the old cache is removed')
+
+    assert.deepEqual(failed, [], 'no 4xx/5xx response (favicon included)')
     assert.deepEqual(errors, [])
   } finally { await browser.close(); server.close() }
 })

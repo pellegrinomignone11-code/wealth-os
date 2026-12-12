@@ -315,8 +315,9 @@ test('FLAKY-001: il watchdog parte prima di register e distingue timeout e compl
         const registration = { waiting: null, active: rc2, update: async () => {} }
         let release
         const pending = new Promise(resolve => { release = resolve })
-        // register() hangs; in the "late" case it settles 900 ms later, after the 600 ms deadline.
-        if (late) setTimeout(() => release(registration), 900)
+        // register() hangs. In the "late" case the TEST settles it, only after it has seen the timeout message:
+        // the order is fixed by the test, not by two timers racing (F002-4).
+        window.__releaseRegister = () => release(registration)
         Object.defineProperty(navigator, 'serviceWorker', { value: { register: () => pending, getRegistration: async () => registration } })
       }, late)
       await page.goto('https://qa.invalid/wealth-os/qa-recovery')
@@ -325,6 +326,8 @@ test('FLAKY-001: il watchdog parte prima di register e distingue timeout e compl
       await page.getByText('entro il tempo massimo', { exact: false }).waitFor({ timeout: 5000 })
       assert.equal(await button.isEnabled(), true, 'the button is usable again after the timeout')
       if (late) {
+        assert.equal(await page.getByText('completamento tardivo', { exact: false }).count(), 0, 'nothing completes before register() settles')
+        await page.evaluate(() => window.__releaseRegister())
         await page.getByText('completamento tardivo', { exact: false }).waitFor({ timeout: 5000 })
         assert.equal(await page.getByText('Worker RC2 attivo.', { exact: false }).count(), 0, 'a late completion is not an ordinary success')
       }

@@ -5,11 +5,13 @@
 import * as data from './app/data.js'
 import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
-import { differenceView, holdView, nav, placeholder } from './ui/sheets.js'
+import { differenceView, holdView, nav, placeholder, legacyView } from './ui/sheets.js'
 import { CATEGORIES, INCOME_CATEGORIES, INCOME_METHODS, METHODS } from './seed.js'
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
+// F002-3: the QA package's update script applies a new build only while no sheet is open (draft protection).
+globalThis.wealthIdle = () => !ui.sheet
 const methods = {
   ids: Object.keys(METHODS), label: id => METHODS[id].label + (METHODS[id].detail.startsWith('••') ? ' ' + METHODS[id].detail : ''),
   detail: id => ({ debit: 'Conto principale', credit: 'Addebito mensile sul conto', cash: 'Portafoglio', bank: 'Addebito diretto' })[id],
@@ -52,10 +54,12 @@ async function render() {
   if (s?.kind === 'done') { app.innerHTML = doneView(s, methodsFor(s.item.kind)); return }
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
+  if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
   app.innerHTML = view + nav(ui.tab)
+  dispatchEvent(new Event('wealth:idle'))
 }
 
 function openQuick() {
@@ -91,6 +95,7 @@ async function confirm(s) {
 const actions = {
   quick: openQuick,
   close: () => { ui.sheet = null },
+  'legacy-ok': () => { data.acknowledgeLegacy(); ui.sheet = null },
   privacy: () => { ui.privacy = !ui.privacy },
   prudent: () => { ui.open.prudent = !ui.open.prudent },
   tasks: () => { ui.open.tasks = !ui.open.tasks },
@@ -165,4 +170,4 @@ app.innerHTML = bootScreen()
 data.boot(progress, {
   onBlocked: () => toast('CONNECTION_CLOSED'),
   onVersionChange: () => toast('CONNECTION_CLOSED')
-}).then(render, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })
+}).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })

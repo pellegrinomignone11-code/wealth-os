@@ -34,6 +34,7 @@ async function open(context = null) {
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
+  page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`) }) // F002-4: no favicon 404
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.goto(origin)
   await page.waitForSelector('.worth', { timeout: 60000 })
@@ -199,4 +200,28 @@ test('liquidità: confermata dal motore, stima separata; riconciliazione classif
   assert.equal(await page.locator('[data-action=difference]').count(), 0)
   assert.deepEqual(errors, [])
   await ctx.close()
+})
+
+test('F002-2 archivio legacy: conservato intatto, avviso esplicito, nessuna sostituzione silenziosa', { timeout: 120000 }, async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 664 }, timezoneId: 'Europe/Rome' })
+  const legacy = JSON.stringify({ version: 1, revision: 7, backup: '{"synthetic":true}', index: [{ id: 'old', minor: '123' }] })
+  await context.addInitScript(value => { if (!localStorage.getItem('wealth-os-experience-v1')) localStorage.setItem('wealth-os-experience-v1', value) }, legacy)
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(origin)
+  await page.waitForSelector('[aria-label="Archivio precedente trovato"]', { timeout: 60000 })
+  const notice = await page.locator('.quick').innerText()
+  assert.match(notice, /wealth-os-experience-v1/)
+  assert.match(notice, /non viene letto, modificato né cancellato/)
+  assert.match(notice, /nuovo libro dimostrativo/)
+  // Closing without acknowledging: the notice comes back at the next start.
+  await page.click('[data-action=close]'); await page.waitForSelector('.worth')
+  await page.reload(); await page.waitForSelector('[aria-label="Archivio precedente trovato"]', { timeout: 60000 })
+  await page.click('[data-action=legacy-ok]'); await page.waitForSelector('.worth')
+  await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })
+  assert.equal(await page.locator('[aria-label="Archivio precedente trovato"]').count(), 0, 'acknowledged once, not repeated')
+  assert.equal(await page.evaluate(() => localStorage.getItem('wealth-os-experience-v1')), legacy, 'the legacy record is preserved byte for byte')
+  assert.deepEqual(errors, [])
+  await context.close()
 })

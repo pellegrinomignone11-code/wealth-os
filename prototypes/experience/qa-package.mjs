@@ -43,17 +43,42 @@ writeFileSync(join(dir, 'manifest.webmanifest'), JSON.stringify({
   icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
 }, null, 2))
 
-const files = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png',
+// F002-3: canonical URLs only. index.html is never precached: Cloudflare Pages answers /index.html with a 308 to ./
+const files = ['./', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   ...readdirSync(join(dir, 'assets')).map(name => 'assets/' + name)]
-writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker: precache of this build only; old QA caches are removed on activation.
-const CACHE = 'wealth-experience-qa-${version}'
+writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker (F002-3).
+// - Precache of this build, canonical URLs only, fetched past the HTTP cache; any non-OK answer fails the install.
+// - A redirected answer is stored as a clean copy under its canonical URL (Safari refuses redirected responses for
+//   navigations); every navigation inside the scope is answered with the cached './'.
+// - The new worker WAITS: the page tells it to take over only when no sheet is open, so no draft is ever lost.
+// - The page can ask which build controls it ('VERSION').
+const VERSION = ${JSON.stringify(version)}
+const CACHE = 'wealth-experience-qa-' + VERSION
 const FILES = ${JSON.stringify(files)}
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())))
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys
-  .filter(k => k.startsWith('wealth-experience-qa-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())))
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => hit || fetch(e.request)))
+const canonical = path => new URL(path, self.registration.scope).href
+async function fresh(path) {
+  const response = await fetch(new Request(canonical(path), { cache: 'reload', redirect: 'follow' }))
+  if (!response.ok) throw new Error('PRECACHE ' + response.status + ' ' + path)
+  return response.redirected ? new Response(await response.blob(), { status: 200, statusText: 'OK', headers: response.headers }) : response
+}
+self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(async cache => {
+  for (const path of FILES) await cache.put(canonical(path), await fresh(path))
+})))
+self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys
+  .filter(key => key.startsWith('wealth-experience-qa-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())))
+self.addEventListener('message', event => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting()
+  if (event.data === 'VERSION') event.ports[0]?.postMessage(VERSION)
+})
+self.addEventListener('fetch', event => {
+  const request = event.request
+  const url = new URL(request.url)
+  if (request.method !== 'GET' || url.origin !== location.origin || !request.url.startsWith(self.registration.scope)) return
+  if (request.mode === 'navigate') {
+    event.respondWith(caches.match(canonical('./')).then(hit => hit || fetch(request)))
+    return
+  }
+  event.respondWith(caches.match(request, { ignoreSearch: true }).then(hit => hit || fetch(request)))
 })
 `)
 
@@ -68,9 +93,43 @@ const head = `<link rel="manifest" href="manifest.webmanifest">
   background:#C4A87526;color:#C4A875;font:600 10px/1.4 Manrope,system-ui,sans-serif;letter-spacing:.12em;pointer-events:none}</style>
 <script>window.WEALTH_QA=${JSON.stringify({ version, built })}</script>`
 const tail = `<p class="qa-mark" aria-hidden="true">QA</p>
-<script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(error => console.error('Service worker non registrato', error)))</script>`
+<script>
+// F002-3: registration, controller check and update that never interrupts an open sheet (draft protection).
+(() => {
+  const qa = window.WEALTH_QA
+  qa.worker = { state: 'non supportato', version: null }
+  if (!('serviceWorker' in navigator)) return
+  const sw = navigator.serviceWorker
+  const hadController = Boolean(sw.controller)
+  const idle = () => typeof window.wealthIdle !== 'function' || window.wealthIdle()
+  const whenIdle = run => idle() ? run() : addEventListener('wealth:idle', () => whenIdle(run), { once: true })
+  async function check() {
+    if (!sw.controller) { qa.worker = { state: 'non attivo', version: null }; return }
+    const channel = new MessageChannel()
+    const version = await new Promise(resolve => { channel.port1.onmessage = event => resolve(event.data); sw.controller.postMessage('VERSION', [channel.port2]); setTimeout(() => resolve(null), 3000) })
+    qa.worker = { state: version === qa.version ? 'attivo' : version ? 'versione diversa' : 'non risponde', version }
+  }
+  const apply = registration => { if (registration.waiting && sw.controller) whenIdle(() => registration.waiting?.postMessage('SKIP_WAITING')) }
+  let reloading = false
+  sw.addEventListener('controllerchange', () => {
+    if (!hadController) { check(); return } // first install: nothing to reload
+    whenIdle(() => { if (!reloading) { reloading = true; location.reload() } })
+  })
+  addEventListener('load', async () => {
+    try {
+      const registration = await sw.register('sw.js')
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing
+        worker?.addEventListener('statechange', () => { if (worker.state === 'installed') apply(registration) })
+      })
+      apply(registration)
+      await check()
+    } catch (error) { qa.worker = { state: 'errore: ' + error.message, version: null } }
+  })
+})()
+</script>`
 let html = readFileSync(join(dir, 'index.html'), 'utf8')
-html = html.replace(/<title>[^<]*<\/title>/, '<title>Wealth OS · Experience QA</title>').replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
+html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" type="image/svg+xml">').replace(/<title>[^<]*<\/title>/, '<title>Wealth OS · Experience QA</title>').replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
 writeFileSync(join(dir, 'index.html'), html)
 writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>Wealth OS · Experience QA</title><a href="/${SCOPE}/">Apri Experience QA</a>`)
 

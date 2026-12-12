@@ -34,13 +34,21 @@ export function holdView(s, label) {
     <button class="secondary" data-action="keep-hold">No, sono operazioni diverse</button></div>`
 }
 
+// F002-2: an archive of an earlier build was found on this device. Stated explicitly; never replaced silently.
+export function legacyView(found) {
+  return `<div class="quick flow" role="alertdialog" aria-modal="true" aria-label="Archivio precedente trovato">${head('Archivio precedente')}
+    <p class="body-muted">Su questo dispositivo c’è un archivio di una versione precedente di Wealth OS: ${escape(found.join(', '))}.</p>
+    <p class="body-muted">È conservato così com’è: non viene letto, modificato né cancellato. Le cifre mostrate da questa versione sono un nuovo libro dimostrativo con dati sintetici, separato da quell’archivio.</p>
+    <button class="primary" data-action="legacy-ok">${glyph('check', ICON)}<span>Ho capito</span></button></div>`
+}
+
 // Placeholder tabs: outside the scope of this work. Conti stays the approved screen and is not reproduced here.
 export function placeholder(tab, timings) {
   const median = timings.length ? [...timings].sort((a, b) => a - b)[Math.floor(timings.length / 2)] : null
   const text = {
     accounts: ['Conti', 'La schermata Conti approvata resta il riferimento e non è modificata da questo prototipo.'],
     wealth: ['Patrimonio', 'Investimenti, immobili e mutui arrivano con la Phase 05.'],
-    more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.${globalThis.WEALTH_QA ? ` · Pacchetto QA ${globalThis.WEALTH_QA.version}, ${globalThis.WEALTH_QA.built}.` : ''}`]
+    more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.${globalThis.WEALTH_QA ? ` · Pacchetto QA ${globalThis.WEALTH_QA.version}, ${globalThis.WEALTH_QA.built}. Service worker: ${globalThis.WEALTH_QA.worker?.state ?? 'in verifica'}${globalThis.WEALTH_QA.worker?.version ? ' (' + globalThis.WEALTH_QA.worker.version + ')' : ''}.` : ''}`]
   }[tab]
   return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">${text[0]}</h1><p class="body-muted">${escape(text[1])}</p></section>
     ${tab === 'more' ? '<section class="block"><button class="secondary" data-action="reset">Ricrea i dati dimostrativi</button></section>' : ''}</main>`

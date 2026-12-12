@@ -22,7 +22,7 @@ import { METHODS, movementOf, seedBook } from '../seed.js'
 export const DATABASE = 'wealth-os-experience'
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
 const zone = 'Europe/Rome'
-export const store = { engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {} }
+export const store = { engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {}, legacy: [], legacyAcknowledged: null }
 const ctx = () => ({ engine: store.engine, port: store.port })
 
 export function now() {
@@ -45,7 +45,7 @@ function readPreferences() {
   try { return JSON.parse(globalThis.localStorage?.getItem(PREFERENCES) ?? 'null') ?? {} } catch { return {} }
 }
 function savePreferences() {
-  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ holds: store.holds, dismissed: store.dismissed, linked: store.linked, timings: store.timings })) }
+  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ holds: store.holds, dismissed: store.dismissed, linked: store.linked, timings: store.timings, legacyAcknowledged: store.legacyAcknowledged })) }
   catch { /* preferences only: a failure changes no figure */ }
 }
 
@@ -74,7 +74,25 @@ function connectTabs() {
   channel.unref?.() // Node: never keeps the process alive
   channel.onmessage = async () => { await rebuildIndex(); Object.assign(store, pick(readPreferences())); for (const l of listeners) l() }
 }
-const pick = p => ({ holds: p.holds ?? store.holds, dismissed: p.dismissed ?? store.dismissed, linked: p.linked ?? store.linked, timings: p.timings ?? store.timings })
+const pick = p => ({ holds: p.holds ?? store.holds, dismissed: p.dismissed ?? store.dismissed, linked: p.linked ?? store.linked, timings: p.timings ?? store.timings,
+  legacyAcknowledged: p.legacyAcknowledged ?? store.legacyAcknowledged })
+
+// ---------- Legacy archives (F002-2) ----------
+// Data of an earlier Wealth OS build on this origin: the pre-D35 Signature record in localStorage, or another Wealth OS
+// IndexedDB database. They are NEVER read, migrated, modified or deleted here, and never shown as if they were the
+// current book: the UI states that they exist and that the figures shown are a new synthetic book. The migration of
+// real V4.2 data to V5.0 is a separate, future workstream.
+const LEGACY_RECORD = 'wealth-os-experience-v1'
+async function detectLegacy() {
+  const found = []
+  try { if (globalThis.localStorage?.getItem(LEGACY_RECORD) !== null && globalThis.localStorage) found.push('Signature precedente (' + LEGACY_RECORD + ')') } catch { /* not readable: nothing claimed */ }
+  try {
+    for (const { name } of await globalThis.indexedDB?.databases?.() ?? []) if (name && name !== DATABASE && /wealth/i.test(name)) found.push('archivio IndexedDB ' + name)
+  } catch { /* databases() unsupported: only the localStorage check applies */ }
+  return found
+}
+export const legacyNoticeDue = () => store.legacy.length > 0 && store.legacyAcknowledged !== store.legacy.join('|')
+export function acknowledgeLegacy() { store.legacyAcknowledged = store.legacy.join('|'); savePreferences() }
 const announce = () => { try { channel?.postMessage('commit') } catch { /* other tabs refresh on reopen */ } }
 
 // The demo book is prepared in memory and enters IndexedDB with ONE activation: an interrupted first opening never
@@ -105,6 +123,7 @@ export async function boot(progress, { open = options => openAccountsIndexedDB(o
   store.engine = createEngine(store.port, { accountsEnabled: true, notify: message => { if (message.type === 'commit') announce() } })
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
+  store.legacy = await detectLegacy()
   if (!(await store.engine.context()).activeBookId) await seedDurably(progress)
   await rebuildIndex()
   connectTabs()
