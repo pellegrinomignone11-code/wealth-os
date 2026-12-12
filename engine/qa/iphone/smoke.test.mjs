@@ -7,6 +7,8 @@ import { extname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { inspect } from 'node:util'
+import { createTrace, pageProbe } from './flaky-diagnostics.mjs'
 
 const HOME = '/wealth-os/phase01/'
 const MIME = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
@@ -19,10 +21,12 @@ async function withPackage(run) {
     const zip = join(stage, 'package.zip')
     execFileSync('python3', ['engine/qa/iphone/build.py', zip])
     execFileSync('unzip', ['-q', zip, '-d', stage])
-    const options = { worker: null, broken: null, requests: [] }
+    const options = { worker: null, broken: null, requests: [], trace: null }
     server = createServer(async (req, res) => {
       const url = new URL(req.url, 'http://localhost')
       options.requests.push(url.pathname)
+      const finished = options.trace?.request(req.method, url.pathname)
+      if (finished) res.on('finish', () => finished(res.statusCode))
       const redirect = {
         [HOME + 'index.html']: HOME, [HOME.slice(0, -1)]: HOME,
         '/wealth-os/qa-recovery.html': '/wealth-os/qa-recovery'
@@ -125,48 +129,51 @@ test('ZIP statico su Chromium: casi nativi, Files, schede concorrenti e offline'
   })
 })
 
-test('Cloudflare 308: RC1 conserva redirected=true, RC2 recupera dal worker precedente', { timeout: 60000 }, async () => {
-  await withPackage(async ({ browser, origin, stage, options }) => {
-    const html = await readFile(join(stage, HOME, 'index.html'))
-    const fingerprint = createHash('sha256').update(html).digest('hex')
-    const legacy = execFileSync('git', ['show', '2b5e2069823a99d6e245e0ba57c6298759bec756:engine/qa/iphone/worker.js'])
-    options.worker = Buffer.concat([Buffer.from(
-      'const CACHE = "wealth-v5-core-qa-rc1-regression"\n' +
-      'const FILES = ' + JSON.stringify({ [HOME + 'index.html']: fingerprint }) + '\n'
-    ), legacy])
+// RC1 installed from a 308-redirected precache, then the out-of-scope recovery page installs RC2.
+// Every wait goes through a FLAKY-001 step: a failure reports page, worker and server evidence.
+async function recoverFromRC1({ browser, origin, stage, options }, { rc2Worker = null, rc2Timeout = 30000 } = {}) {
+  const html = await readFile(join(stage, HOME, 'index.html'))
+  const fingerprint = createHash('sha256').update(html).digest('hex')
+  const legacy = execFileSync('git', ['show', '2b5e2069823a99d6e245e0ba57c6298759bec756:engine/qa/iphone/worker.js'])
+  options.worker = Buffer.concat([Buffer.from(
+    'const CACHE = "wealth-v5-core-qa-rc1-regression"\n' +
+    'const FILES = ' + JSON.stringify({ [HOME + 'index.html']: fingerprint }) + '\n'
+  ), legacy])
+  const { trace, request, attach, step } = createTrace('FLAKY-001 Cloudflare 308 RC1 → RC2')
+  options.trace = { request }
+  const context = await browser.newContext()
+  attach(context)
+  await context.addInitScript(pageProbe)
+  const page = await context.newPage()
+  const url = origin + HOME
+  const redirect = await context.request.get(url + 'index.html', { maxRedirects: 0 })
+  assert.equal(redirect.status(), 308)
+  assert.equal(redirect.headers().location, HOME)
+  await step('rc1-goto', page, () => page.goto(url))
+  await step('rc1-controller', page, () => page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }))
+  const rc1 = await page.evaluate(async () => {
+    const response = await (await caches.open('wealth-v5-core-qa-rc1-regression')).match('./index.html')
+    localStorage.setItem('wealth-v5-core-qa:recovery-check', 'synthetic')
+    return { redirected: response.redirected, url: response.url }
+  })
+  assert.deepEqual(rc1, { redirected: true, url })
+  // Safari refuses this cached response. Chromium may accept it; inspect the response flag above.
+  options.worker = rc2Worker
+  await step('recovery-goto', page, () => page.goto(origin + '/wealth-os/qa-recovery.html'))
+  assert.equal(new URL(page.url()).pathname, '/wealth-os/qa-recovery')
+  assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null)
+  await step('recovery-click', page, () => page.getByRole('button', { name: 'Aggiorna il worker QA' }).click())
+  await step('rc2-active', page, () => page.getByText('Worker RC2 attivo.', { exact: false }).waitFor({ timeout: rc2Timeout }))
+  return { context, page, url, step, trace }
+}
 
-    const context = await browser.newContext()
-    const page = await context.newPage()
-    const url = origin + HOME
-    const redirect = await context.request.get(url + 'index.html', { maxRedirects: 0 })
-    assert.equal(redirect.status(), 308)
-    assert.equal(redirect.headers().location, HOME)
-    await page.goto(url)
-    await page.waitForFunction(() => navigator.serviceWorker.controller)
-    const rc1 = await page.evaluate(async () => {
-      const response = await (await caches.open('wealth-v5-core-qa-rc1-regression')).match('./index.html')
-      localStorage.setItem('wealth-v5-core-qa:recovery-check', 'synthetic')
-      return { redirected: response.redirected, url: response.url }
+test('Cloudflare 308: RC1 conserva redirected=true, RC2 recupera dal worker precedente', { timeout: 60000 }, async () => {
+  await withPackage(async harness => {
+    const { context, page, url, step } = await recoverFromRC1(harness)
+    await step('open-rc2', page, async () => {
+      await page.getByRole('link', { name: 'Apri V5 CORE QA' }).click()
+      await page.waitForURL(url)
     })
-    assert.deepEqual(rc1, { redirected: true, url })
-    // Safari refuses this cached response. Chromium may accept it; inspect the response flag above.
-    options.worker = null
-    await page.goto(origin + '/wealth-os/qa-recovery.html')
-    assert.equal(new URL(page.url()).pathname, '/wealth-os/qa-recovery')
-    assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null)
-    await page.getByRole('button', { name: 'Aggiorna il worker QA' }).click()
-    // Known flaky (FLAKY-001): on failure, record what the page and the worker were doing.
-    try { await page.getByText('Worker RC2 attivo.', { exact: false }).waitFor() } catch (error) {
-      const state = await page.evaluate(async () => ({
-        status: document.querySelector('#status')?.textContent,
-        registrations: (await navigator.serviceWorker.getRegistrations()).map(r => ({ scope: r.scope,
-          active: r.active?.state, waiting: r.waiting?.state, installing: r.installing?.state }))
-      })).catch(failure => ({ evaluate: String(failure) }))
-      error.message += '\nFLAKY-001 diagnostics: ' + JSON.stringify({ ...state, lastRequests: options.requests.slice(-15) })
-      throw error
-    }
-    await page.getByRole('link', { name: 'Apri V5 CORE QA' }).click()
-    await page.waitForURL(url)
     assert.equal(await page.locator('article').count(), 18)
     const rc2 = await page.evaluate(async () => {
       const names = await caches.keys()
@@ -188,6 +195,40 @@ test('Cloudflare 308: RC1 conserva redirected=true, RC2 recupera dal worker prec
   })
 })
 
+// Codex P2 on PR #3: a controlled fault must show the diagnostics in what the reporter prints.
+// RC1 stays valid, the RC2 script is invalid, and only the wait for the green message is shortened to 5 s.
+test('FLAKY-001: un guasto controllato riporta la diagnostica nello stack e nell\'artefatto', { timeout: 60000 }, async () => {
+  await withPackage(async harness => {
+    const dir = await mkdtemp(join(tmpdir(), 'wealth-flaky-test-'))
+    const previous = process.env.WEALTH_FLAKY_DIR
+    process.env.WEALTH_FLAKY_DIR = dir
+    try {
+      const failure = await recoverFromRC1(harness, { rc2Worker: Buffer.from('this is not a worker('), rc2Timeout: 5000 })
+        .then(() => null, error => error)
+      assert.ok(failure, 'il guasto iniettato deve far fallire lo step')
+      const printed = inspect(failure)
+      assert.match(failure.stack, /FLAKY-001 diagnostics/)
+      assert.match(printed, /step "rc2-active"/)
+      assert.match(printed, /\[cause\]: TimeoutError|cause/)
+      assert.equal(failure.cause?.name, 'TimeoutError')
+      const artifact = JSON.parse(await readFile(failure.message.match(/artefatto: ([^)]+)\)/)[1], 'utf8'))
+      assert.equal(artifact.failedStep, 'rc2-active')
+      assert.deepEqual(artifact.steps.map(step => [step.name, step.ok]), [['rc1-goto', true], ['rc1-controller', true],
+        ['recovery-goto', true], ['recovery-click', true], ['rc2-active', false]])
+      const sw = artifact.requests.filter(entry => entry.path === HOME + 'sw.js')
+      assert.ok(sw.length >= 2 && sw.every(entry => entry.status === 200 && Number.isInteger(entry.at) && Number.isInteger(entry.ms)))
+      assert.match(artifact.page.status, /Aggiornamento non completato/)
+      assert.ok(artifact.page.timeline.some(entry => entry.event === 'register' && Number.isInteger(entry.at)))
+      assert.ok(artifact.page.timeline.some(entry => /register-error|update-error/.test(entry.event)))
+      assert.ok(artifact.browser.some(entry => entry.event === 'serviceworker'))
+    } finally {
+      if (previous === undefined) delete process.env.WEALTH_FLAKY_DIR
+      else process.env.WEALTH_FLAKY_DIR = previous
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 test('Un asset alterato impedisce attivazione e pubblicazione della cache RC2', { timeout: 30000 }, async () => {
   await withPackage(async ({ browser, origin, options }) => {
     options.broken = HOME + 'qa.css'
@@ -206,4 +247,48 @@ test('Un asset alterato impedisce attivazione e pubblicazione della cache RC2', 
     }, HOME)
     assert.deepEqual(result, { state: 'redundant', active: false, cache: false })
   })
+})
+
+// FLAKY-001 — deterministic page-logic regression. In every natural failure RC2 stayed "installed" (waiting) while
+// RC1 remained active, and the recovery page kept pinging RC1 with postMessage. The page must not message the old
+// worker while a new one is waiting. Workers are simulated, so the outcome does not depend on scheduling.
+test('FLAKY-001: la pagina di recupero non interroga il worker precedente mentre RC2 è in attesa', { timeout: 30000 }, async () => {
+  const dir = new URL('.', import.meta.url)
+  const files = {
+    '/wealth-os/qa-recovery': ['text/html', await readFile(new URL('qa-recovery.html', dir))],
+    '/wealth-os/qa-recovery.js': ['text/javascript', await readFile(new URL('qa-recovery.js', dir))]
+  }
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    await page.route('https://qa.invalid/**', route => {
+      const file = files[new URL(route.request().url()).pathname]
+      return file ? route.fulfill({ status: 200, contentType: file[0], body: file[1] }) : route.fulfill({ status: 404 })
+    })
+    await page.addInitScript(() => {
+      const messages = []
+      const worker = (name, state) => ({ name, state, postMessage(_message, [port]) {
+        messages.push({ to: name, waiting: registration.waiting !== null })
+        port.postMessage(name)
+      } })
+      const rc1 = worker('RC1', 'activated')
+      const rc2 = worker('RC2', 'installed')
+      const registration = { installing: null, waiting: rc2, active: rc1, update: async () => {} }
+      // RC2 waits 1.2 s (several polling rounds) before taking over, as in the recorded failures.
+      setTimeout(() => {
+        rc1.state = 'redundant'
+        rc2.state = 'activated'
+        registration.waiting = null
+        registration.active = rc2
+      }, 1200)
+      Object.defineProperty(navigator, 'serviceWorker', { value: { register: async () => registration } })
+      window.__messages = messages
+    })
+    await page.goto('https://qa.invalid/wealth-os/qa-recovery')
+    await page.getByRole('button', { name: 'Aggiorna il worker QA' }).click()
+    await page.getByText('Worker RC2 attivo.', { exact: false }).waitFor({ timeout: 10000 })
+    const messages = await page.evaluate(() => window.__messages)
+    assert.deepEqual(messages.filter(message => message.waiting), [], 'no message while RC2 is waiting')
+    assert.deepEqual(messages.at(-1), { to: 'RC2', waiting: false })
+  } finally { await browser.close() }
 })
