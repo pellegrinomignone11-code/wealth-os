@@ -60,7 +60,7 @@ jobs:
       - run: >-
           node scripts/ci/run-suite.mjs "Motore V5"
           engine/qa/core.test.js engine/qa/adversarial.test.js
-          engine/accounts/accounts.test.js engine/accounts/hardening.test.js engine/accounts/property.test.js
+          engine/accounts/accounts.test.js engine/accounts/hardening.test.js engine/accounts/property.test.js engine/accounts/d36.test.js
           engine/accounts/qa/runner/runtime.test.js
           scripts/ci/ci.test.mjs
       # Consolidation 001: required on the candidate. CAND00 fails if a candidate module is missing or not the pinned one.
@@ -133,7 +133,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs
+      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs engine/accounts/qa/d36-native.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - if: ${{ always() }}

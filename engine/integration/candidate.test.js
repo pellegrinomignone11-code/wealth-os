@@ -62,9 +62,21 @@ test('CAND01 archive restore → hold and liquidity → reconciliation retry, on
   const ctxB = { engine: b, port: portB }
   assert.deepEqual((await suspenseDifferences(ctxB)).map(d => d.reconciliationId), [open.reconciliationId])
   const args = { key: 'classify', reconciliationId: open.reconciliationId, choice: 'missing-expense', date: TODAY, categoryId: 'expense' }
-  let writes = 0
-  const crashing = { ...b, dispatch: async (...x) => { if (writes++ === 1) throw Object.assign(new Error('INTERRUPTED'), { code: 'INTERRUPTED' }); return b.dispatch(...x) } }
-  await assert.rejects(classifyUnexplained({ engine: crashing, port: portB }, args), { code: 'INTERRUPTED' })
+  // D36: the plan is one transaction; a failure inside it (second journal row of the committing transaction, after
+  // the rolled-back preview) leaves no partial state.
+  const before = await b.exportBackup()
+  let transactions = 0
+  const faultyPort = { ...portB, transaction: (stores, mode, action) => {
+    if (mode !== 'readwrite') return portB.transaction(stores, mode, action)
+    const commit = ++transactions === 2
+    let rows = 0
+    return portB.transaction(stores, mode, tx => action({ ...tx, add: async (...x) => {
+      if (commit && x[0] === 'journal' && ++rows === 2) throw Object.assign(new Error('INTERRUPTED'), { code: 'INTERRUPTED' })
+      return tx.add(...x)
+    } }))
+  } }
+  await assert.rejects(classifyUnexplained({ engine: createEngine(faultyPort, { accountsEnabled: true, clock }), port: faultyPort }, args), { code: 'INTERRUPTED' })
+  assert.equal(await b.exportBackup(), before, 'nothing of the interrupted plan was written')
   const done = await classifyUnexplained(ctxB, args)
   assert.equal(done.decision, 'matched')
   await assert.rejects(classifyUnexplained(ctxB, { ...args, amount: '500' }), { code: 'RECONCILIATION_KEY_REUSED' }) // the difference is 10 €
