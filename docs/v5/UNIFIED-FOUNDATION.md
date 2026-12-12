@@ -1,0 +1,103 @@
+# Unified Foundation — rapporto di integrazione
+
+Branch `claude/unified-foundation`, base `019b0c2` (QA Center, Draft PR #19). Nessun merge, nessun deploy.
+Decisioni del Founder applicate: D45–D51. F003-1 resta un blocco di produzione aperto.
+
+## Esito in breve
+
+| Milestone | Commit | Stato |
+|---|---|---|
+| UF1 · Architettura unificata (passi 0–1) | `f16fcc5`, `d6a761e` | completata, gate automatici PASS |
+| UF2 · Esperienza finanziaria unificata (passi 2–4) | `c5cfc6e` | completata, gate automatici PASS |
+| UF3 · Certificazione unificata (passi 5–6) | questo documento, pacchetto QA | pronta per la revisione Codex |
+
+La certificazione resta a Codex. Questo documento non dichiara il candidato sicuro né certificato.
+
+## Architettura
+
+- **Un'unica app** in `app/` (D45): spostata con `git mv`, la storia git è conservata.
+- **Un motore e un libro:** un'istanza del motore e un solo database IndexedDB, `wealth-os-v5` (D46, `app/src/app/database.js`). Tutte le schermate scrivono e leggono attraverso questa istanza.
+- **Archivi precedenti** (`wealth-os-experience`, `wealth-os-v5-accounts-qa`, …): conservati intatti, segnalati dall'avviso F002-2, mai migrati. La migrazione V4.2 resta separata.
+- **Due build dagli stessi sorgenti** (`__QA_BUILD__`):
+  - **normale:** si apre su un libro vuoto, crea solo il piano dei conti (patrimonio iniziale, categorie Signature, conto delle differenze) e non inserisce dati dimostrativi. Il QA Center è assente.
+  - **QA:** libro dimostrativo sintetico, QA Center da Altro, pacchetto verificabile.
+- **Navigazione** a cinque icone senza etichette:
+  - Home;
+  - Conti: Conti e Carte della Phase 02;
+  - Nuovo: Quick Entry Spesa · Entrata (D47);
+  - Patrimonio: segnaposto (D48);
+  - Altro: Backup e ripristino, più QA Center e dati dimostrativi nella sola build QA.
+- **Conti e Carte** (`app/src/accounts/conti.js`):
+  - Sono le viste della Phase 02, con gli stessi `forms.js`, `signature.js` e `qa.css`, montate in uno Shadow DOM: i due sistemi di stile non si toccano.
+  - Rispetto alla shell Phase 02 cambiano solo due adattamenti, entrambi motivati dal montaggio nell'app:
+    - i rem valgono 15 px, come la radice Phase 02;
+    - il percorso del font.
+  - Sono stati rimossi gli strumenti QA della Phase 02 (prestazioni, certificazione, diagnostica, fixture Phase 01): li sostituisce il QA Center.
+  - Trasferimenti, ricariche, addebiti, saldi carta, storni e rimborsi restano in Conti (D47).
+- **Sincronizzazione:**
+  - Ogni commit del motore invalida l'indice derivato e le scelte di Quick Entry; anche ripristino e attivazione li invalidano.
+  - Ogni vista ricostruisce prima di leggere, quindi una spesa registrata in qualunque schermata è vista subito da tutte le altre.
+  - Tra schede diverse vale il BroadcastChannel esistente.
+
+## Esperienza finanziaria (UF2)
+
+- **Metodi e categorie dal libro:**
+  - Quick Entry offre le carte attive e i conti di Conti e Carte, e le categorie del libro nell'ordine di creazione.
+  - Una carta aggiunta in Conti è subito un metodo; una archiviata non lo è più.
+  - "Registra spesa" su una carta apre Quick Entry con quella carta.
+  - Le entrate vanno solo sui conti.
+- **D49:** l'indice dei suggerimenti comprende ogni `money.record` di tipo spesa o entrata del libro, qualunque schermata l'abbia registrato.
+  - Sono esclusi per costruzione: trasferimenti, rimborsi, saldi carta, rettifiche e differenze (sono altri tipi o altri comandi) e i movimenti stornati.
+  - C'è una riga per id di comando, quindi nessun doppio conteggio.
+- **D50:** una preautorizzazione si mostra con carta, importo e scadenza. Il comando `hold.create` non ha un esercente e non è stato aggiunto alcun campo.
+  - Le etichette esercente non vengono più salvate nelle preferenze locali.
+  - L'esercente dei movimenti resta in `reason`.
+- **Riconciliazione:** da Home (differenze da classificare, D36) e da Conti ("Verifica saldo"), sullo stesso libro.
+- **Signature Compact Flat Edition** per le schermate secondarie (dettagli, editor, storico, backup):
+  - pannelli piatti separati da un filo;
+  - ritmo più compatto;
+  - stessi token.
+  - Le regole non toccano la schermata Conti approvata.
+
+## Confronti visivi deterministici
+
+Tutti i confronti sono eseguiti in Chromium, viewport 390×844 a 3× (iPhone 13), con lo stesso libro e lo stesso istante.
+
+| Schermata | Riferimento | Esito |
+|---|---|---|
+| Conti e Carte | shell Phase 02 approvata, stesso libro ripristinato nell'app | **0 pixel diversi** |
+| Quick Entry · Spesa | prototipo approvato `404640f` | **0 pixel diversi** |
+| Home: intestazione, patrimonio, disponibilità prudenziale, mese, navigazione | `404640f` | **0 pixel diversi** |
+| Quick Entry · Entrata: selettore, conto e data, tastierino | `404640f` | **0 pixel diversi** |
+| Home · Da verificare | `404640f` | testo cambiato per D50, verificato dal test |
+| Quick Entry · Entrata: proposta | `404640f` | contenuto cambiato per D49, verificato dal test |
+
+Test: `app/conti.test.mjs`, `app/visual.test.mjs`. Gli screenshot sono in `docs/v5/screens/unified/`.
+
+## Test e gate
+
+| Suite | Contenuto | Esito |
+|---|---|---|
+| `engine/integration/candidate.test.js`, `app/bundle.test.mjs` | moduli fissati, dist byte per byte | PASS |
+| `app/experience.test.mjs` | 9 scenari: D35 durabilità, idempotenza, quota, annullamento, concorrenza, F002-2 | PASS |
+| `app/unified.test.mjs` | metodi e categorie dal libro, regola D49, D50, metodo inesistente rifiutato | PASS |
+| `app/conti.test.mjs` | pixel Conti; spesa in Quick Entry che arriva una sola volta a Home, Conti e storico; backup e ripristino dell'intero libro su un secondo dispositivo | PASS |
+| `app/visual.test.mjs` | schermate approvate | PASS |
+| `app/qa-package.test.mjs` | URL canonici, offline, aggiornamento che protegge la bozza | PASS |
+| `app/qa-center.test.mjs` | Quick Test isolato, checkpoint, report JSON | PASS |
+
+Le suite del motore non sono cambiate: il motore non è stato modificato (D51).
+
+## Aperti e decisioni richieste
+
+1. **Commissione sui trasferimenti.** L'editor Phase 02 la registrava sulla categoria di test `expense`, che il libro Signature non ha.
+   - Il campo appare solo in un libro con una categoria `fees`.
+   - Aggiungere "Commissioni" al set approvato delle categorie richiede l'approvazione del Founder.
+2. **Etichetta del conto corrente come metodo di spesa:** ora è il nome del conto ("Conto principale"), non più "Conto". Serve a distinguere più conti; non è visibile nelle schermate approvate.
+3. **ABORTED (D51):** documentato in `QA-CENTER.md` e registrato dal QA Center (`unhandledRejections`), senza alcun effetto sui risultati.
+   - Resta da sottoporre a verifica specialistica (Claude Code) prima della certificazione finale.
+   - La durabilità stretta va valutata separatamente prima della produzione.
+   - Nessuna modifica autonoma al motore.
+4. **F003-1:** blocco di produzione aperto.
+5. **Verifiche fisiche su iPhone:** NOT RUN. Nessun test browser o iPhone è dichiarato oltre a quelli automatici in Chromium.
+6. **Patrimonio:** segnaposto (D48). Il campo esercente dedicato appartiene alla Phase 03 (D50).
