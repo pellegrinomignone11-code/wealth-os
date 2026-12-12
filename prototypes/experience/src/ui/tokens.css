@@ -1,0 +1,52 @@
+/* Signature Experience — design tokens (Home and Quick Entry). Colour values from the approved Signature CSS
+   (engine/accounts/qa/qa.css) where they exist. Visual refinement: one spacing scale, one type scale, two icon sizes. */
+@font-face { font-family: Manrope; src: url("assets/Manrope-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+:root {
+  color-scheme: dark;
+  /* Colour */
+  --obsidian: #080A0D;           /* approved */
+  --gold: #C4A875;               /* approved: Champagne Gold, one accent per section */
+  --gold-soft: #C4A8751F;        /* selected fill */
+  --gold-line: #C4A8754D;        /* selected outline */
+  --sage: #91B5A0;               /* approved: positive */
+  --ivory: #E8DFCD;              /* approved: text */
+  --money: #F5F5F5;              /* approved: monetary values */
+  --muted: #A7A49F;              /* approved: labels */
+  --faint: #8C8882;              /* tertiary text: 5.5:1 on Obsidian (AA for small text) */
+  --warn: #D6B07A;               /* incomplete figures */
+  --line: #FFFFFF12;             /* hairlines */
+  --divider: #FFFFFF23;          /* approved: navigation divider */
+  --surface: #FFFFFF08;          /* the few flat containers */
+
+  /* Spacing: multiples of 4 and 8 only */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
+  --gutter: var(--s5);           /* same side margin on every screen and in the navigation */
+  --section: 40px;               /* space between conceptually different sections (5 × 8) */
+
+  /* Type: one role per step, Manrope only, thin numbers */
+  --t-display: clamp(32px, 9vw, 40px);   /* net worth: 200 */
+  --t-entry: clamp(48px, 8vh, 64px);     /* amount being entered: 200 */
+  --t-title: 28px;                       /* screen title: 300 */
+  --t-dominant: 28px;                    /* the one dominant figure of a section: 300 */
+  --t-value: 20px;                       /* secondary figures: 300 */
+  --t-heading: 17px;                     /* section heading: 400 */
+  --t-body: 15px;                        /* rows and text: 400 */
+  --t-label: 13px;                       /* labels: 400 muted */
+  --t-caption: 12px;                     /* captions and reasons: 400 faint */
+  --t-eyebrow: 11px;                     /* date line: 500, tracked */
+
+  /* Icons: two sizes, one stroke */
+  --icon: 20px; --icon-large: 24px; --stroke: 1.45;
+
+  /* Shape and motion */
+  --radius: 16px; --radius-small: 12px; --target: 44px;
+  --nav-height: 64px; --ease: cubic-bezier(.2, .7, .2, 1); --fast: 140ms; --base: 220ms;
+}
+* { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--obsidian); color: var(--ivory); overflow-x: clip; }
+body { font: 400 var(--t-body)/1.45 Manrope, system-ui, sans-serif; font-variant-numeric: tabular-nums lining-nums; }
+p, h1, h2 { margin: 0; }
+button, input { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+button { cursor: pointer; }
+:focus-visible { outline: 1.5px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

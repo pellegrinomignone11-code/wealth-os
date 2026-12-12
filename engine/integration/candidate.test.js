@@ -1,0 +1,91 @@
+// CANDIDATE scope (Codex review of 45933f5): one path through the modules actually integrated in this branch.
+// native Ledger Archive restore (#9) → hold, capture and liquidity (#10) → classification with interruption and retry
+// (#11) → Signature data layer and views (#6). The gate fails if a candidate module is missing or not the pinned one.
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createEngine } from '../application/engine.js'
+import { memoryStore } from '../persistence/memory.js'
+import { clock, command, instrument, seed, send } from '../accounts/fixtures.js'
+import { MODULES, hashOf, readPinned } from './candidate-manifest.mjs'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const TODAY = '2026-06-02' // fixture clock day
+
+test('CAND00 gate: every candidate module exists and is the pinned one', () => {
+  const pinned = readPinned()
+  for (const [name, path] of Object.entries(MODULES)) {
+    assert.ok(existsSync(root + path), `${name}: ${path} is missing from the candidate`)
+    assert.equal(hashOf(path), pinned[path], `${name}: ${path} differs from candidate-manifest.json`)
+  }
+})
+
+test('CAND01 archive restore → hold and liquidity → reconciliation retry, on the integrated modules', async () => {
+  const { exportArchive, previewArchive, stageArchive } = await import('../compat/ledger-archive.js')
+  const { holdEvidence, liquidityBreakdown, probableDuplicates } = await import('../experimental/card-matching.js')
+  const { classifyUnexplained, ensureSuspense, explainDifference, resolveDifference, suspenseDifferences } = await import('../experimental/reconciliation2.js')
+
+  // Source device: bank 100 €, a debit card, a 20 € fuel hold, the 20 € charge recorded without link, an unexplained difference.
+  const portA = memoryStore()
+  const a = createEngine(portA, { accountsEnabled: true, clock })
+  await seed(a)
+  await send(a, command('terms', 'account.terms', { accountId: 'bank', terms: { access: 'available', overdraftMinor: '0' } }))
+  await send(a, command('c-debit', 'card.contract', { contract: { id: 'debit', label: 'Debito', type: 'debit', funding: 'bank', liability: null, limitMinor: null }, openingMinor: '0' }))
+  await send(a, command('add', 'card.add', { instrument: instrument('debit-a', 'debit') }))
+  await send(a, command('fuel', 'hold.create', { cardId: 'debit-a', minor: '2000', expiresAt: '2026-06-09T10:00:00.000Z' }))
+  await send(a, command('paid', 'money.record', { movement: { type: 'expense', date: TODAY, cardId: 'debit-a', categoryId: 'expense', minor: '2000' } }))
+  await ensureSuspense(a)
+  const ctxA = { engine: a, port: portA }
+  const shown = await explainDifference(ctxA, { accountId: 'bank', date: TODAY, minor: '7000', source: 'Estratto', kind: 'statement-eod' })
+  const open = await resolveDifference(ctxA, { key: 'diff', preview: shown, choice: 'unexplained' })
+
+  // #9: native archive (no V4.2 provenance), previewed, staged and activated on a new device.
+  const book = (await a.context()).activeBookId
+  const raw = await exportArchive(portA, { bookId: book })
+  const portB = memoryStore()
+  const b = createEngine(portB, { accountsEnabled: true, clock })
+  const expected = await b.context()
+  const { confirmation } = await previewArchive(portB, raw, expected)
+  const staged = await stageArchive(portB, { bookId: 'restored', raw, expected, confirmation, legacyReader: () => [] })
+  await b.activate('restored', expected, staged.checksum)
+  assert.deepEqual((await b.query()).totals, (await a.query()).totals, 'same totals after restore')
+
+  // #10 on the restored book: evidence from the restored audit, unique pairing, estimate apart from the confirmed figure.
+  const evidence = await holdEvidence(portB, await b.accountsView())
+  const flagged = probableDuplicates(evidence, [{ id: 'paid', cardId: 'debit-a', minor: '2000', date: TODAY, holdId: null, sequence: evidence.sequenceOf('paid') }], '2026-06-02T10:00:00.000Z')
+  assert.deepEqual(flagged.map(f => [f.holdId, f.ambiguous]), [['fuel', false]])
+  const liquidity = liquidityBreakdown(evidence, flagged)
+  assert.equal(BigInt(liquidity.availableEstimated) - BigInt(liquidity.availablePrudential), 2000n)
+
+  // #11 on the restored book: interrupted after the first write, the identical call resumes; another payload is refused.
+  const ctxB = { engine: b, port: portB }
+  assert.deepEqual((await suspenseDifferences(ctxB)).map(d => d.reconciliationId), [open.reconciliationId])
+  const args = { key: 'classify', reconciliationId: open.reconciliationId, choice: 'missing-expense', date: TODAY, categoryId: 'expense' }
+  let writes = 0
+  const crashing = { ...b, dispatch: async (...x) => { if (writes++ === 1) throw Object.assign(new Error('INTERRUPTED'), { code: 'INTERRUPTED' }); return b.dispatch(...x) } }
+  await assert.rejects(classifyUnexplained({ engine: crashing, port: portB }, args), { code: 'INTERRUPTED' })
+  const done = await classifyUnexplained(ctxB, args)
+  assert.equal(done.decision, 'matched')
+  await assert.rejects(classifyUnexplained(ctxB, { ...args, amount: '500' }), { code: 'RECONCILIATION_KEY_REUSED' }) // the difference is 10 €
+  assert.deepEqual(await suspenseDifferences(ctxB), [])
+  const t = (await b.query()).totals
+  assert.equal(t.cash, (await a.query()).totals.cash, 'cash moved once: the balance was already aligned')
+})
+
+test('CAND02 Signature data layer and views run on the integrated modules', async () => {
+  const data = await import('../../prototypes/experience/src/app/data.js')
+  const { homeView } = await import('../../prototypes/experience/src/ui/home.js')
+  const { quickView } = await import('../../prototypes/experience/src/ui/quick.js')
+  await data.boot(() => {})
+  const home = await data.homeData()
+  assert.ok(home.prudent !== undefined && home.differences.length === 1)
+  const html = homeView(home, { privacy: false, open: { prudent: true, tasks: true, why: true }, holdLabel: data.holdLabel })
+  assert.match(html, /Disponibilità prudenziale/)
+  assert.match(html, /Differenza da classificare/)
+  const ctx = data.quickContext('income')
+  const methods = { ids: ['bank', 'cash'], label: id => id, detail: () => '', icon: () => 'bank', categoryIds: ['salary', 'refund', 'sale', 'other-income'], categoryLabel: id => id }
+  assert.match(quickView({ mode: 'income', suggestions: ctx.suggestions, last: ctx.last, merchant: '', categoryId: null, method: 'bank', text: '', minor: '0', date: ctx.t.date, picker: null }, { categories: ctx.categories, methods, today: ctx.t.date }), /Entrata/)
+  // A save that cannot reach storage (Node has no localStorage) is reported, never confirmed.
+  await assert.rejects(data.recordMovement({ id: 'n1', merchant: 'Node', minor: '100', categoryId: 'refund', method: 'cash', date: ctx.t.date, kind: 'income', openedAt: 0 }), { code: 'NOT_SAVED' })
+})
