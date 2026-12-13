@@ -362,3 +362,59 @@ test('F004-4: la build normale non parla di dati dimostrativi', () => {
   assert.doesNotMatch(html, /(libro|movimenti|dati) dimostrativ/i) // the metric-quality vocabulary of the engine may name a 'Dimostrativo' quality
   assert.match(html, /Apro il libro/)
 })
+
+// 005-B: a commit in another tab while this tab's refresh meets an aborted read: no unhandled rejection; on Home the
+// Signature message with Riprova, and Riprova reopens Home with the other tab's movement; with a Conti draft open, no
+// redraw at all and the draft intact. The refresh never writes.
+test('005-B: refresh da un’altra scheda con lettura interrotta', { timeout: 240000 }, async () => {
+  const { raw } = await phase02Book()
+  const ctx = await context()
+  const a = await ctx.newPage()
+  const errors = errorsOf(a)
+  await a.goto(origin)
+  await a.locator('nav [data-tab="accounts"]').waitFor()
+  await restoreInApp(a, raw)
+  const arm = page => page.evaluate(() => {
+    globalThis.__unhandled ??= []
+    if (!globalThis.__listening) { globalThis.__listening = true; addEventListener('unhandledrejection', event => globalThis.__unhandled.push(String(event.reason?.code ?? event.reason))) }
+    const get = globalThis.__get ??= IDBObjectStore.prototype.get
+    globalThis.__armed = true
+    IDBObjectStore.prototype.get = function (...args) {
+      const request = get.apply(this, args)
+      if (globalThis.__armed && this.name === 'control' && this.transaction.mode === 'readonly') { globalThis.__armed = false; this.transaction.abort() }
+      return request
+    }
+  })
+  const b = await ctx.newPage()
+  await b.goto(origin)
+  await b.locator('nav [data-tab="accounts"]').waitFor()
+  const spend = async (merchant, key) => {
+    await b.click('[data-action=quick]')
+    await b.click('[data-action=pick-merchant]'); await b.fill('input[data-field=merchant]', merchant); await b.click('[data-action=close-picker]')
+    await b.locator('.quick .category').first().click()
+    await b.click(`[data-key="${key}"]`)
+    await b.click('[data-action=confirm]')
+    await b.waitForSelector('.quick.done')
+    await b.click('.quick.done [data-action=close]')
+  }
+  // Home in tab A.
+  await tab(a, 'home'); await a.locator('.worth').waitFor()
+  await arm(a)
+  await spend('Probe Home', '3')
+  const alert = a.getByRole('alert').filter({ hasText: 'Non riesco a leggere i dati' })
+  await alert.waitFor()
+  await a.click('[data-action=retry]')
+  await a.locator('.worth').waitFor()
+  // A Conti draft in tab A: nothing is redrawn, nothing is lost.
+  await tab(a, 'accounts')
+  const host = a.locator('.phase02-host')
+  await host.locator('.account-row', { hasText: 'Conto principale' }).first().click()
+  await host.getByRole('button', { name: 'Sposta denaro' }).click()
+  await host.locator('[name=amount]').fill('123')
+  await arm(a)
+  await spend('Probe Conti', '4')
+  await a.waitForTimeout(1000)
+  assert.equal(await host.locator('[name=amount]').inputValue(), '123')
+  assert.deepEqual(await a.evaluate(() => globalThis.__unhandled), [], 'no unhandled rejection')
+  assert.deepEqual(errors, [])
+})

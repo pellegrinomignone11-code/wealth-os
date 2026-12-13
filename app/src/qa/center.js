@@ -69,7 +69,7 @@ function nodeRow([id, title, source, profiles, ...loaders]) {
       }
     }
     await settle()
-    q.evidence({ tests: results, unhandledRejections: [...q.unhandled] })
+    q.evidence({ tests: results, unhandledRejections: [...q.unhandled], uncaughtErrors: [...q.uncaught] })
     q.equal(`Test della suite superati (${results.length})`, results.filter(r => r.status === 'FAIL').map(r => r.name + ': ' + r.error), [])
     return { tests: results.length }
   } }
@@ -132,19 +132,43 @@ async function fingerprint() {
 }
 
 // ---------- Registry ----------
-// F004-2: an asynchronous error that nobody handles (an unhandled rejection) is never a PASS. Every row runs with its
-// own listener: the rejections are kept as evidence and the row FAILS with an explicit assertion. The listener is
-// removed in a finally, whatever happens (failure, timeout, stop, build changed); the runner deletes the row's
-// synthetic databases in its own finally.
-const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+// F004-2 / 005-A: an asynchronous error that nobody handles is never a PASS, whichever form it takes: a rejected
+// promise without a handler (`unhandledrejection`) or an exception thrown in an asynchronous callback (`error`, e.g. a
+// timer, an IndexedDB or BroadcastChannel callback). One pair of listeners for the page, installed once and never
+// stacked: while a row runs, what they receive belongs to that row (evidence + FAIL with an explicit assertion); while a
+// run is in progress but between rows (an error that arrives late, after its row has settled), it is recorded as
+// unattributed in the run's evidence and never charged to the next row; outside a run they do nothing.
+// The runner deletes the row's synthetic databases in its own finally.
+const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setTimeout(resolve, 0)) }
+const errorWatch = { row: null, run: null, installed: false }
+const describe = value => String(value?.code ?? value?.message ?? value).slice(0, 200)
+function watchErrors() {
+  if (errorWatch.installed) return
+  errorWatch.installed = true
+  const take = (kind, text, event) => {
+    const target = errorWatch.row ?? errorWatch.run
+    if (!target) return
+    target[kind].push(text)
+    event.preventDefault()
+  }
+  addEventListener('unhandledrejection', event => take('unhandled', describe(event.reason), event))
+  addEventListener('error', event => take('errors', describe(event.error ?? event.message), event))
+}
 const watched = row => ({ ...row, run: async (q, options) => {
-  const unhandled = []
-  const record = event => { unhandled.push(String(event.reason?.code ?? event.reason?.message ?? event.reason).slice(0, 200)); event.preventDefault() }
-  addEventListener('unhandledrejection', record)
+  watchErrors()
+  const collected = { unhandled: [], errors: [] }
+  errorWatch.row = collected
   let result
-  try { result = await row.run(Object.assign(Object.create(q), { unhandled }), options) }
-  finally { await settle(); removeEventListener('unhandledrejection', record) }
-  q.equal('Nessun errore asincrono non gestito', unhandled, [])
+  // Fault injection for the QA Center's own tests (005-A): dormant unless a test defines it; QA build only.
+  try { globalThis.WEALTH_QA_FAULT?.(row.id) } catch { /* a probe never breaks the run */ }
+  let failure = null
+  try { result = await row.run(Object.assign(Object.create(q), { unhandled: collected.unhandled, uncaught: collected.errors }), options) }
+  catch (error) { failure = error }
+  finally { await settle(); if (errorWatch.row === collected) errorWatch.row = null }
+  const caught = [...collected.unhandled, ...collected.errors]
+  // Kept as evidence also when the row has already failed for another reason.
+  if (failure) { if (caught.length) try { q.equal('Nessun errore asincrono non gestito', caught, []) } catch { /* recorded */ } throw failure }
+  q.equal('Nessun errore asincrono non gestito', caught, [])
   return result
 } })
 function registry() {
@@ -251,6 +275,8 @@ async function report(state, model) {
     profile: run?.profile ?? null, startedAt: run?.startedAt ?? null, endedAt: run?.endedAt ?? null, durationMs: run?.durationMs ?? 0,
     summary: { PASS: count('PASS'), FAIL: count('FAIL'), BLOCKED: count('BLOCKED'), 'NOT RUN': count('NOT RUN'), SKIP: count('SKIP') },
     isolation: state.isolation ?? { status: 'NOT RUN' },
+    // 005-A: asynchronous errors that arrived during the run but outside any row (late callbacks): never silent.
+    unattributedErrors: state.run?.unattributed ? { status: state.run.unattributed.unhandled.length + state.run.unattributed.errors.length ? 'FAIL' : 'PASS', ...state.run.unattributed } : { status: 'NOT RUN' },
     tests,
     checkpoints: CHECKPOINTS.map(({ id, title }) => ({ id, title, status: checkpoints[id]?.status === 'PASS' || checkpoints[id]?.status === 'FAIL' ? checkpoints[id].status : 'NOT RUN',
       prepared: Boolean(checkpoints[id]), note: checkpoints[id]?.note ?? null, evidence: checkpoints[id]?.evidence ?? null })),
@@ -292,6 +318,8 @@ function mount(container, { close }) {
     state.run = newRun(rows, profile, profile === 'stress' ? { size: 1000, repetitions: 1 } : { size: 0, repetitions: 1 }) // K01: 1.000 eventi nello Stress
     state.isolation = { status: 'NOT RUN' }
     save()
+    watchErrors()
+    errorWatch.run = state.run.unattributed = { unhandled: [], errors: [] }
     try {
       await exclusive(async () => {
         const before = await fingerprint()
@@ -303,6 +331,7 @@ function mount(container, { close }) {
       const build = state.run.tests.find(t => t.id === 'S01')?.result
       if (build) state.build = build
     } catch (error) { message = 'Collaudo non avviato: ' + (error.code ?? error.message) }
+    finally { await settle(); errorWatch.row = null; errorWatch.run = null }
     running = null
     save()
   }
@@ -329,6 +358,7 @@ function mount(container, { close }) {
         ${running ? `<button class="text-button" data-qa="stop">Interrompi</button>` : ''}
         <p class="caption" role="status">${run ? `${done}/${applicable.length} · ${escape(counts)}${run.current ? ' · ' + escape(run.current + (run.step ? ': ' + run.step : '')) : ''} · ${Math.round((run.durationMs ?? 0) / 1000)} s` : 'Nessun collaudo eseguito.'}${message ? ' · ' + escape(message) : ''}</p>
         <p class="caption">Isolamento del libro attivo: ${escape(state.isolation?.status ?? 'NOT RUN')}</p>
+        ${(state.run?.unattributed?.unhandled.length || state.run?.unattributed?.errors.length) ? `<p class="caption">Errori asincroni fuori dalle prove: FAIL (${state.run.unattributed.unhandled.length + state.run.unattributed.errors.length})</p>` : ''}
         <div class="rows" role="list">${list.filter(t => t.status !== 'SKIP').map(t => row(t.status, `${t.id} · ${t.title}`, t.error ? (t.assertions?.filter(x => !x.pass).map(x => x.label).join(', ') || t.error) : (t.evidence?.tests ? `${t.evidence.tests.filter(x => x.status === 'PASS').length}/${t.evidence.tests.length} test` : ''))).join('')}</div>
       </section>
       <section class="block">

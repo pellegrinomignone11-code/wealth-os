@@ -76,6 +76,32 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     assert.deepEqual(report.checkpoints.map(c => c.status), ['NOT RUN', 'NOT RUN', 'NOT RUN'])
     assert.equal(worthBefore, 0)
 
+    // 005-A: an exception in an asynchronous callback (error event) and an unhandled rejection make THEIR row FAIL, with
+    // the error kept in the row; no other row is charged with them (no contamination); listeners are not stacked.
+    await page.evaluate(() => {
+      globalThis.WEALTH_QA_FAULT = id => {
+        if (id === 'S01') Promise.reject(Object.assign(new Error('probe'), { code: 'INJECTED-REJECTION' }))
+        if (id === 'S02') setTimeout(() => { throw Object.assign(new Error('probe'), { code: 'INJECTED-ERROR' }) }, 0)
+      }
+    })
+    for (let round = 0; round < 2; round++) { // twice: the second run proves that nothing accumulates across runs
+      await page.click('[data-qa=quick]')
+      await page.waitForSelector('[data-qa=stop]', { timeout: 30000 }).catch(() => {})
+      await page.waitForFunction(() => !document.querySelector('[data-qa=stop]') && !document.querySelector('[data-qa=quick]').disabled
+        && /Isolamento del libro attivo: (PASS|FAIL)/.test(document.body.textContent), null, { timeout: 300000, polling: 1000 })
+      const faulty = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
+      const rows = Object.fromEntries(faulty.tests.map(t => [t.id, t]))
+      const failed = id => rows[id].assertions.find(a => a.label === 'Nessun errore asincrono non gestito' && !a.pass)?.actual
+      assert.equal(rows.S01.status, 'FAIL'); assert.deepEqual(failed('S01'), ['INJECTED-REJECTION'])
+      assert.equal(rows.S02.status, 'FAIL'); assert.deepEqual(failed('S02'), ['INJECTED-ERROR'])
+      for (const t of faulty.tests.filter(t => !['S01', 'S02', 'SKIP'].includes(t.id) && t.status !== 'SKIP'))
+        assert.equal(t.status, 'PASS', 'not charged to ' + t.id)
+      assert.equal(faulty.unattributedErrors.status, 'PASS')
+      assert.equal(faulty.isolation.status, 'PASS')
+    }
+    await page.evaluate(() => { delete globalThis.WEALTH_QA_FAULT })
+    errors.splice(0, errors.length, ...errors.filter(message => !message.includes('probe'))) // the injected exception itself
+
     // C01: a reload is NOT a close; a new session is.
     for (const id of ['C01', 'C02', 'C03']) { await page.click(`[data-qa=prepare][data-id=${id}]`); await page.waitForFunction(id => JSON.parse(localStorage.getItem('wealth-os-qa-center-checkpoints-v1') ?? '{}')[id], id) }
     await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })

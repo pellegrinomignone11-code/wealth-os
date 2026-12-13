@@ -4,12 +4,11 @@
 // Contents under wealth-os/app-qa/: the prototype, web manifest, icons, versioned service worker.
 // Synthetic data only; the book lives in this origin's localStorage (key wealth-os-experience-v1), never in production.
 import { execFileSync, execSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, utimesSync, copyFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
 import { build as bundle } from 'esbuild'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -47,18 +46,9 @@ await bundle({
 })
 
 // Icons: obsidian square, gold W monogram, "QA" mark, so the home-screen icon cannot be mistaken for production.
-const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#080A0D"/>
-  <path d="M96 150 L176 362 L256 206 L336 362 L416 150" fill="none" stroke="#C4A875" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="256" y="452" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="64" font-weight="600" letter-spacing="10" fill="#E8DFCD">QA</text></svg>`
-writeFileSync(join(dir, 'icon.svg'), icon)
-const browser = await chromium.launch()
-const page = await browser.newPage()
-for (const size of [180, 192, 512]) {
-  await page.setViewportSize({ width: size, height: size })
-  await page.setContent(`<style>html,body{margin:0}</style><img src="data:image/svg+xml;base64,${Buffer.from(icon).toString('base64')}" width="${size}" height="${size}">`)
-  await page.screenshot({ path: join(dir, `icon-${size}.png`) })
-}
-await browser.close()
+// Committed sources (app/qa-icons, rendered by its render.mjs), copied as they are: the package does not rasterise,
+// so the PNGs and BUILD.json are the same on every machine (Certification 005).
+for (const name of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png']) copyFileSync(join(here, 'qa-icons', name), join(dir, name))
 
 writeFileSync(join(dir, 'manifest.webmanifest'), JSON.stringify({
   name: 'Wealth OS · QA', short_name: 'WOS QA', id: './', start_url: './', scope: './', display: 'standalone',

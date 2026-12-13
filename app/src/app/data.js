@@ -127,7 +127,14 @@ function connectTabs() {
   if (!globalThis.BroadcastChannel || channel) return
   channel = new BroadcastChannel(DATABASE)
   channel.unref?.() // Node: never keeps the process alive
-  channel.onmessage = async () => { await rebuildIndex(); Object.assign(store, pick(readPreferences())); for (const l of listeners) l() }
+  // 005-B: a message only marks the index stale and tells the UI; nothing is read here, so nothing can reject here. The
+  // UI redraws when nothing is being edited, and its render() rebuilds through fresh(): a failed read shows the
+  // Signature message with Riprova there; with a draft open, the rebuild waits for the next view.
+  channel.onmessage = () => {
+    stale = true
+    try { Object.assign(store, pick(readPreferences())) } catch { /* preferences are optional */ }
+    for (const l of listeners) l()
+  }
 }
 const pick = p => ({ holds: p.holds ?? store.holds, dismissed: p.dismissed ?? store.dismissed, linked: p.linked ?? store.linked, timings: p.timings ?? store.timings,
   legacyAcknowledged: p.legacyAcknowledged ?? store.legacyAcknowledged })
@@ -156,7 +163,12 @@ const announce = () => { try { channel?.postMessage('commit') } catch { /* other
 // ledger-derived index stale, and the next view rebuilds it before reading. One book, no per-screen copies.
 let stale = false
 export const invalidate = () => { stale = true } // a restore or a purge changes the active book without a commit
-export async function fresh() { if (stale) { stale = false; await rebuildIndex() } }
+// A rebuild that fails leaves the index stale, so Riprova rebuilds again (005-B).
+export async function fresh() {
+  if (!stale) return
+  stale = false
+  try { await rebuildIndex() } catch (error) { stale = true; throw error }
+}
 
 // The demo book is prepared in memory and enters IndexedDB with ONE activation: an interrupted first opening never
 // leaves a partial book. Demo history keeps its synthetic recording times (engine clock during seeding only).

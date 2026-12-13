@@ -76,7 +76,9 @@ Su iPhone i tempi saranno maggiori.
 Con i guasti iniettati nelle transazioni, l'adattatore IndexedDB lascia rifiuti di promesse non gestiti (`ABORTED`) per richieste ancora pendenti al momento dell'abort. La causa era nel motore ed è stata corretta da Claude Code (D51).
 
 Dal F004-2 un errore asincrono non gestito non è mai PASS:
-- ogni riga del QA Center ha un proprio ascoltatore, rimosso in un `finally` qualunque cosa accada (fallimento, timeout, Stop, build cambiata); i database sintetici della riga sono cancellati dal runner nel suo `finally`;
+- dal 005-A conta anche l'eccezione lanciata in una callback asincrona (evento `error`), oltre alla promessa rifiutata senza gestore (`unhandledrejection`);
+- la pagina ha una sola coppia di ascoltatori, installata una volta e mai duplicata. Durante una riga, ciò che ricevono appartiene a quella riga: evidenze ed esito FAIL, anche se la riga era già fallita per altro. Durante un collaudo ma tra due righe, l'errore va nel report come `unattributedErrors` (FAIL) e non viene addebitato alla riga successiva. Fuori da un collaudo non fanno nulla;
+- i database sintetici della riga sono cancellati dal runner nel suo `finally`;
 - i rifiuti restano nelle evidenze (`unhandledRejections`) e la riga è FAIL con l'asserzione esplicita «Nessun errore asincrono non gestito»;
 - la correzione del motore di Claude Code (PR #21, `66ea205`) è integrata: le richieste già accodate vengono gestite quando l'accodamento fallisce, e N-D36 e N-F002 sono PASS senza rejection. `qa-center.test` lo verifica in modo stretto.
 

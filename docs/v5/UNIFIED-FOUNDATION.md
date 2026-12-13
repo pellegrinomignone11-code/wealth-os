@@ -141,6 +141,18 @@ Baseline `facf3bb`.
 - **QA Center, pacchetto finale:** Quick Test, Full Certification e Stress Test eseguiti; esiti nella PR.
 - **D54:** approvato dal Founder. Il Design System Signature è il riferimento permanente.
 
+## Final Foundation Closure (Certification 005)
+
+Baseline `6455717`. F004-1 e F004-4 sono FIXED e la correzione del motore è validata da Codex.
+
+| Finding | Causa | Correzione | Prima → dopo (probe `probe005`, stesso script sui due pacchetti) |
+|---|---|---|---|
+| **005-A** QA Center | Il controllo intercettava solo `unhandledrejection` | Ascoltatori `unhandledrejection` ed `error` unici, attribuiti alla riga in corso. Errori tra le righe registrati a parte nel report. Evidenze conservate anche per una riga già fallita; nessun ascoltatore duplicato | S02 con un'eccezione asincrona: **PASS → FAIL** con evidenza `PROBE-ASYNC-ERROR`; nessun'altra riga coinvolta |
+| **005-B** schede | Il messaggio BroadcastChannel ricostruiva l'indice prima di avvisare la UI e rigettava | Il messaggio segna l'indice da aggiornare e avvisa la UI. La rilettura avviene in `render()`, che mostra «Non riesco a leggere i dati» con Riprova. Un indice che non si ricostruisce resta da aggiornare | Home: **`ABORTED` non gestito, nessun messaggio → nessuna rejection, messaggio con Riprova, Home riaperta**. Bozza Conti: **rejection → nessuna**, 123 intatto, nessun ridisegno |
+| **Riproducibilità** | Le icone PNG erano rasterizzate da Chromium a ogni build: il risultato dipende dalla versione del browser e dai caratteri di sistema (Playwright 1.63 qui, 1.65.2 da Codex). `BUILD.json` ne riporta gli hash | Icone versionate in `app/qa-icons` (rigenerabili con `render.mjs`); il pacchetto le copia senza rasterizzare | `qa-package.test`: icone identiche ai sorgenti; `verify-qa-package.mjs`: 42 file e ZIP identici |
+
+Regressioni: `qa-center.test` (005-A su due collaudi consecutivi), `conti.test` (005-B, Home e bozza Conti).
+
 ## Aperti (requisiti di produzione)
 
 1. **F003-1:** blocco di produzione aperto.

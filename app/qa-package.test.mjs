@@ -31,6 +31,15 @@ function nextDeployment() {
   return root
 }
 
+// Certification 005, reproducibility: the icons are the committed sources (app/qa-icons), never rasterised at build
+// time (a rasterisation depends on the browser version and on the system fonts).
+test('pacchetto QA: icone identiche ai sorgenti versionati, indipendenti dalla toolchain', () => {
+  const root = unpack()
+  for (const name of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'])
+    assert.ok(readFileSync(join(root, 'wealth-os/app-qa', name)).equals(readFileSync(join(here, 'qa-icons', name))), name)
+  assert.doesNotMatch(readFileSync(join(here, 'qa-package.mjs'), 'utf8'), /from 'playwright'|chromium\./)
+})
+
 test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiornamento che protegge le bozze (Quick Entry e Conti), nessun 404', { timeout: 300000 }, async () => {
   let root = unpack()
   const requests = []
