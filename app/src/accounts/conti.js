@@ -477,8 +477,7 @@ function movementEditor(kind, selectedId) {
   if (transfer) {
     field(form, 'from', 'Da', { options: fundingOptions(), value: kind === 'transfer' ? selectedId ?? undefined : undefined })
     field(form, 'to', 'A', { options: fundingOptions(kind === 'topup' ? 'prepaid' : undefined), value: kind === 'topup' ? selectedId : undefined })
-    // The fee needs an expense category for fees; the approved Signature set has none, so the field appears only in a
-    // book that has one (decision pending: see docs/v5/UNIFIED-FOUNDATION.md).
+    // D52: the fee is a real expense on the Commissioni category of the book, recorded once inside the transfer.
     if (hooks.feeCategory()) amountField(form, 'fee', 'Commissione (facoltativa)', false)
     form.append(note('Registra uno spostamento già fatto.'))
   } else if (expense) {

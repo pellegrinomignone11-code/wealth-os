@@ -50,5 +50,5 @@ export const disclosure = ({ action, open, label }) =>
 
 export const keypad = keys => `<div class="keypad">${keys.map(k => `<button class="key" data-key="${k.value}" aria-label="${escape(k.label ?? k.value)}">${k.glyph ? glyph(k.glyph, ICON_LARGE) : `<span>${escape(k.value)}</span>`}</button>`).join('')}</div>`
 
-export const pill = ({ icon, label, action }) =>
-  `<button class="pill" data-action="${action}">${glyph(icon, ICON, 'accent')}<span>${escape(label)}</span>${glyph('down', ICON, 'quiet')}</button>`
+export const pill = ({ icon, label, action, name }) =>
+  `<button class="pill" data-action="${action}"${name ? ` aria-label="${escape(name)}"` : ''}>${glyph(icon, ICON, 'accent')}<span>${escape(label)}</span>${glyph('down', ICON, 'quiet')}</button>`

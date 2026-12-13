@@ -10,7 +10,17 @@ export async function ensureStructure(engine) {
     ...Object.entries(INCOME_CATEGORIES).map(([id, label]) => [id, 'income', label])]
   for (const [id, cls, label] of technical) await engine.dispatch({ id: 'setup-' + id, action: 'account',
     account: { id, class: cls, label, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }, await engine.context())
+  await ensureFees(engine)
   await ensureSuspense(engine)
+}
+
+// D52: "Commissioni", the expense category of transfer fees. Every book has it: new books from ensureStructure, books
+// that predate D52 (demo, restored copies) when they are opened. A fee is a real expense on this category; the
+// transfer itself stays a transfer (never consumption) and the fee is recorded once, inside the transfer command.
+export const FEES = 'fees'
+export async function ensureFees(engine) {
+  await engine.dispatch({ id: 'setup-' + FEES, action: 'account',
+    account: { id: FEES, class: 'expense', label: 'Commissioni', currency: 'EUR', openingDate: '2000-01-01', monetary: false } }, await engine.context())
 }
 
 // A new, empty book for the normal build: nothing demonstrative is inserted (D46 / Unified Foundation).

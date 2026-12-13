@@ -44,7 +44,7 @@ export function quickView(s, { categories, methods, today }) {
 
     <p class="entry ${s.prefilled ? 'suggested' : ''} ${s.minor === '0' ? 'empty' : ''}" aria-live="polite"><span>${escape(s.text || '0')}</span><span class="cur">&nbsp;€</span><span class="caret" aria-hidden="true"></span></p>
 
-    <div class="meta">${pill({ icon: methods.icon(s.method), label: methods.label(s.method), action: 'pick-method' })}${pill({ icon: 'calendar', label: dayLabel(s.date, today), action: 'pick-date' })}</div>
+    <div class="meta">${pill({ icon: methods.icon(s.method), label: methods.label(s.method), action: 'pick-method', name: (income ? 'Conto: ' : 'Conto o carta: ') + methods.label(s.method) })}${pill({ icon: 'calendar', label: dayLabel(s.date, today), action: 'pick-date' })}</div>
 
     ${keypad(KEYS)}
     ${s.warning ? `<p class="warning">${glyph('alert', ICON)}<span>${text.same} registrata ${s.warning.seconds} secondi fa. Tocca di nuovo per registrarla comunque.</span></p>` : ''}

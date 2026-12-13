@@ -88,16 +88,28 @@ Test: `app/conti.test.mjs`, `app/visual.test.mjs`. Gli screenshot sono in `docs/
 
 Le suite del motore non sono cambiate: il motore non è stato modificato (D51).
 
-## Aperti e decisioni richieste
+## Final Refinement (D52–D54)
 
-1. **Commissione sui trasferimenti.** L'editor Phase 02 la registrava sulla categoria di test `expense`, che il libro Signature non ha.
-   - Il campo appare solo in un libro con una categoria `fees`.
-   - Aggiungere "Commissioni" al set approvato delle categorie richiede l'approvazione del Founder.
-2. **Etichetta del conto corrente come metodo di spesa:** ora è il nome del conto ("Conto principale"), non più "Conto". Serve a distinguere più conti; non è visibile nelle schermate approvate.
-3. **ABORTED (D51):** documentato in `QA-CENTER.md` e registrato dal QA Center (`unhandledRejections`), senza alcun effetto sui risultati.
-   - Resta da sottoporre a verifica specialistica (Claude Code) prima della certificazione finale.
+- **D52 · Commissioni.**
+  - Ogni libro ha la categoria di spesa `fees` "Commissioni": i nuovi da `ensureStructure`, quelli precedenti (demo, copie ripristinate) all'apertura, una sola volta (`setup-fees`, idempotente).
+  - Il campo "Commissione (facoltativa)" è di nuovo nei trasferimenti di Conti. La commissione è una spesa effettiva sulla categoria, registrata una sola volta dentro il comando di trasferimento: nessun comando in più, nessun nuovo contratto.
+  - Il trasferimento resta un trasferimento: il mese registra come spesa la sola commissione e il patrimonio scende della sola commissione. Né il trasferimento né la commissione diventano suggerimenti di Quick Entry (D49).
+  - Test: `unified.test` D52 (motore e Home), `conti.test` D52 (interfaccia: 100,00 € + 1,50 € escono, 100,00 € arrivano).
+- **D53 · Nome del conto.**
+  - Quick Entry mostra il nome effettivo, compreso quello rinominato in Conti (correzione: prima mostrava l'etichetta originale). Lo stesso vale per la Home.
+  - I nomi lunghi:
+    - nella pillola restano su una riga con ellissi, il nome completo è nell'etichetta di accessibilità e la data non si sposta;
+    - nel foglio di scelta vanno a capo dentro lo schermo.
+  - Test: `conti.test` D53, con un nome di 72 caratteri.
+- **D54 · Compact Flat.** Le regole sono consolidate in `DESIGN-SYSTEM.md` § 11. L'approvazione estetica delle schermate secondarie resta in sospeso. La tavola con gli screenshot reali è `docs/v5/screens/unified/board.jpg`.
+
+## Aperti
+
+1. **D54:** verifica visiva e approvazione delle schermate secondarie (tavola riepilogativa).
+2. **ABORTED (D51):** documentato in `QA-CENTER.md` e registrato dal QA Center (`unhandledRejections`), senza effetti sui risultati.
+   - Va sottoposto a verifica specialistica (Claude Code) prima della certificazione finale.
    - La durabilità stretta va valutata separatamente prima della produzione.
    - Nessuna modifica autonoma al motore.
-4. **F003-1:** blocco di produzione aperto.
-5. **Verifiche fisiche su iPhone:** NOT RUN. Nessun test browser o iPhone è dichiarato oltre a quelli automatici in Chromium.
-6. **Patrimonio:** segnaposto (D48). Il campo esercente dedicato appartiene alla Phase 03 (D50).
+3. **F003-1:** blocco di produzione aperto.
+4. **Verifiche fisiche su iPhone:** NOT RUN. Nessun test browser o iPhone dichiarato oltre a quelli automatici in Chromium.
+5. **Patrimonio:** segnaposto (D48). Il campo esercente dedicato appartiene alla Phase 03 (D50).

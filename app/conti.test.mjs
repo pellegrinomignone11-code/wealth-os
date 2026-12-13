@@ -36,18 +36,18 @@ after(async () => { await browser?.close(); server?.close(); await phase02?.clos
 const context = () => browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, defaultBrowserType: 'chromium' })
 
 // The approved Signature book (signature.test.mjs), built in the Phase 02 shell; returns the shell page and the backup.
-async function phase02Book() {
+async function phase02Book(bankLabel = 'Conto principale') {
   const page = await (await context()).newPage()
   await page.goto(phase02.url)
   await page.waitForFunction(() => navigator.serviceWorker.controller)
-  const raw = await page.evaluate(async () => {
+  const raw = await page.evaluate(async bankLabel => {
     const qa = await import('../engine/accounts/fixtures.js')
     const { createEngine } = await import('../engine/application/engine.js')
     const { openAccountsIndexedDB } = await import('../engine/persistence/indexed-db.js')
     const port = await openAccountsIndexedDB({ name: 'wealth-os-v5-accounts-qa' })
     const engine = createEngine(port, { accountsEnabled: true, clock: qa.clock })
     await qa.seed(engine)
-    await qa.send(engine, qa.command('edit-bank', 'account.edit', { accountId: 'bank', displayName: 'Conto principale' }))
+    await qa.send(engine, qa.command('edit-bank', 'account.edit', { accountId: 'bank', displayName: bankLabel }))
     await qa.send(engine, qa.movement('funds-bank', 'income', { accountId: 'bank', minor: '1390000', categoryId: 'income' }))
     const deposit = qa.openAccount('risparmi', 'deposit', '800000')
     deposit.account.label = 'Risparmi'
@@ -69,7 +69,7 @@ async function phase02Book() {
     const raw = await engine.exportBackup()
     port.close()
     return raw
-  })
+  }, bankLabel)
   await page.reload()
   await page.getByText('25.000,00 €', { exact: true }).waitFor()
   await page.evaluate(() => document.fonts.ready)
@@ -228,4 +228,87 @@ test('una spesa in Quick Entry aggiorna Conti, storico e Home una sola volta; il
   assert.equal(await other.locator('.picker [data-action=choose-merchant][data-id="Panificio Aurora"]').count(), 1, 'Quick Entry history travels with the book')
   if (shots) await page.screenshot({ path: join(shots, 'backup-app.png') })
   assert.deepEqual([...errors, ...otherErrors], [])
+})
+
+// D53: the account's own name in Quick Entry, whatever its length, without breaking the layout.
+test('D53: nome lungo del conto in Quick Entry senza rompere il layout', { timeout: 180000 }, async () => {
+  const long = 'Conto corrente cointestato Banca Popolare di Sondrio — filiale di Milano'
+  const { raw } = await phase02Book(long)
+  const page = await (await context()).newPage()
+  const errors = errorsOf(page)
+  await page.goto(origin)
+  await page.locator('nav [data-tab="accounts"]').waitFor()
+  const file = join(out, 'nome-lungo.json')
+  writeFileSync(file, raw)
+  await tab(page, 'more')
+  await page.getByRole('button', { name: 'Backup e ripristino' }).click()
+  await page.getByLabel('Seleziona una copia').setInputFiles(file)
+  await page.getByRole('button', { name: 'Mostra anteprima ripristino' }).click()
+  await page.getByRole('button', { name: 'Prepara ripristino' }).click()
+  await page.getByRole('button', { name: 'Attiva copia preparata' }).click()
+  await page.getByText('Copia attivata. I dati precedenti sono conservati.').waitFor()
+  await tab(page, 'home')
+  await page.click('[data-action=quick]')
+  await page.getByRole('radio', { name: 'Entrata' }).click() // income: the current account is the default
+  const geometry = () => page.evaluate(() => {
+    const meta = document.querySelector('.quick .meta').getBoundingClientRect()
+    const [method, date] = [...document.querySelectorAll('.quick .meta .pill')]
+    const name = method.querySelector('span')
+    return { meta: [meta.left, meta.right, meta.height], method: method.getBoundingClientRect().right, date: [date.getBoundingClientRect().left, date.getBoundingClientRect().right],
+      clipped: name.scrollWidth > name.clientWidth, oneLine: name.getBoundingClientRect().height < 30, label: method.getAttribute('aria-label'),
+      overflow: document.documentElement.scrollWidth > innerWidth }
+  })
+  const g = await geometry()
+  assert.equal(g.label, 'Conto: ' + long, 'the full name for VoiceOver')
+  assert.ok(g.clipped && g.oneLine, 'one line, ellipsis')
+  assert.ok(g.method <= g.date[0] && g.date[1] <= g.meta[1] + 0.5, 'the date stays in its place')
+  assert.ok(!g.overflow, 'no horizontal scroll')
+  if (shots) await page.screenshot({ path: join(shots, 'd53-entrata.png') })
+  // The picker shows the whole name, wrapped inside the screen.
+  await page.click('.quick [data-action=pick-method]')
+  const option = page.locator('.option', { hasText: 'Banca Popolare di Sondrio' })
+  assert.equal(await option.locator('.row-text > span').first().innerText(), long)
+  const box = await option.boundingBox()
+  assert.ok(box.x >= 0 && box.x + box.width <= 390.5, 'inside the screen')
+  if (shots) await page.screenshot({ path: join(shots, 'd53-picker.png') })
+  assert.deepEqual(errors, [])
+})
+
+// D52: the transfer fee is back in Conti e Carte; recorded once, as a real expense on Commissioni; the transfer itself
+// is not consumption (Home: month expenses move by the fee only; Quick Entry learns nothing from it).
+test('D52: trasferimento con commissione da Conti', { timeout: 180000 }, async () => {
+  const { raw } = await phase02Book()
+  const page = await (await context()).newPage()
+  const errors = errorsOf(page)
+  await page.goto(origin)
+  await page.locator('nav [data-tab="accounts"]').waitFor()
+  await restoreInApp(page, raw)
+  const host = page.locator('.phase02-host')
+  const row = name => host.locator('.account-row', { hasText: name }).first().innerText()
+  assert.match(await row('Conto principale'), /14\.000,00/)
+  assert.match(await row('Risparmi'), /8\.000,00/)
+  await host.locator('.account-row', { hasText: 'Conto principale' }).click()
+  await host.getByRole('button', { name: 'Sposta denaro' }).click()
+  await host.locator('[name=amount]').fill('100')
+  await host.locator('select[name=to]').selectOption({ label: 'Risparmi' })
+  await host.locator('[name=fee]').fill('1,50')
+  await host.locator('[name=reason]').fill('Giroconto risparmi')
+  if (shots) await page.screenshot({ path: join(shots, 'flat-transfer.png'), fullPage: true })
+  await host.getByRole('button', { name: 'Controlla registrazione' }).click()
+  await host.getByText('Commissione € 1,50.').waitFor()
+  await host.getByRole('button', { name: 'Conferma registrazione' }).click()
+  await tab(page, 'accounts')
+  await host.getByText('Conto principale').first().waitFor()
+  assert.match(await row('Conto principale'), /13\.898,50/, 'amount and fee leave the account')
+  assert.match(await row('Risparmi'), /8\.100,00/, 'the amount only arrives')
+  // Commissioni is an expense category of the book, offered by Quick Entry; the transfer is not a suggestion.
+  await tab(page, 'home')
+  await page.click('[data-action=quick]')
+  await page.click('[data-action=pick-category]')
+  await page.locator('.picker [data-action=choose-category][data-id=fees]').waitFor()
+  await page.click('[data-action=close-picker]')
+  await page.click('[data-action=pick-merchant]')
+  await page.locator('.picker').waitFor()
+  assert.equal(await page.locator('.picker [data-action=choose-merchant][data-id="Giroconto risparmi"]').count(), 0, 'no suggestion from the transfer or its fee')
+  assert.deepEqual(errors, [])
 })

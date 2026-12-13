@@ -3,7 +3,7 @@
 Stato: direzione estetica approvata dal Founder il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6), con le ultime due modifiche: navigazione solo icone e texture confinata all'angolo dell'intestazione.
 Questa approvazione è estetica: i workflow finanziari restano soggetti alle correzioni tecniche e alla revisione indipendente.
 
-Fonte di verità del codice: `prototypes/experience/src/ui/tokens.css` (token) e `components.css` (componenti).
+Fonte di verità del codice: `app/src/ui/tokens.css` (token) e `components.css` (componenti); per Conti e Carte, `engine/accounts/qa/qa.css` più le regole Compact Flat di `app/src/accounts/conti.js` (§ 11).
 La schermata Conti approvata resta invariata; questo documento non la modifica. Estendere il sistema ad altre schermate richiede l'approvazione del Product Owner, schermata per schermata.
 
 ## 1. Principi
@@ -136,3 +136,23 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 5. Aree di tocco ≥ 44 px; etichette ARIA su pulsanti a sola icona.
 6. Testo terziario `--faint` (mai più scuro).
 7. Verifica a 390 × 664 (iPhone 13 con barre di Safari) e confronto prima/dopo per l'approvazione.
+8. Rispetto delle regole permanenti del § 11.
+
+## 11. Regole permanenti · Signature Compact Flat Edition
+
+Riferimento permanente per ogni schermata, nuova o esistente, dell'app unificata (Founder, Unified Foundation Final Refinement). L'approvazione estetica delle schermate secondarie così realizzate resta in sospeso fino alla verifica visiva (D54): le regole sono fisse, il loro esito sulle singole schermate va ancora approvato.
+
+| Regola | Come si applica |
+|---|---|
+| **Manrope** | Unico carattere (Manrope Variable, incluso nell'app). Niente caratteri di sistema per testo o importi |
+| **Importi bianchi e sottili** | `--money` #F5F5F5, pesi 200–300, cifre tabulari. Mai oro, mai grassetto, mai rosso |
+| **Pannelli piatti** | Nessun pannello sopra un pannello. Le schermate secondarie (dettagli, editor, storico, backup) separano le sezioni con un filetto, senza sfondi a riquadro. Un solo riquadro dominante dove dà significato (Home: disponibilità prudenziale; Conti: le carte) |
+| **Bordi quasi invisibili** | Filetti e bordi solo `--line` (#FFFFFF12) o `--divider` (#FFFFFF23) per navigazione e fogli. Spessore 1 px |
+| **Spaziature compatte** | Scala del § 3; nelle schermate secondarie sezioni a 12 px di respiro, campi a 8 px, titolo 25 px. Compattezza senza togliere informazioni |
+| **Accenti champagne** | `--gold` #C4A875 per una sola cosa per sezione: icona, selezione o azione primaria. Il pulsante primario resta l'unico gradiente champagne |
+| **Navigazione senza etichette** | Cinque icone (Home, Conti, Nuovo, Patrimonio, Altro), nomi solo per l'accessibilità; disco champagne dietro "Nuovo" |
+| **Niente ombre pesanti, niente 3D** | Nessuna `box-shadow` decorativa, nessun rilievo, prospettiva o riflesso. Le carte di Conti restano superfici con texture piatta |
+
+Nomi lunghi (D53): un nome di conto o carta si mostra sempre per intero dove c'è spazio (elenchi, fogli di scelta: va a capo dentro lo schermo); nelle pillole resta su una riga con ellissi e il nome completo va nell'etichetta di accessibilità. Il layout non si sposta mai per la lunghezza di un nome.
+
+Ogni modifica a queste regole richiede l'approvazione del Founder. I confronti visivi deterministici (`app/visual.test.mjs`, `app/conti.test.mjs`) proteggono le schermate già approvate.

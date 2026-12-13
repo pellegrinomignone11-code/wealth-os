@@ -16,6 +16,8 @@
 .icon-button { display: inline-grid; place-items: center; width: var(--target); height: var(--target); color: var(--muted); border-radius: var(--radius-small); }
 .icon-button:disabled { color: var(--faint); opacity: .5; }
 .row-text { display: grid; gap: 2px; text-align: left; }
+/* D53: account names of any length: they wrap in lists (never off screen); the methods pill keeps one line with an ellipsis. */
+.row-text > span { overflow-wrap: anywhere; }
 
 /* Texture: the approved gold-wave asset, top of the screen only, masked to fade into Obsidian. */
 .texture { position: absolute; z-index: -1; inset: 0 0 auto 0; height: 300px; pointer-events: none;

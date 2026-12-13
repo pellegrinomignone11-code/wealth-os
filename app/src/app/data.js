@@ -18,7 +18,7 @@ import { metric, monthFigures } from '../../../engine/experimental/metric-qualit
 import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../../engine/experimental/reconciliation2.js'
 import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../engine/experimental/card-matching.js'
 import { seedBook } from '../seed.js'
-import { createEmptyBook } from './structure.js'
+import { createEmptyBook, ensureFees, FEES } from './structure.js'
 
 // D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
@@ -75,7 +75,9 @@ async function rebuildChoices(created = []) {
   const [view, ledger] = await Promise.all([store.engine.accountsView(),
     store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [control.activeBookId]))])
   const contracts = new Map(view.contracts.map(c => [c.id, c]))
-  const label = id => view.cash.find(a => a.id === id)?.label ?? ''
+  // D53: the account's own name, as Conti e Carte shows it (a renamed account shows its new name).
+  const nameOf = a => a?.profile?.displayName ?? a?.label ?? ''
+  const label = id => nameOf(view.cash.find(a => a.id === id))
   const methods = {}
   const cardLabel = card => (card.label || CARD_TYPE[contracts.get(card.contractId)?.type] || 'Carta') + (card.lastFour ? ' •• ' + card.lastFour : '')
   const holdCards = Object.fromEntries(view.holds.map(h => [h.id, cardLabel(view.cards.find(c => c.id === h.cardId) ?? {})]))
@@ -87,7 +89,7 @@ async function rebuildChoices(created = []) {
       detail: contract.type === 'credit' ? 'Addebito mensile sul conto' : contract.type === 'debit' ? label(contract.funding) : 'Carta prepagata' }
   }
   const accounts = view.cash.filter(a => a.class === 'asset' && a.profile?.state === 'active')
-  for (const a of accounts) methods[a.id] = { accountId: a.id, type: a.profile.type, icon: a.profile.type === 'cash' ? 'cash' : 'bank', label: a.label,
+  for (const a of accounts) methods[a.id] = { accountId: a.id, type: a.profile.type, icon: a.profile.type === 'cash' ? 'cash' : 'bank', label: nameOf(a),
     detail: ({ cash: 'Portafoglio', current: 'Addebito diretto', prepaid: 'Conto prepagato' })[a.profile.type] ?? '',
     incomeDetail: ({ cash: 'Portafoglio', current: 'Accredito sul conto', savings: 'Risparmi', deposit: 'Deposito', prepaid: 'Conto prepagato' })[a.profile.type] ?? '' }
   const ofTypes = types => accounts.filter(a => types.includes(a.profile.type)).sort((x, y) => types.indexOf(x.profile.type) - types.indexOf(y.profile.type)).map(a => a.id)
@@ -95,7 +97,7 @@ async function rebuildChoices(created = []) {
   const order = new Map(created.map((id, i) => [id, i]))
   ledger.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
   const active = ledger.filter(row => row.state !== 'archived')
-  store.choices = { holdCards, methods, expense: [...cards.map(c => c.id), ...ofTypes(EXPENSE_ACCOUNTS)], income: ofTypes(INCOME_ACCOUNTS),
+  store.choices = { hasFees: ledger.some(row => row.id === FEES), holdCards, methods, expense: [...cards.map(c => c.id), ...ofTypes(EXPENSE_ACCOUNTS)], income: ofTypes(INCOME_ACCOUNTS),
     categories: Object.fromEntries(ledger.filter(row => ['expense', 'income'].includes(row.class)).map(row => [row.id, row.label])),
     expenseCategories: active.filter(row => row.class === 'expense').map(row => row.id),
     incomeCategories: active.filter(row => row.class === 'income').map(row => row.id) }
@@ -108,6 +110,8 @@ async function rebuildIndex() {
     return control?.activeBookId ? tx.list('audit', [control.activeBookId]) : []
   })
   await rebuildChoices(rows.filter(r => r.command.action === 'account').map(r => r.command.account.id))
+  // D52: a book opened before D52 (demo, restored copy) receives the Commissioni category once.
+  if ((await store.engine.context()).activeBookId && !store.choices.hasFees) { await ensureFees(store.engine); stale = false; return rebuildIndex() }
   const reversed = new Set(rows.filter(r => r.command.action === 'money.reverse').map(r => r.command.originalId))
   store.index = rows.filter(r => r.command.action === 'money.record' && ECONOMIC.includes(r.command.movement.type))
     .map(({ command: { id, movement: m }, clock }) => ({ kind: m.type, id, merchant: m.reason ?? '', categoryId: m.categoryId,
@@ -230,7 +234,7 @@ export async function homeData() {
   const first = series[0].minor, change = BigInt(totals.netWorth) - BigInt(first)
   return {
     t, view, duplicates, differences, series,
-    accountLabel: id => view.cash.find(a => a.id === id)?.label ?? id,
+    accountLabel: id => { const a = view.cash.find(x => x.id === id); return a?.profile?.displayName ?? a?.label ?? id },
     netWorth: metric({ id: 'net-worth', label: 'Patrimonio netto', value: totals.netWorth, quality: 'verified', sources: ['Libro contabile'] }),
     change: { minor: change.toString(), percent: BigInt(first) === 0n ? null : Number(change * 10000n / BigInt(first)) / 100 },
     cash: totals.cash, debts: totals.liabilities,

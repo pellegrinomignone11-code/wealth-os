@@ -56,3 +56,40 @@ test('UF2: metodi e categorie dal libro, regola D49, preautorizzazioni D50', asy
   assert.equal(data.holdLabel('hold-fuel'), 'Debito •• 4821')
   assert.equal(data.holdLabel('hold-hotel'), 'Debito •• 4821')
 })
+
+// D52: Commissioni. Every book has the category (books that predate D52 receive it when opened). A transfer fee is
+// one real expense on it; the transfer is never consumption; nothing is counted twice and nothing becomes a suggestion.
+test('D52: commissione del trasferimento come spesa effettiva, una sola volta, trasferimento non consumo', async () => {
+  const book = data.choices()
+  assert.ok(book.expenseCategories.includes('fees'), 'the demo book (pre-D52) received Commissioni on opening')
+  assert.equal(book.categories.fees, 'Commissioni')
+  const engine = data.store.engine
+  const t = data.quickContext().t
+  const balance = async id => BigInt((await engine.accountsView()).cash.find(a => a.id === id).booked)
+  const home = async () => data.homeData()
+  const [bank0, savings0, h0] = [await balance('bank'), await balance('savings'), await home()]
+  const suggestions0 = data.store.index.length
+  // The command exactly as the Conti e Carte transfer editor builds it.
+  await engine.dispatch({ id: 'conti-transfer-fee', action: 'money.record', movement: { type: 'transfer', date: t.date, minor: '10000',
+    reason: 'Giroconto', accountId: 'bank', to: 'savings', feeMinor: '150', feeAccountId: 'fees' } }, await engine.context())
+  await data.fresh()
+  const h1 = await home()
+  assert.equal(await balance('bank'), bank0 - 10150n, 'the account pays amount and fee')
+  assert.equal(await balance('savings'), savings0 + 10000n, 'the destination receives the amount only')
+  assert.equal(BigInt(h1.month.expenses) - BigInt(h0.month.expenses), 150n, 'month expenses: the fee only, once')
+  assert.equal(h1.month.income, h0.month.income)
+  assert.equal(BigInt(h1.netWorth.value) - BigInt(h0.netWorth.value), -150n, 'net worth moves by the fee only')
+  assert.equal(data.store.index.length, suggestions0, 'neither transfer nor fee becomes a Quick Entry suggestion')
+  // Idempotent: a second opening adds nothing.
+  const bookId = (await engine.context()).activeBookId
+  const accounts = await data.store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [bookId]))
+  assert.equal(accounts.filter(a => a.id === 'fees').length, 1)
+})
+
+// D53: Quick Entry shows the account's own name. Long names stay on one line in the methods row (ellipsis in CSS, the
+// full name in the picker and in the accessible label); the view layer gives the name unchanged.
+test('D53: nome effettivo del conto in Quick Entry', async () => {
+  const book = data.choices()
+  assert.equal(book.methods.bank.label, 'Conto principale')
+  assert.equal(book.methods.cash.label, 'Contanti')
+})
