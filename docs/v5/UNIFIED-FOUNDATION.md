@@ -103,6 +103,26 @@ Le suite del motore non sono cambiate: il motore non è stato modificato (D51).
   - Test: `conti.test` D53, con un nome di 72 caratteri.
 - **D54 · Compact Flat.** Le regole sono consolidate in `DESIGN-SYSTEM.md` § 11. L'approvazione estetica delle schermate secondarie resta in sospeso. La tavola con gli screenshot reali è `docs/v5/screens/unified/board.jpg`.
 
+## Signature Design Consolidation
+
+Baseline `e0dba00`. D52 e D53 sono approvati. Home, Conti e Quick Entry sono il riferimento visivo ufficiale.
+
+**Interventi:**
+- **Schermate secondarie** (dettagli, editor, storico, verifiche, carte, backup), messaggi, stati vuoti, Altro e Patrimonio sono allineati alle regole permanenti di `DESIGN-SYSTEM.md` § 11–12.
+- **Formattazione uniforme:**
+  - importi nella forma "6.433,83 €";
+  - date nella forma "Oggi", "Ieri", "10 dic";
+  - scadenze nella forma "14 dic, 10:30".
+- **Correzione autorizzata:** in Sposta denaro la destinazione non coincide mai con l'origine. Viene proposto un altro conto compatibile oppure, se non ce n'è, è richiesta una scelta esplicita. La regola Phase 02 "Scegli due conti distinti." resta.
+- **Nessun cambiamento** a motore, contratti persistenti o funzionalità.
+
+**Prove:**
+- **Tavole:** `screens/unified/signature-board.jpg` contiene tutte le 32 schermate implementate, con screenshot reali. `screens/unified/signature-before-after.jpg` affianca prima e dopo per le 20 schermate cambiate.
+- **Schermate approvate invariate:** Home, Quick Entry e Conti hanno 0 pixel diversi (`visual.test`, `conti.test`). L'unica eccezione è Conti con un libro vuoto, che ora mostra la riga "Nessun conto aggiunto.", come già accadeva per le carte.
+- **Coerenza grafica automatica** (`design.test`) su 27 schermate:
+  - sulla baseline: 120 problemi, cioè 72 date ISO e 48 importi con "€" davanti;
+  - dopo l'intervento: 0.
+
 ## Aperti
 
 1. **D54:** verifica visiva e approvazione delle schermate secondarie (tavola riepilogativa).
