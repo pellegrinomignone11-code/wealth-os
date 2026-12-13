@@ -4,7 +4,7 @@
 // Contents under wealth-os/app-qa/: the prototype, web manifest, icons, versioned service worker.
 // Synthetic data only; the book lives in this origin's localStorage (key wealth-os-experience-v1), never in production.
 import { execFileSync, execSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, utimesSync, copyFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, utimesSync, copyFileSync, chmodSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -159,7 +159,7 @@ rmSync(output, { force: true })
 // dated at the commit (UTC), so anyone rebuilding this commit obtains the same ZIP and the same checksum.
 const stamp = new Date(Number(git('show -s --format=%ct HEAD')) * 1000)
 const entries = list(stage).map(path => path.slice(stage.length + 1))
-for (const name of entries) utimesSync(join(stage, name), stamp, stamp)
+for (const name of entries) { utimesSync(join(stage, name), stamp, stamp); chmodSync(join(stage, name), 0o644) } // permissions too: a copy keeps its source's mode
 execFileSync('zip', ['-qX', '-D', output, '-@'], { cwd: stage, input: entries.join('\n') + '\n', env: { ...process.env, TZ: 'UTC' } })
 writeFileSync(output + '.sha256', `${sha(output)}  ${output.split('/').pop()}\n`)
 rmSync(stage, { recursive: true, force: true })
