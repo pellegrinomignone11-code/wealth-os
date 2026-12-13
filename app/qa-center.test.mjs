@@ -54,17 +54,14 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     const byId = Object.fromEntries(report.tests.map(t => [t.id, t]))
     assert.equal(byId.S01.status, build.clean ? 'PASS' : 'FAIL', 'S01 tells the truth about the package')
     for (const id of ['S02', 'A02', 'B01', 'D16', 'D17', 'F01', 'G01', 'N-REC']) assert.equal(byId[id].status, 'PASS', id)
-    // F004-2: an unhandled rejection is never a PASS. N-D36 and N-F002 (fault injection) can still meet the engine's
-    // pending-request ABORTED (D51, fix in the engine by Claude Code): then the row is FAIL with that single, explicit
-    // assertion, every subtest PASS and the rejections kept as evidence. Any other failure fails this test.
+    // F004-2: an unhandled rejection is never a PASS (QA Center), and with the engine fix (D51, PR #21) the fault
+    // injection rows meet none: strict PASS, no rejection in the evidence.
     for (const id of ['N-D36', 'N-F002']) {
       const row = byId[id]
       console.log(`${id}: ${row.status}, rejections non gestite ${JSON.stringify(row.evidence?.unhandledRejections ?? [])}`)
-      if (row.status === 'PASS') { assert.deepEqual(row.evidence.unhandledRejections, []); continue }
-      assert.equal(row.status, 'FAIL', id)
-      assert.deepEqual(row.assertions.filter(a => !a.pass).map(a => a.label), ['Nessun errore asincrono non gestito'], id)
-      assert.ok(row.evidence.unhandledRejections.length && row.evidence.unhandledRejections.every(r => r === 'ABORTED'), id)
-      assert.ok(row.evidence.tests.every(t => t.status !== 'FAIL'), id)
+      assert.equal(row.status, 'PASS', id)
+      assert.deepEqual(row.evidence.unhandledRejections, [], id)
+      assert.ok(row.assertions.some(a => a.label === 'Nessun errore asincrono non gestito' && a.pass), id)
     }
     assert.equal(byId['N-D36'].evidence.tests.length, 7)
     assert.equal(byId['N-ACC'].status, 'SKIP', 'full-only suites are not run by Quick')
