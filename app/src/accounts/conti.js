@@ -105,6 +105,16 @@ async function refresh() {
   totals = (await engine.query()).totals
 }
 
+// F004-1: what an update of the QA package (service worker) must never interrupt on these screens: an operation in
+// progress, a form the person has started to fill, a confirmation on screen, a restore being previewed or a prepared
+// copy waiting for activation. The app's wealthIdle() asks this; when the screen becomes idle again, wealth:idle.
+let dirty = false
+export function accountsIdle() {
+  if (!root?.host?.isConnected) return true
+  return !busy && !dirty && !screen.querySelector('[data-preview], [data-restore], [data-pending]')
+}
+const announceIdle = () => queueMicrotask(() => { if (accountsIdle()) dispatchEvent(new Event('wealth:idle')) })
+
 async function guarded(action) {
   if (busy || blocked) return
   const navigation = [...root.querySelectorAll('[data-route]')]
@@ -117,6 +127,7 @@ async function guarded(action) {
     busy = false
     screen.setAttribute('aria-busy', 'false')
     for (const control of navigation) control.disabled = blocked
+    announceIdle()
   }
 }
 
@@ -737,6 +748,7 @@ function recovery() {
   const prepared = catalog.books.filter(book => book.status === 'candidate')
   if (prepared.length && !catalog.control.purge) {
     const section = panel('Copie preparate', note('Quando attivi una copia, i dati attivi restano come copia precedente.'))
+    section.dataset.pending = '' // a restore in progress: no update until it is activated or discarded
     for (const candidate of prepared) {
       const current = candidate.preparedRevision === catalog.control.revision &&
         candidate.preparedGeneration === catalog.control.generation
@@ -788,6 +800,8 @@ function show(next = route, id = detailId) {
   detailId = id
   const sequence = ++viewSequence
   screen.replaceChildren()
+  dirty = false // a new screen: whatever was typed before has been left by the person
+  announceIdle()
   const activeSection = ['entry','expense','income','transfer','topup','capture','settlement'].includes(next) ? 'entry' :
     ['settings','qa','recovery','performance','certification'].includes(next) ? 'settings' : ['home','wealth'].includes(next) ? next : 'accounts'
   if (['home', 'wealth', 'settings', 'qa', 'performance', 'certification', 'entry', 'expense', 'income'].includes(next)) {
@@ -938,6 +952,7 @@ export async function mountAccounts(host, { engine: shared, route: next = 'accou
   hooks = { navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
   if (!host.shadowRoot) {
     const shadow = host.attachShadow({ mode: 'open' })
+    for (const type of ['input', 'change']) shadow.addEventListener(type, event => { if (event.target.closest?.('form')) dirty = true })
     shadow.innerHTML = `<style>${scopedCss}${COMPACT_FLAT}</style><div class="phase02-body">${header}</div>`
     for (const control of shadow.querySelectorAll('[data-icon]')) control.prepend(icon(control.dataset.icon))
     for (const nav of shadow.querySelectorAll('header [data-route]')) {

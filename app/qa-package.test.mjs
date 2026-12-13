@@ -31,7 +31,7 @@ function nextDeployment() {
   return root
 }
 
-test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiornamento che protegge la bozza, nessun 404', { timeout: 300000 }, async () => {
+test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiornamento che protegge le bozze (Quick Entry e Conti), nessun 404', { timeout: 300000 }, async () => {
   let root = unpack()
   const requests = []
   const server = createServer((req, res) => {
@@ -85,11 +85,27 @@ test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiorna
 
     // New deployment while a draft is open: the new worker waits, the draft stays, nothing reloads.
     root = nextDeployment()
+    // F004-1: a draft in Conti e Carte (Sposta denaro) and then its confirmation hold the update too.
+    await page.click('[data-tab=accounts]')
+    const host = page.locator('.phase02-host')
+    await host.locator('.account-row', { hasText: 'Conto principale' }).first().click()
+    await host.getByRole('button', { name: 'Sposta denaro' }).click()
+    await host.locator('[name=amount]').fill('123')
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()))
+    await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then(r => Boolean(r?.waiting)), null, { timeout: 30000 })
+    await page.waitForTimeout(1500)
+    assert.equal(await host.locator('[name=amount]').inputValue(), '123', 'the Conti draft is untouched')
+    assert.equal(await page.evaluate(() => window.WEALTH_QA.version.endsWith('-next')), false, 'no reload while a Conti form is being filled')
+    await host.getByRole('button', { name: 'Controlla registrazione' }).click()
+    await host.locator('[data-preview]').waitFor()
+    await page.evaluate(() => dispatchEvent(new Event('wealth:idle')))
+    await page.waitForTimeout(1500)
+    assert.equal(await host.locator('[data-preview]').count(), 1, 'the confirmation is untouched')
+    assert.equal(await page.evaluate(() => window.WEALTH_QA.version.endsWith('-next')), false, 'no reload while a confirmation is on screen')
+    // From Conti straight into Quick Entry (Nuovo): still something in progress, still no reload.
     await page.click('[data-action=quick]')
     for (let i = 0; i < 12; i++) await page.click('[data-key=del]')
     await page.click('[data-key="4"]'); await page.click('[data-key="2"]')
-    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()))
-    await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then(r => Boolean(r?.waiting)), null, { timeout: 30000 })
     await page.waitForTimeout(1500)
     assert.equal(await page.locator('.quick .entry span').first().textContent(), '42', 'the draft is untouched')
     assert.equal(await page.evaluate(() => window.WEALTH_QA.version.endsWith('-next')), false, 'no reload while a sheet is open')

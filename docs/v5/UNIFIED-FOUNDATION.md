@@ -123,10 +123,23 @@ Baseline `e0dba00`. D52 e D53 sono approvati. Home, Conti e Quick Entry sono il 
   - sulla baseline: 120 problemi, cioè 72 date ISO e 48 importi con "€" davanti;
   - dopo l'intervento: 0.
 
+## Targeted Closure (Certification 004)
+
+Baseline `facf3bb`.
+
+| Finding | Correzione | Regressione |
+|---|---|---|
+| **F004-1** | L'aggiornamento del service worker aspetta anche Conti e Carte: un'operazione in corso, un modulo compilato (anche solo in parte), una conferma sullo schermo, una copia scelta o in anteprima per il ripristino, una copia preparata da attivare. Quando Conti torna libero annuncia `wealth:idle`. Anche l'aggiornamento da un'altra scheda non ridisegna Conti mentre si scrive | `qa-package.test`: bozza in Sposta denaro e poi conferma, nuovo worker in attesa, nessun ricaricamento, valori intatti; poi Quick Entry. `conti.test`: selezione, anteprima e copia preparata di un ripristino bloccano l'aggiornamento; dopo l'attivazione no |
+| **F004-2** (parte QA) | Ogni riga del QA Center ha un ascoltatore proprio, rimosso nel `finally`. Un errore asincrono non gestito rende la riga FAIL con asserzione esplicita ed evidenza. Lo ZIP del pacchetto è ora riproducibile byte per byte: chi ricostruisce il commit ottiene lo stesso checksum e `verify-qa-package.mjs` lo verifica | `qa-center.test`: N-D36 e N-F002 FAIL solo per `ABORTED` (1 e 2), sottotest tutti superati; ogni altra riga PASS; isolamento PASS |
+| **F004-3** | `render()` non rigetta mai. Un errore di lettura durante la navigazione o il refresh da un'altra scheda mostra un messaggio Signature («Non riesco a leggere i dati», nessun dato modificato) con Riprova; la bozza resta in memoria | `conti.test` F004-3: abort iniettato sulla prima lettura di `control` aprendo Home; messaggio, Riprova, Home; nessuna rejection non gestita |
+| **F004-4** | La build normale dice «Apro il libro…» e non nomina dati dimostrativi all'avvio, nell'avviso degli archivi precedenti o in Altro | `conti.test` F004-4 |
+
+La correzione nel motore (F004-2, D51) è di Claude Code e va integrata quando sarà disponibile. Con essa N-D36 e N-F002 devono tornare PASS senza rejection, e `qa-center.test` va reso stretto.
+
 ## Aperti
 
 1. **D54:** verifica visiva e approvazione delle schermate secondarie (tavola riepilogativa).
-2. **ABORTED (D51):** documentato in `QA-CENTER.md` e registrato dal QA Center (`unhandledRejections`), senza effetti sui risultati.
+2. **ABORTED (D51, F004-2):** correzione del motore affidata a Claude Code, da integrare; documentato in `QA-CENTER.md` e registrato dal QA Center (`unhandledRejections`), senza effetti sui risultati.
    - Va sottoposto a verifica specialistica (Claude Code) prima della certificazione finale.
    - La durabilità stretta va valutata separatamente prima della produzione.
    - Nessuna modifica autonoma al motore.

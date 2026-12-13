@@ -50,11 +50,6 @@ function nodeRow([id, title, source, profiles, ...loaders]) {
   return { id, section: 'Regressioni', title, source: source + ' su IndexedDB nativo', profiles, timeout: 900000, run: async q => {
     const tests = await collect(id, loaders)
     const results = []
-    // Requests still pending when a transaction aborts (fault injection) reject with nobody awaiting them: this is the
-    // engine's IndexedDB adapter, not modified here. They are recorded as diagnostics of the row, not hidden.
-    const unhandled = []
-    const record = event => { unhandled.push(String(event.reason?.code ?? event.reason?.message ?? event.reason)); event.preventDefault() }
-    addEventListener('unhandledrejection', record)
     for (const t of tests) {
       if (t.skip) { results.push({ name: t.name, status: 'SKIP' }); continue }
       q.tick(); q.progress(t.name)
@@ -73,9 +68,8 @@ function nodeRow([id, title, source, profiles, ...loaders]) {
         globalThis.__wealthQaDatabase = null
       }
     }
-    await new Promise(resolve => setTimeout(resolve, 0))
-    removeEventListener('unhandledrejection', record)
-    q.evidence({ tests: results, unhandledRejections: unhandled })
+    await settle()
+    q.evidence({ tests: results, unhandledRejections: [...q.unhandled] })
     q.equal(`Test della suite superati (${results.length})`, results.filter(r => r.status === 'FAIL').map(r => r.name + ': ' + r.error), [])
     return { tests: results.length }
   } }
@@ -138,6 +132,21 @@ async function fingerprint() {
 }
 
 // ---------- Registry ----------
+// F004-2: an asynchronous error that nobody handles (an unhandled rejection) is never a PASS. Every row runs with its
+// own listener: the rejections are kept as evidence and the row FAILS with an explicit assertion. The listener is
+// removed in a finally, whatever happens (failure, timeout, stop, build changed); the runner deletes the row's
+// synthetic databases in its own finally.
+const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+const watched = row => ({ ...row, run: async (q, options) => {
+  const unhandled = []
+  const record = event => { unhandled.push(String(event.reason?.code ?? event.reason?.message ?? event.reason).slice(0, 200)); event.preventDefault() }
+  addEventListener('unhandledrejection', record)
+  let result
+  try { result = await row.run(Object.assign(Object.create(q), { unhandled }), options) }
+  finally { await settle(); removeEventListener('unhandledrejection', record) }
+  q.equal('Nessun errore asincrono non gestito', unhandled, [])
+  return result
+} })
 function registry() {
   const native = suite({ info: ACCOUNT_VERSIONS }).filter(row => row.id !== 'A-J01') // A-J01 belongs to the Phase 02 shell
     .map(row => ({ ...row, section: 'Motore nativo · Phase 02' }))
@@ -146,7 +155,7 @@ function registry() {
     { id: 'S02', section: 'Build', title: 'Compatibilità dell’archivio, nessun downgrade', source: 'IndexedDB', profiles: all, run: compatibilityRow },
     ...native,
     ...NODE_SUITES.map(nodeRow)
-  ]
+  ].map(watched)
 }
 const PHYSICAL = [
   { id: 'P01', title: 'Durabilità dopo interruzione improvvisa (spegnimento, batteria)', status: 'BLOCKED', reason: 'Non verificabile via software. La durabilità strict dell’adattatore non è attiva: rischio residuo.' },
@@ -155,7 +164,8 @@ const PHYSICAL = [
   { id: 'P04', title: 'VoiceOver, leggibilità e resa grafica sul dispositivo', status: 'NOT RUN', reason: 'Prova manuale.' },
   { id: 'P05', title: 'Riavvio fisico del telefono e riapertura', status: 'NOT RUN', reason: 'Prova manuale; il checkpoint C01 copre la chiusura dell’app.' }
 ]
-const PRODUCTION_BLOCKS = [{ id: 'F003-1', status: 'OPEN', note: 'Blocco di produzione aperto; fuori dal perimetro del QA Center.' }]
+const PRODUCTION_BLOCKS = [{ id: 'F003-1', status: 'OPEN', note: 'Blocco di produzione aperto; fuori dal perimetro del QA Center.' },
+  { id: 'STRICT-DURABILITY', status: 'OPEN', note: 'Durabilità IndexedDB strict da valutare prima della produzione (D51).' }]
 
 // ---------- Checkpoints (close and reopen the app) ----------
 const CHECKPOINTS_KEY = 'wealth-os-qa-center-checkpoints-v1'
@@ -333,7 +343,7 @@ function mount(container, { close }) {
       <section class="block">
         <div class="section-head"><h2>Verifiche fisiche</h2></div>
         <div class="rows" role="list">${PHYSICAL.map(p => row(p.status, `${p.id} · ${p.title}`, p.reason)).join('')}
-          ${PRODUCTION_BLOCKS.map(b => row('APERTO', `${b.id} · blocco di produzione`, b.note)).join('')}</div>
+          ${PRODUCTION_BLOCKS.map(b => row('APERTO', `${b.id} · requisito di produzione`, b.note)).join('')}</div>
       </section>
       <section class="block">
         <div class="section-head"><h2>Report</h2></div>

@@ -86,11 +86,18 @@ async function restoreInApp(page, raw) {
   await tab(page, 'more')
   await page.getByRole('button', { name: 'Backup e ripristino' }).click()
   await page.getByLabel('Seleziona una copia').setInputFiles(file)
+  const idle = () => page.evaluate(() => globalThis.wealthIdle())
+  assert.equal(await idle(), false, 'F004-1: a copy selected for restore holds updates')
   await page.getByRole('button', { name: 'Mostra anteprima ripristino' }).click()
+  await page.getByRole('button', { name: 'Prepara ripristino' }).waitFor()
+  assert.equal(await idle(), false, 'F004-1: a restore preview holds updates')
   await page.getByRole('button', { name: 'Prepara ripristino' }).click()
+  await page.getByRole('button', { name: 'Attiva copia preparata' }).waitFor()
+  assert.equal(await idle(), false, 'F004-1: a prepared copy waiting for activation holds updates')
   await page.getByRole('button', { name: 'Attiva copia preparata' }).click()
   await page.getByText('Copia attivata. I dati precedenti sono conservati.').waitFor()
   await tab(page, 'accounts') // reopen Conti as the reference shell shows it: no pending message
+  assert.equal(await idle(), true, 'restore done: updates may proceed')
   await page.locator('p.amount', { hasText: '25.000,00 €' }).first().waitFor()
 }
 
@@ -311,4 +318,47 @@ test('D52: trasferimento con commissione da Conti', { timeout: 180000 }, async (
   await page.locator('.picker').waitFor()
   assert.equal(await page.locator('.picker [data-action=choose-merchant][data-id="Giroconto risparmi"]').count(), 0, 'no suggestion from the transfer or its fee')
   assert.deepEqual(errors, [])
+})
+
+// F004-3: a read that fails while navigating (here an IndexedDB transaction aborted on the first read of the control
+// record, as in the certification probe) never leaves the previous screen in place silently and never escapes as an
+// unhandled rejection: a Signature message with Riprova, and Riprova opens the screen once the archive answers again.
+test('F004-3: errore di lettura durante la navigazione: messaggio Signature e Riprova', { timeout: 180000 }, async () => {
+  const page = await (await context()).newPage()
+  const errors = errorsOf(page)
+  await page.goto(origin)
+  await page.locator('nav [data-tab="accounts"]').waitFor()
+  await tab(page, 'accounts')
+  await page.locator('.phase02-host').getByText('I miei conti').waitFor()
+  await page.evaluate(() => {
+    globalThis.__unhandled = []
+    addEventListener('unhandledrejection', event => globalThis.__unhandled.push(String(event.reason?.code ?? event.reason)))
+    const get = IDBObjectStore.prototype.get
+    globalThis.__failNextControlRead = true
+    IDBObjectStore.prototype.get = function (...args) {
+      const request = get.apply(this, args)
+      if (globalThis.__failNextControlRead && this.name === 'control' && this.transaction.mode === 'readonly') {
+        globalThis.__failNextControlRead = false
+        this.transaction.abort()
+      }
+      return request
+    }
+  })
+  await tab(page, 'home')
+  const alert = page.getByRole('alert').filter({ hasText: 'Non riesco a leggere i dati' })
+  await alert.waitFor()
+  assert.equal(await page.locator('.phase02-host').count(), 0, 'the previous screen is not left in place')
+  assert.match(await page.locator('nav').innerHTML(), /data-tab="home"[^>]*aria-current="page"|aria-current="page"[^>]*data-tab="home"/)
+  await page.click('[data-action=retry]')
+  await page.locator('.worth').waitFor()
+  await page.waitForTimeout(300)
+  assert.deepEqual(await page.evaluate(() => globalThis.__unhandled), [], 'no unhandled rejection')
+  assert.deepEqual(errors, [])
+})
+
+// F004-4: the normal build opens a real book: no boot, progress, legacy or Altro text about demonstration data.
+test('F004-4: la build normale non parla di dati dimostrativi', () => {
+  const html = readFileSync(join(out, 'index.html'), 'utf8')
+  assert.doesNotMatch(html, /(libro|movimenti|dati) dimostrativ/i) // the metric-quality vocabulary of the engine may name a 'Dimostrativo' quality
+  assert.match(html, /Apro il libro/)
 })

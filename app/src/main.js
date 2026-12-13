@@ -6,12 +6,16 @@ import * as data from './app/data.js'
 import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
 import { differenceView, holdView, nav, placeholder, legacyView } from './ui/sheets.js'
-import { mountAccounts } from './accounts/conti.js'
+import { escape, ICON_LARGE } from './ui/components.js'
+import { glyph } from './ui/glyphs.js'
+import { accountsIdle, mountAccounts } from './accounts/conti.js'
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
-// F002-3: the QA package's update script applies a new build only while no sheet is open (draft protection).
-globalThis.wealthIdle = () => !ui.sheet
+// F002-3 / F004-1: the QA package's update script applies a new build only when nothing is in progress: no sheet of the
+// app open (Quick Entry, its confirmation, a Home sheet) and nothing in progress in Conti e Carte (form being filled,
+// confirmation, restore). Both announce wealth:idle when they become idle again.
+globalThis.wealthIdle = () => !ui.sheet && accountsIdle()
 // Methods and categories come from the book (UF2): the cards and accounts of Conti e Carte, the ledger's categories.
 // Income: only accounts can receive it (no cards); its own categories.
 const book = () => data.choices()
@@ -47,7 +51,20 @@ function typeKey(s, key) {
 // Renders are not serialized: only the latest one may write the page. A Home render waiting on IndexedDB must never
 // overwrite a sheet opened in the meantime (D35: reads are asynchronous and slower than in memory).
 let renders = 0
+// F004-3: a view that cannot be read (storage error, interrupted transaction) never leaves the previous screen in place
+// without a word: a Signature message with Riprova, the draft kept in memory. render() itself never rejects.
 async function render() {
+  try { await draw() }
+  catch (error) {
+    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : ui.tab)
+    console.error(error)
+  }
+}
+const retryView = error => `<main class="home"><div class="texture" aria-hidden="true"></div><section class="block empty-state" role="alert">
+  ${glyph('alert', ICON_LARGE, 'accent')}<p>Non riesco a leggere i dati</p>
+  <p class="caption">${escape(MESSAGES[error?.code] ?? 'La lettura dall’archivio del dispositivo si è interrotta. Nessun dato è stato modificato.')}</p>
+  <button class="primary" data-action="retry">Riprova</button></section></main>`
+async function draw() {
   const id = ++renders
   const s = ui.sheet
   if (s?.kind === 'quick') { const ctx = data.quickContext(s.mode); app.innerHTML = quickView(s, { categories: ctx.categories, methods: methodsFor(s.mode), today: ctx.t.date }); return }
@@ -137,6 +154,7 @@ const actions = {
   mode: (s, el) => { if (el.dataset.id !== s.mode) setMode(s, el.dataset.id) },
   confirm,
   undo: async s => { await data.undoExpense(s.item); ui.sheet = null },
+  retry: async () => {}, // the handler renders again
   reset: async () => { app.innerHTML = bootScreen(); await data.reset(progress); ui.tab = 'home' },
   difference: async (s, el) => { ui.sheet = { kind: 'difference', row: await data.differenceRow(el.dataset.id), categoryId: null } },
   classify: async (s, el) => { s.busy = true; await render(); await data.classifyDifference(s.row, el.dataset.choice, s.categoryId); ui.sheet = null },
@@ -150,8 +168,8 @@ app.addEventListener('click', async event => {
   if (!el || el.disabled) return
   const s = ui.sheet
   try {
-    if (el.dataset.tab) { ui.tab = el.dataset.tab; ui.sheet = null; return render() }
-    if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; return render() }
+    if (el.dataset.tab) { ui.tab = el.dataset.tab; ui.sheet = null; await render(); return }
+    if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; await render(); return }
     const action = actions[el.dataset.action]
     if (!action) return
     await action(s, el)
@@ -159,7 +177,7 @@ app.addEventListener('click', async event => {
   } catch (error) {
     if (ui.sheet) ui.sheet.busy = false
     toast(error.code ?? error.message)
-    render()
+    await render()
   }
 })
 app.addEventListener('input', event => {
@@ -185,11 +203,12 @@ function toast(code) {
   box.textContent = MESSAGES[code] ?? 'Operazione non completata: ' + code
   document.body.append(box); setTimeout(() => box.remove(), 4000)
 }
-const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">Preparo il libro dimostrativo…</p></div>`
-const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = `Registro i movimenti dimostrativi… ${n}` }
+const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">${__QA_BUILD__ ? 'Preparo il libro dimostrativo…' : 'Apro il libro…'}</p></div>`
+// F004-4: the normal build opens a real book and never speaks of demonstration data.
+const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
 // Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
-data.subscribe(() => { if (!ui.sheet) render() })
+data.subscribe(() => { if (!ui.sheet && accountsIdle()) void render() })
 
 app.innerHTML = bootScreen()
 data.boot(progress, {

@@ -39,7 +39,7 @@ export function holdView(s, label) {
 export function legacyView(found) {
   return `<div class="quick flow" role="alertdialog" aria-modal="true" aria-label="Archivio precedente trovato">${head('Archivio precedente')}
     <p class="body-muted">Su questo dispositivo c’è un archivio di una versione precedente di Wealth OS: ${escape(found.join(', '))}.</p>
-    <p class="body-muted">È conservato così com’è: non viene letto, modificato né cancellato. Le cifre mostrate da questa versione sono un nuovo libro dimostrativo con dati sintetici, separato da quell’archivio.</p>
+    <p class="body-muted">È conservato così com’è: non viene letto, modificato né cancellato. ${__QA_BUILD__ ? 'Le cifre mostrate da questa versione sono un nuovo libro dimostrativo con dati sintetici, separato da quell’archivio.' : 'Questa versione usa un nuovo libro, separato da quell’archivio.'}</p>
     <button class="primary" data-action="legacy-ok">${glyph('check', ICON)}<span>Ho capito</span></button></div>`
 }
 
@@ -52,7 +52,7 @@ export function placeholder(tab, timings) {
     <p class="caption">Arrivano con la Phase 05. Il patrimonio netto è già in Home.</p></section></main>`
   // Altro: rows like Home's, the measures in one quiet caption at the end.
   const rows = [listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
-    ...(QA_BUILD ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
+    ...(__QA_BUILD__ ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
     ...(globalThis.WEALTH_QA_CENTER ? [listRow({ icon: 'check', label: 'QA Center', detail: 'Test automatici e checkpoint', action: 'qa-center' })] : [])]
   const measure = `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.`
   const build = qa ? ` Pacchetto QA ${qa.version}, ${qa.built}. Service worker: ${qa.worker?.state ?? 'in verifica'}${qa.worker?.version ? ' (' + qa.worker.version + ')' : ''}.` : ''
