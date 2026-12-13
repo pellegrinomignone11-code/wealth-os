@@ -202,3 +202,9 @@
   padding: var(--s3) var(--s4); border-radius: var(--radius-small); background: #241D14; color: var(--warn); font-size: var(--t-label); }
 .boot { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: var(--s3); color: var(--muted); font-size: var(--t-label); }
 .boot .monogram { width: 56px; height: 48px; }
+
+/* Signature Design Consolidation: empty states and the Altro screen */
+.empty-state { display: grid; justify-items: center; gap: var(--s2); padding: var(--s7) var(--s5); text-align: center; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.empty-state svg { width: 32px; height: 32px; margin-bottom: var(--s2); }
+.empty-state p:not(.caption) { font-size: var(--t-heading); color: var(--ivory); }
+.more-measure { margin-top: var(--s5); }

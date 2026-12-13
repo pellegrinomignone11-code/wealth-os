@@ -66,7 +66,7 @@ test('pacchetto QA: URL canonici e 308, controller verificato, offline, aggiorna
     assert.equal(requests.some(path => path.endsWith('/index.html')), false, 'index.html is never requested: precache uses canonical URLs')
     assert.deepEqual(await page.evaluate(async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r => new URL(r.url).pathname).filter(p => p.endsWith('.html'))), [])
     await page.click('[data-tab=more]')
-    assert.match(await page.locator('.home .body-muted').textContent(), new RegExp(`Service worker: attivo \\(${qa.version}\\)`))
+    assert.match(await page.locator('.home .more-measure').textContent(), new RegExp(`Service worker: attivo \\(${qa.version}\\)`))
     await page.click('[data-tab=home]')
     const income = async () => euro(await page.locator('.flows .money').nth(0).textContent())
     const start = await income()

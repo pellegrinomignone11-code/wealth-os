@@ -7,14 +7,37 @@
 //   diagnostics, sample data, Phase 01 fixture) are replaced by the QA Center and are not here;
 // - backup and restore cover the whole book; the QA-only parts of that screen exist only in the QA build.
 import { reconciliationToken } from '../../../engine/accounts/commands.js'
-import { button, cents, euro, field, group, make, today } from '../../../engine/accounts/qa/forms.js'
+import { button, cents, euro as phase02Euro, field, group, make, today } from '../../../engine/accounts/qa/forms.js'
 import { icon, informationLabel } from '../../../engine/accounts/qa/signature.js'
 import phase02Css from '../../../engine/accounts/qa/qa.css'
 
-const displayEuro = value => euro(value).replace(/^(−?)€ (.+)$/, (_, sign, amount) => {
-  const [whole, fraction] = amount.split(',')
-  return sign + whole.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + fraction + ' €'
-})
+// ---------- Signature formatting (Design System § 9, § 12): the same figures and dates as Home and Quick Entry ----------
+// Amounts: "6.433,83 €", minus sign "−", euro after the amount. Dates: "Oggi", "Ieri", "10 dic", "10 dic 2025".
+const euro = value => {
+  if (value == null) return 'Non disponibile'
+  return phase02Euro(value).replace(/^(−?)€ (.+)$/, (_, sign, amount) => {
+    const [whole, fraction] = amount.split(',')
+    return sign + whole.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + fraction + ' €'
+  })
+}
+const signedEuro = value => (BigInt(value) > 0n ? '+' : '') + euro(value)
+const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
+const shift = (iso, days) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10) }
+function day(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso ?? '')) return iso ?? ''
+  const now = today()
+  if (iso === now) return 'Oggi'
+  if (iso === shift(now, -1)) return 'Ieri'
+  const [y, m, d] = iso.split('-')
+  return Number(d) + ' ' + MONTHS[Number(m) - 1] + (y === now.slice(0, 4) ? '' : ' ' + y)
+}
+const moment = instant => {
+  const local = new Date(instant)
+  const date = local.toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' })
+  return day(date) + ', ' + local.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' })
+}
+
+const displayEuro = euro
 const newId = () => 'qa-' + crypto.randomUUID()
 const command = (action, data) => ({ id: newId(), action, ...data })
 let engine
@@ -121,14 +144,15 @@ function panel(title, ...children) {
   screen.append(area)
   return area
 }
-const named = (description, value) => make('p', description + ' · ' + value)
-const moneyLine = (description, value) => {
-  const line = make('p', description + ' · ')
-  line.append(make('span', euro(value), 'money-value'))
+// A figure: label on the left, value on the right (amounts thin and white), one hairline per row.
+const named = (description, value) => {
+  const line = make('p', undefined, 'kv')
+  line.append(make('span', description), make('span', value, / €$/.test(value) ? 'kv-value money-value' : 'kv-value'))
   return line
 }
+const moneyLine = (description, value) => named(description, euro(value))
 const note = text => make('p', text, 'meta')
-const go = (text, next, id, primary) => button(text, () => { feedback(''); show(next, id) }, primary)
+const go = (text, next, id, primary) => { const control = button(text, () => { feedback(''); show(next, id) }, primary); control.classList.add('go'); return control }
 function item(container, primary, secondary, next, id) {
   const control = go(primary, next, id)
   control.classList.add('item')
@@ -216,6 +240,7 @@ function accountList() {
     container.append(row)
   }
   for (const account of current) appendRow(rows, account)
+  if (!current.length) list.append(note('Nessun conto aggiunto.')) // empty state, as for the cards
   populateCards(section('Le mie carte', 'Aggiungi carta', 'card-new'))
   if (archived.length) {
     const disclosure = make('details', undefined, 'archived-accounts')
@@ -229,7 +254,7 @@ function accountDetail(account) {
   const verified = model.reconciliations.filter(row => row.accountId === account.id && ['matched', 'adjusted'].includes(row.decision) && !row.superseded && !row.reversed).at(-1)
   panel('Saldo registrato', make('p', euro(account.booked), 'amount balance-amount'),
     named('Pagamenti in sospeso', euro(account.committed)), moneyLine('Quanto puoi usare (stima)', account.estimatedAvailable),
-    named('Fido accordato', euro(account.overdraft)), note(verified ? 'Saldo verificato per il ' + verified.date : 'Saldo da verificare.'),
+    named('Fido accordato', euro(account.overdraft)), note(verified ? 'Ultima verifica del saldo: ' + day(verified.date).toLowerCase() : 'Saldo da verificare.'),
     ...(BigInt(account.booked) < 0n ? [note('Il conto è in negativo.')] : []))
   panel(null, group(go('Sposta denaro', 'transfer', account.id, true), go('Verifica saldo', 'reconcile', account.id),
     go('Storico', 'history', account.id), go('Costi e condizioni', 'terms', account.id)))
@@ -433,7 +458,7 @@ function pendingList(card) {
   if (!holds.length) list.append(note('Nessun pagamento in sospeso.'))
   for (const hold of holds) {
     list.append(named(stateLabel[hold.effectiveState], euro(hold.remaining)),
-      note('Scadenza: ' + new Date(hold.expiresAt).toLocaleString('it-IT')))
+      note('Scade ' + moment(hold.expiresAt)))
     if (owner.state !== 'closed' && ['open', 'partial', 'expired'].includes(hold.effectiveState)) list.append(group(
       go('Registra addebito', 'capture', hold.id),
       ...(['open', 'partial'].includes(hold.effectiveState) ? [button('Segna come rilasciato', () => void guarded(() =>
@@ -475,8 +500,20 @@ function movementEditor(kind, selectedId) {
   const transfer = kind === 'transfer' || kind === 'topup'
   const expense = kind === 'expense' || kind === 'capture'
   if (transfer) {
-    field(form, 'from', 'Da', { options: fundingOptions(), value: kind === 'transfer' ? selectedId ?? undefined : undefined })
-    field(form, 'to', 'A', { options: fundingOptions(kind === 'topup' ? 'prepaid' : undefined), value: kind === 'topup' ? selectedId : undefined })
+    const from = field(form, 'from', 'Da', { options: fundingOptions(), value: kind === 'transfer' ? selectedId ?? undefined : undefined })
+    const to = field(form, 'to', 'A', { options: fundingOptions(kind === 'topup' ? 'prepaid' : undefined), value: kind === 'topup' ? selectedId : undefined })
+    // The destination is never the origin: another compatible account is proposed; with none, an explicit choice.
+    const distinct = () => {
+      if (to.value !== from.value) return
+      const other = [...to.options].find(option => option.value && option.value !== from.value)
+      if (other) to.value = other.value
+      else to.value = ''
+    }
+    if (![...to.options].some(option => option.value === '')) { const choose = make('option', 'Scegli il conto'); choose.value = ''; choose.disabled = true; to.prepend(choose) }
+    if (kind === 'topup' && from.value === to.value) { const other = [...from.options].find(option => option.value !== to.value); if (other) from.value = other.value }
+    distinct()
+    from.addEventListener('change', distinct)
+    to.required = true
     // D52: the fee is a real expense on the Commissioni category of the book, recorded once inside the transfer.
     if (hooks.feeCategory()) amountField(form, 'fee', 'Commissione (facoltativa)', false)
     form.append(note('Registra uno spostamento già fatto.'))
@@ -550,10 +587,10 @@ function reconcileEditor(accountId) {
     const balance = BigInt(comparison.evidence.balance)
     const delta = BigInt(comparison.evidence.delta)
     const visible = amount => account ? amount : -amount
-    area.append(make('h2', 'Saldo di fine giornata del ' + data.date), named('In Wealth OS', euro(visible(balance))),
+    area.append(make('h2', 'Saldo di fine giornata · ' + day(data.date)), named('In Wealth OS', euro(visible(balance))),
       named('Sull’estratto', euro(visible(BigInt(comparison.observation.minor)))), named('Differenza', euro(visible(delta))))
     if (comparison.evidence.candidates.length) area.append(note('Questi movimenti hanno lo stesso importo. Controlla se coincidono con l’estratto.'))
-    for (const row of comparison.evidence.candidates) area.append(named(row.date, euro(row.minor)))
+    for (const row of comparison.evidence.candidates) area.append(named(day(row.date), euro(row.minor)))
     const returnRoute = account ? 'account' : 'history'
     const record = (decision, effectiveDate = data.date, reason = '') => command('reconcile.record', {
       observation: comparison.observation, evidence: comparison.evidence, decision, effectiveDate, equityId: 'equity', reason
@@ -561,9 +598,11 @@ function reconcileEditor(accountId) {
     const store = cmd => save(cmd, comparison.expected, reconciliationToken(comparison.expected, cmd), returnRoute, accountId)
     if (!delta) area.append(button('Conferma saldi uguali', () => void guarded(() => store(record('matched'))), true))
     else {
-      area.append(button('Lascia da verificare', () => void guarded(() =>
+      const decisions = group()
+      area.append(decisions)
+      decisions.append(button('Lascia da verificare', () => void guarded(() =>
         store(record('review')))))
-      area.append(button('Correggi saldo', () => {
+      decisions.append(button('Correggi saldo', () => {
         area.querySelector('[data-correction]')?.remove()
         const correction = make('div', undefined, 'panel')
         correction.dataset.correction = ''
@@ -603,11 +642,12 @@ async function history(accountId, currentScreen) {
   if (!rows.length) list.append(note('Nessun movimento per questo conto.'))
   for (const row of rows) {
     const magnitude = row.postings.filter(p => p.accountId === accountId).reduce((sum, p) => sum + BigInt(p.minor), 0n)
-    const data = make('details')
-    const summary = make('summary', row.date + ' · ' + (movementLabel[row.kind] ?? 'Movimento') + ' · ')
-    summary.append(make('span', euro(magnitude), 'history-amount'))
+    const data = make('details', undefined, 'history-row')
+    const summary = make('summary')
+    const text = make('span', undefined, 'history-text')
+    text.append(make('span', movementLabel[row.kind] ?? 'Movimento'), make('span', [day(row.date), row.reason].filter(Boolean).join(' · '), 'meta'))
+    summary.append(text, make('span', signedEuro(magnitude), 'history-amount'))
     data.append(summary)
-    if (row.reason) data.append(note(row.reason))
     if (['expense', 'cardPurchase'].includes(row.kind)) data.append(button('Registra rimborso', () => refundForm(row, accountId)))
     if (['expense', 'income', 'transfer', 'cardPurchase', 'cardSettlement'].includes(row.kind)) {
       data.append(button('Annulla registrazione', () => reverseForm(row, accountId)))
@@ -618,7 +658,7 @@ async function history(accountId, currentScreen) {
   const matches = model.reconciliations.filter(row => row.accountId === accountId).toReversed()
   if (!matches.length) verification.append(note('Nessuna verifica registrata.'))
   for (const row of matches) {
-    verification.append(named(row.date, row.decision === 'reversed' || row.reversed ? 'Correzione annullata' :
+    verification.append(named(day(row.date), row.decision === 'reversed' || row.reversed ? 'Correzione annullata' :
       row.superseded || row.decision === 'review' ? 'Da verificare' : row.decision === 'matched' ? 'Saldi uguali' : 'Saldo corretto'))
     if (row.decision === 'adjusted' && !row.reversed) {
       verification.append(button('Annulla correzione saldo', () => reverseForm({ reconciliationId: row.id, date: row.date }, accountId)))
@@ -632,7 +672,7 @@ function reverseForm(row, accountId) {
   form.append(note('La registrazione originale resterà visibile. Wealth OS non annulla operazioni bancarie.'))
   field(form, 'date', 'Data della correzione', { type: 'date', required: true, value: today() })
   field(form, 'reason', 'Motivo', { required: true, maxlength: '120' })
-  configureForm(form, 'Controlla annullamento', data => confirmBox(form, 'Verrà aggiunta una correzione collegata al movimento del ' + row.date + '.',
+  configureForm(form, 'Controlla annullamento', data => confirmBox(form, 'Verrà aggiunta una correzione collegata al movimento di ' + day(row.date).toLowerCase() + '.',
     row.reconciliationId ? command('reconcile.reverse', { reconciliationId: row.reconciliationId, date: data.date, reason: data.reason }) :
       command('money.reverse', { originalId: row.id, date: data.date, reason: data.reason }), 'history', accountId))
 }
@@ -647,7 +687,7 @@ function refundForm(row, accountId) {
   field(form, 'reason', 'Nota (facoltativa)', { maxlength: '120' })
   configureForm(form, 'Controlla rimborso', data => {
     const minor = cents(data.amount)
-    confirmBox(form, 'Il rimborso di ' + euro(minor) + ' riduce il costo della spesa del ' + row.date + '.',
+    confirmBox(form, 'Il rimborso di ' + euro(minor) + ' riduce il costo della spesa di ' + day(row.date).toLowerCase() + '.',
       command('money.record', { movement: { type: 'refund', minor, date: data.date, originalId: row.id,
         accountId: data.account ?? accountId, categoryId: data.category, reason: data.reason } }), 'history', accountId)
   })
@@ -808,20 +848,91 @@ const scopedCss = phase02Css.replace(/:root\s*\{/, ':host {').replace(/(^|\n)bod
   .replace(/url\("\.\/fonts\//g, 'url("./assets/')
   // rem in a shadow root is the APP's root size: Phase 02's root is 15px (qa.css :root font), so rem becomes 15px.
   .replace(/(\d*\.?\d+)rem\b/g, (_, value) => `calc(${value} * 15px)`)
-// Signature Compact Flat Edition for the secondary screens (details, editors, history, backup): the same tokens, no
-// cards on cards — panels become flat sections divided by a hairline, tighter rhythm. The approved Conti screen
-// (route "accounts") is untouched: these rules never match it.
+// Signature Compact Flat Edition for every secondary screen of Conti e Carte (details, editors, history, verification,
+// cards, backup): Home and Quick Entry are the reference (Design System § 11–12). Same tokens as the app; flat panels
+// barely lighter than Obsidian, hairlines, thin white amounts, one champagne accent, light buttons, rows with chevrons
+// for navigation. The approved Conti screen (route "accounts") is untouched: no rule below can match it.
 const COMPACT_FLAT = `
-:host(:not([data-route="accounts"])) .panel, :host(:not([data-route="accounts"])) form {
-  background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 12px 0 10px; margin: 0; }
-:host(:not([data-route="accounts"])) #screen > :is(.panel, form):first-of-type { border-top: 0; }
-:host(:not([data-route="accounts"])) h1 { font-size: 25px; margin: 6px 0 10px; }
-:host(:not([data-route="accounts"])) h2 { font-size: 17px; margin: 2px 0 6px; }
-:host(:not([data-route="accounts"])) label { margin: 8px 0; }
-:host(:not([data-route="accounts"])) .item { margin-top: 0; padding: 11px 0; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-:host(:not([data-route="accounts"])) .item:last-child { border-bottom: 0; }
-:host(:not([data-route="accounts"])) p { margin: 4px 0; }
-`
+$ { --hair: #FFFFFF12; --surface: #FFFFFF08; --gold-soft: #C4A8751F; --gold-line: #C4A8754D; --faint: #8C8882; --warn: #D6B07A;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238C8882' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E");
+  --chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A7A49F' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+/* Composition: title, then sections 16 px apart; nothing boxed twice */
+$ .title-row { min-height: 44px; margin: 4px 0 16px; flex-wrap: nowrap; }
+$ h1 { font-size: 28px; font-weight: 300; letter-spacing: -.02em; margin: 0; }
+$ h2 { font-size: 17px; font-weight: 400; letter-spacing: 0; margin: 0 0 8px; color: var(--ivory); }
+$ p { margin: 0; }
+$ .meta { font-size: 13px; color: var(--muted); line-height: 1.45; }
+$ .panel { background: var(--surface); border: 1px solid var(--hair); border-radius: 16px; padding: 16px; margin: 0 0 16px; }
+$ .panel:has(> .actions:only-child), $ .panel:not(:has(> :not(.actions, h2))) { background: none; border: 0; padding: 0; }
+$ form { background: none; border: 0; border-radius: 0; padding: 0; margin: 0 0 16px; }
+$ form .panel { margin-top: 16px; }
+/* Figures: label left, value right; amounts thin and white */
+$ .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-height: 40px; padding: 9px 0; border-bottom: 1px solid var(--hair); font-size: 15px; }
+$ .kv > span:first-child { color: var(--muted); font-size: 13px; }
+$ .kv-value { text-align: right; color: var(--ivory); }
+$ .kv:last-of-type { border-bottom: 0; }
+$ .money-value, $ .history-amount { color: var(--money); font-weight: 300; white-space: nowrap; }
+$ .amount.balance-amount { font-size: clamp(32px, 9vw, 40px); font-weight: 200; letter-spacing: -.03em; line-height: 1.15; margin: 2px 0 8px; }
+$ .panel > h2 + .amount { margin-top: 0; }
+$ .panel > .meta { margin-top: 8px; }
+$ .panel > .meta:first-child { margin-top: 0; margin-bottom: 4px; }
+/* Buttons: light. Navigation = rows with a chevron; one primary per screen in champagne; decisions side by side */
+$ button, $ a[download] { min-height: 44px; padding: 10px 16px; border-radius: 12px; background: transparent; border: 1px solid var(--hair); color: var(--ivory); font-weight: 400; font-size: 15px; }
+$ .primary { background: linear-gradient(135deg, #DFC298, var(--gold)); border: 0; color: #080A0D; font-weight: 600; min-height: 52px; }
+$ form > .primary, $ .panel > .primary { width: 100%; margin-top: 16px; border-radius: 16px; }
+$ .actions { display: grid; gap: 0; }
+$ .actions > .go:not(.primary) { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 52px; padding: 0 2px;
+  border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; text-align: left; }
+$ .actions > .go:not(.primary)::after { content: ""; width: 20px; height: 20px; background: var(--chevron) center / 20px no-repeat; flex: none; }
+$ .actions > .go:not(.primary):last-child { border-bottom: 0; }
+$ .actions > .primary { width: 100%; margin-bottom: 8px; border-radius: 16px; }
+$ .actions:not(:has(> .go)) { gap: 8px; margin-top: 16px; }
+$ .actions:not(:has(> .go)) > button { width: 100%; }
+$ .actions:not(:has(> .go)) > .primary { order: -1; margin: 0; border-radius: 16px; } /* decisions: the confirmation first, as in the app's sheets */
+$ .signature-header button { border: 0; background: none; padding: 0; }
+$ form > .meta { margin: 0 0 14px; }
+$ form > button:not(.primary), $ .panel > button:not(.primary) { width: 100%; margin-top: 8px; }
+$ .actions:has(> .go) > button:not(.go):not(.primary) { width: 100%; min-height: 52px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; text-align: left; }
+$ .actions:has(> .go) > button:last-child { border-bottom: 0; }
+$ .title-row > button { min-height: 44px; padding: 0 0 0 12px; border: 0; color: var(--gold); font-size: 13px; background: none; white-space: nowrap; }
+/* Fields: like the app's — surface, hairline, 12 px radius; amounts typed thin and white */
+$ label { display: grid; gap: 6px; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+$ label[hidden] { display: none; }
+$ input, $ select, $ textarea { min-height: 48px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--hair); color: var(--ivory); font-size: 16px; }
+$ input:focus, $ select:focus { outline: none; border-color: var(--gold-line); }
+$ select { appearance: none; -webkit-appearance: none; padding-right: 40px; background: var(--surface) var(--chevron-down) right 12px center / 20px no-repeat; }
+$ input::placeholder { color: var(--faint); }
+$ input[type=date], $ input[type=month], $ input[type=datetime-local] { color-scheme: dark; }
+$ input[type=checkbox] { accent-color: var(--gold); width: 22px; min-height: 22px; margin: 0; }
+$ .checkbox { display: flex; align-items: center; gap: 12px; color: var(--ivory); font-size: 15px; }
+$ input[type=file] { padding: 8px; font-size: 13px; color: var(--muted); }
+$ input[type=file]::file-selector-button { margin-right: 12px; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--hair); background: transparent; color: var(--ivory); font: inherit; }
+$ .movement-form input[name=amount] { font-size: 32px; font-weight: 200; color: var(--money); min-height: 60px; letter-spacing: -.02em; }
+$ .movement-form > .meta { margin: -4px 0 14px; }
+$ .intent-tabs { gap: 8px; margin: 0 0 16px; }
+$ .intent-tabs button { min-height: 64px; padding: 8px 4px; font-size: 13px; color: var(--muted); }
+$ .intent-tabs [aria-pressed=true] { color: var(--gold); background: var(--gold-soft); border-color: var(--gold-line); }
+/* History: rows like Home's — what · when, amount right; actions open below */
+$ .history-row { border-bottom: 1px solid var(--hair); }
+$ .history-row:last-of-type { border-bottom: 0; }
+$ .history-row > summary { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) max-content 20px; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; cursor: pointer; }
+$ .history-row > summary::-webkit-details-marker { display: none; }
+$ .history-row > summary::after { content: ""; width: 20px; height: 20px; background: var(--chevron-down) center / 20px no-repeat; opacity: .8; transition: transform .22s cubic-bezier(.2,.7,.2,1); }
+$ .history-row[open] > summary::after { transform: rotate(180deg); }
+$ .history-text { display: grid; gap: 2px; }
+$ .history-text > .meta { font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
+$ .history-row > button { min-height: 44px; margin: 0 8px 12px 0; font-size: 13px; padding: 8px 12px; }
+$ .history-row > .meta { margin: 0 0 8px; }
+/* Messages: one quiet line, sage when done, warm when something needs attention (no red in the system) */
+$ #feedback:not(:empty) { display: flex; gap: 10px; align-items: baseline; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--hair); border-left: 1px solid var(--hair);
+  border-radius: 12px; background: var(--surface); font-size: 13px; color: var(--ivory); }
+$ #feedback:not(:empty)::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--sage); flex: none; transform: translateY(-1px); }
+$ #feedback[data-error=true]::before { background: var(--warn); }
+$ #feedback[data-error=true] { color: var(--warn); border-color: #D6B07A33; }
+/* Cards: the surface stays the approved one; captions quiet */
+$ .signature-card { margin-bottom: 16px; }
+$ .archived-accounts summary { color: var(--muted); }
+`.replaceAll('$ ', ':host(:not([data-route="accounts"])) ').replaceAll(', :host(:not([data-route="accounts"])) ', ', :host(:not([data-route="accounts"])) ')
 export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, qa = false, categories, feeCategory }) {
   engine = shared
   hooks = { navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }

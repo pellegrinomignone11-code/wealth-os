@@ -1,6 +1,6 @@
 // Approved bottom navigation and the secondary sheets reached from the Home.
-// The sheets share the refined tokens; their full redesign waits for the approval of Home and Quick Entry.
-import { escape, ICON, ICON_LARGE, money, plain } from './components.js'
+// The sheets share the Signature tokens (Design System § 11–12).
+import { escape, ICON, ICON_LARGE, listRow, money, plain } from './components.js'
 import { CATEGORY_GLYPH, glyph } from './glyphs.js'
 import { QA_BUILD } from '../app/data.js'
 
@@ -46,11 +46,16 @@ export function legacyView(found) {
 // Placeholder tabs: outside the scope of this work. Conti stays the approved screen and is not reproduced here.
 export function placeholder(tab, timings) {
   const median = timings.length ? [...timings].sort((a, b) => a - b)[Math.floor(timings.length / 2)] : null
-  const text = {
-    accounts: ['Conti', 'La schermata Conti approvata resta il riferimento e non è modificata da questo prototipo.'],
-    wealth: ['Patrimonio', 'Investimenti, immobili e mutui arrivano con la Phase 05.'],
-    more: ['Altro', `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.${globalThis.WEALTH_QA ? ` · Pacchetto QA ${globalThis.WEALTH_QA.version}, ${globalThis.WEALTH_QA.built}. Service worker: ${globalThis.WEALTH_QA.worker?.state ?? 'in verifica'}${globalThis.WEALTH_QA.worker?.version ? ' (' + globalThis.WEALTH_QA.worker.version + ')' : ''}.` : ''}`]
-  }[tab]
-  return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">${text[0]}</h1><p class="body-muted">${escape(text[1])}</p></section>
-    ${tab === 'more' ? `<section class="block"><button class="secondary" data-action="backup">Backup e ripristino</button>${QA_BUILD ? '<button class="secondary" data-action="reset" style="margin-top:8px">Ricrea i dati dimostrativi</button>' : ''}${globalThis.WEALTH_QA_CENTER ? '<button class="secondary" data-action="qa-center" style="margin-top:8px">QA Center</button>' : ''}</section>` : ''}</main>`
+  const qa = globalThis.WEALTH_QA
+  if (tab === 'wealth') return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">Patrimonio</h1></section>
+    <section class="block empty-state">${glyph('wealth', ICON_LARGE, 'accent')}<p>Investimenti, immobili e mutui</p>
+    <p class="caption">Arrivano con la Phase 05. Il patrimonio netto è già in Home.</p></section></main>`
+  // Altro: rows like Home's, the measures in one quiet caption at the end.
+  const rows = [listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
+    ...(QA_BUILD ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
+    ...(globalThis.WEALTH_QA_CENTER ? [listRow({ icon: 'check', label: 'QA Center', detail: 'Test automatici e checkpoint', action: 'qa-center' })] : [])]
+  const measure = `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.`
+  const build = qa ? ` Pacchetto QA ${qa.version}, ${qa.built}. Service worker: ${qa.worker?.state ?? 'in verifica'}${qa.worker?.version ? ' (' + qa.worker.version + ')' : ''}.` : ''
+  return `<main class="home"><div class="texture" aria-hidden="true"></div><section class="hero"><h1 class="title">Altro</h1></section>
+    <section class="block"><div class="rows">${rows.join('')}</div><p class="caption more-measure">${escape(measure + build)}</p></section></main>`
 }

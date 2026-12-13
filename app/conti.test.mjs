@@ -71,7 +71,7 @@ async function phase02Book(bankLabel = 'Conto principale') {
     return raw
   }, bankLabel)
   await page.reload()
-  await page.getByText('25.000,00 €', { exact: true }).waitFor()
+  await page.locator('p.amount', { hasText: '25.000,00 €' }).first().waitFor()
   await page.evaluate(() => document.fonts.ready)
   return { page, raw }
 }
@@ -91,7 +91,7 @@ async function restoreInApp(page, raw) {
   await page.getByRole('button', { name: 'Attiva copia preparata' }).click()
   await page.getByText('Copia attivata. I dati precedenti sono conservati.').waitFor()
   await tab(page, 'accounts') // reopen Conti as the reference shell shows it: no pending message
-  await page.getByText('25.000,00 €', { exact: true }).waitFor()
+  await page.locator('p.amount', { hasText: '25.000,00 €' }).first().waitFor()
 }
 
 // Pixel difference counted by the browser itself (no image dependency): both PNGs decoded on a canvas.
@@ -295,7 +295,7 @@ test('D52: trasferimento con commissione da Conti', { timeout: 180000 }, async (
   await host.locator('[name=reason]').fill('Giroconto risparmi')
   if (shots) await page.screenshot({ path: join(shots, 'flat-transfer.png'), fullPage: true })
   await host.getByRole('button', { name: 'Controlla registrazione' }).click()
-  await host.getByText('Commissione € 1,50.').waitFor()
+  await host.getByText('Commissione 1,50 €.').waitFor()
   await host.getByRole('button', { name: 'Conferma registrazione' }).click()
   await tab(page, 'accounts')
   await host.getByText('Conto principale').first().waitFor()

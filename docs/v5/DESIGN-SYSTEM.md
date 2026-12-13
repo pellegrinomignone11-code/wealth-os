@@ -1,10 +1,10 @@
 # Wealth OS · Design System Signature
 
-Stato: direzione estetica approvata dal Founder il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6), con le ultime due modifiche: navigazione solo icone e texture confinata all'angolo dell'intestazione.
+Stato: direzione estetica approvata dal Founder il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6), con le ultime due modifiche: navigazione solo icone e texture confinata all'angolo dell'intestazione. Il 13 dicembre 2026 (Signature Design Consolidation) il Founder ha confermato Home, Conti e Quick Entry come riferimento visivo ufficiale di tutta l'applicazione: questo documento è il riferimento permanente per le fasi future.
 Questa approvazione è estetica: i workflow finanziari restano soggetti alle correzioni tecniche e alla revisione indipendente.
 
 Fonte di verità del codice: `app/src/ui/tokens.css` (token) e `components.css` (componenti); per Conti e Carte, `engine/accounts/qa/qa.css` più le regole Compact Flat di `app/src/accounts/conti.js` (§ 11).
-La schermata Conti approvata resta invariata; questo documento non la modifica. Estendere il sistema ad altre schermate richiede l'approvazione del Product Owner, schermata per schermata.
+Le schermate approvate (Home, Quick Entry, Conti) restano invariate e sono protette da confronti al pixel; ogni altra schermata segue il § 12. Una nuova schermata o una deroga richiede l'approvazione del Founder.
 
 ## 1. Principi
 
@@ -124,8 +124,9 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 ## 9. Testi
 
 - Italiano semplice, frasi brevi, nessun gergo contabile in superficie ("libro contabile", "evento", "comando" non compaiono nell'interfaccia).
-- Importi: punto per le migliaia, virgola per i decimali, spazio e € dopo.
-- Date: "12 dic", "Oggi", "Ieri"; in testa alla Home la data estesa in maiuscoletto.
+- Importi: punto per le migliaia, virgola per i decimali, spazio e € dopo ("6.433,83 €"). Segno meno tipografico "−"; "+" solo dove una direzione va dichiarata (entrate nello storico, conferma di un'entrata). Mai "€ 6433,83".
+- Date: "Oggi", "Ieri", "12 dic"; con l'anno solo se diverso dall'anno corrente ("12 dic 2025"); con l'ora: "14 dic, 10:30". In testa alla Home la data estesa in maiuscoletto. Mai date ISO in superficie (i campi data del sistema mostrano il formato del dispositivo).
+- Percentuali: virgola decimale e simbolo attaccato ("6,1%").
 
 ## 10. Checklist per una nuova schermata
 
@@ -138,21 +139,53 @@ Le cifre usano `tabular-nums lining-nums`. In Home la data è l'intestazione pri
 7. Verifica a 390 × 664 (iPhone 13 con barre di Safari) e confronto prima/dopo per l'approvazione.
 8. Rispetto delle regole permanenti del § 11.
 
-## 11. Regole permanenti · Signature Compact Flat Edition
+## 11. Regole permanenti
 
-Riferimento permanente per ogni schermata, nuova o esistente, dell'app unificata (Founder, Unified Foundation Final Refinement). L'approvazione estetica delle schermate secondarie così realizzate resta in sospeso fino alla verifica visiva (D54): le regole sono fisse, il loro esito sulle singole schermate va ancora approvato.
+Riferimento permanente per ogni schermata, nuova o esistente (Founder, Unified Foundation Final Refinement e Signature Design Consolidation). Ogni modifica a queste regole richiede l'approvazione del Founder.
 
 | Regola | Come si applica |
 |---|---|
-| **Manrope** | Unico carattere (Manrope Variable, incluso nell'app). Niente caratteri di sistema per testo o importi |
+| **Private banking, non gestionale** | Elegante, minimale, contemporaneo: un elemento dominante per sezione, molto nero, poche parole, niente decorazione che non porti informazione |
+| **Manrope ovunque** | Unico carattere (Manrope Variable, incluso nell'app), anche in campi, menu e messaggi |
+| **Gerarchia tipografica** | Titolo di schermata 28 px 300 · titolo di sezione 17 px 400 · testo 15 px · etichette 13 px `--muted` · didascalie 12 px `--faint` · cifra dominante 32–40 px 200 |
 | **Importi bianchi e sottili** | `--money` #F5F5F5, pesi 200–300, cifre tabulari. Mai oro, mai grassetto, mai rosso |
-| **Pannelli piatti** | Nessun pannello sopra un pannello. Le schermate secondarie (dettagli, editor, storico, backup) separano le sezioni con un filetto, senza sfondi a riquadro. Un solo riquadro dominante dove dà significato (Home: disponibilità prudenziale; Conti: le carte) |
-| **Bordi quasi invisibili** | Filetti e bordi solo `--line` (#FFFFFF12) o `--divider` (#FFFFFF23) per navigazione e fogli. Spessore 1 px |
-| **Spaziature compatte** | Scala del § 3; nelle schermate secondarie sezioni a 12 px di respiro, campi a 8 px, titolo 25 px. Compattezza senza togliere informazioni |
-| **Accenti champagne** | `--gold` #C4A875 per una sola cosa per sezione: icona, selezione o azione primaria. Il pulsante primario resta l'unico gradiente champagne |
-| **Navigazione senza etichette** | Cinque icone (Home, Conti, Nuovo, Patrimonio, Altro), nomi solo per l'accessibilità; disco champagne dietro "Nuovo" |
-| **Niente ombre pesanti, niente 3D** | Nessuna `box-shadow` decorativa, nessun rilievo, prospettiva o riflesso. Le carte di Conti restano superfici con texture piatta |
+| **Sfondo Obsidian** | `--obsidian` #080A0D su ogni schermata; la texture solo nell'angolo delle intestazioni (§ 6) |
+| **Accenti Champagne discreti** | `--gold` #C4A875 per una sola cosa per sezione: icona, selezione o azione primaria. L'azione primaria è l'unico gradiente champagne della schermata |
+| **Pannelli piatti** | Appena distinguibili dallo sfondo: `--surface` #FFFFFF08, bordo `--line`, raggio 16 px. Mai un pannello dentro un pannello; i moduli non sono pannelli (i campi bastano) |
+| **Bordi quasi invisibili** | Solo `--line` #FFFFFF12 (filetti, pannelli, campi) e `--divider` #FFFFFF23 (navigazione, fogli). 1 px |
+| **Icone minimali e uniformi** | Tratto 1,45, 20 px nelle righe, 24 px nelle intestazioni; chevron `--faint` per la navigazione |
+| **Spaziature compatte** | Scala del § 3: 16 px tra sezioni di una schermata secondaria, 14 px tra campi, 8 px tra azioni |
+| **Pulsanti leggeri** | Primaria: champagne, piena larghezza, 52 px. Le altre: trasparenti, filetto `--line`, testo avorio 400. Aree di tocco ≥ 44 px ovunque |
+| **Navigazione senza etichette** | Cinque icone, nomi solo per l'accessibilità; disco champagne dietro "Nuovo" |
+| **Nessuna ombra, nessun 3D** | Nessuna `box-shadow` o `text-shadow`, nessun rilievo, prospettiva o riflesso. Le carte di Conti restano superfici con texture piatta |
+| **Formattazione uniforme** | Importi, date e percentuali come nel § 9, in ogni schermata e messaggio |
 
-Nomi lunghi (D53): un nome di conto o carta si mostra sempre per intero dove c'è spazio (elenchi, fogli di scelta: va a capo dentro lo schermo); nelle pillole resta su una riga con ellissi e il nome completo va nell'etichetta di accessibilità. Il layout non si sposta mai per la lunghezza di un nome.
+Nomi lunghi (D53): un nome di conto o carta si mostra per intero dove c'è spazio (elenchi, fogli di scelta: va a capo dentro lo schermo); nelle pillole resta su una riga con ellissi e il nome completo va nell'etichetta di accessibilità. Il layout non si sposta mai per la lunghezza di un nome.
 
-Ogni modifica a queste regole richiede l'approvazione del Founder. I confronti visivi deterministici (`app/visual.test.mjs`, `app/conti.test.mjs`) proteggono le schermate già approvate.
+## 12. Schermate secondarie (Signature Compact Flat Edition)
+
+Dettagli, editor, storico, verifiche, carte, backup, fogli, messaggi e stati vuoti seguono Home, Conti e Quick Entry. Codice: `app/src/accounts/conti.js` (`COMPACT_FLAT`, valido su ogni schermata di Conti e Carte tranne quella approvata) e `app/src/ui/components.css`.
+
+| Elemento | Regola |
+|---|---|
+| Struttura | Intestazione (monogramma · impostazioni) · titolo 28 px con l'azione di modifica in oro a destra (testo, senza riquadro) · sezioni |
+| Figure | Riga chiave–valore: etichetta 13 px `--muted` a sinistra, valore a destra (importi `--money` 300), filetto tra le righe. La cifra principale della sezione 32–40 px 200 sotto il titolo della sezione |
+| Navigazione verso altre schermate | Righe a piena larghezza, 52 px, testo avorio e chevron `--faint`, filetti; mai pulsanti sparsi |
+| Azione primaria | Una per schermata: champagne, piena larghezza, 52 px, raggio 16, in fondo al modulo o sopra le righe di navigazione |
+| Decisioni (conferma, annulla, lascia da verificare) | Impilate a piena larghezza: prima la conferma champagne, poi l'alternativa leggera, come nei fogli dell'app |
+| Campi | 48 px, `--surface`, filetto `--line`, raggio 12; fuoco `--gold-line`; menu con chevron proprio; importo digitato 32 px 200 bianco; etichetta 13 px `--muted` sopra |
+| Storico | Righe come la Home: cosa (15 px) e "quando · nota" (12 px `--faint`) a sinistra, importo firmato a destra, chevron che ruota; le azioni (rimborso, annullamento) si aprono sotto la riga |
+| Messaggi | Una riga quieta in un pannello piatto con un punto: `--sage` per un esito, `--warn` per un problema da correggere. Nessun rosso |
+| Stati vuoti | Una frase sobria nella sezione ("Nessun conto aggiunto.", "Nessun movimento per questo conto."); per una schermata intera, pannello piatto centrato con icona 32 px champagne, titolo 17 px e didascalia |
+| Fogli e menu di scelta | Pannello dal basso (§ 7), righe con icona 20 · testo su due livelli · spunta champagne |
+| Conferme | Segno di spunta, "Registrata", importo grande sottile, dettaglio in una riga; Annulla leggero e Fatto champagne affiancati (approvato) |
+
+Verifica automatica (`app/design.test.mjs`), su ogni schermata implementata, anche con un libro vuoto:
+
+- carattere Manrope;
+- nessuna ombra;
+- colori del testo solo della tavolozza;
+- importi, date e percentuali nel formato del § 9;
+- aree di tocco ≥ 44 px.
+
+L'unica eccezione approvata sono le voci da 40 px del selettore Spesa · Entrata, dentro un controllo da 44 px. I confronti al pixel (`app/visual.test.mjs`, `app/conti.test.mjs`) proteggono le schermate approvate.

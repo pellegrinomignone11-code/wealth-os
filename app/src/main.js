@@ -16,7 +16,7 @@ globalThis.wealthIdle = () => !ui.sheet
 // Income: only accounts can receive it (no cards); its own categories.
 const book = () => data.choices()
 const methods = {
-  get ids() { return book().expense }, label: id => book().methods[id]?.label ?? '', detail: id => book().methods[id]?.detail ?? '',
+  get ids() { return book().expense }, label: id => book().methods[id]?.label ?? (id ? '' : 'Nessun conto'), detail: id => book().methods[id]?.detail ?? '',
   icon: id => book().methods[id]?.icon ?? 'bank',
   get categoryIds() { return book().expenseCategories }, categoryLabel: id => book().categories[id] ?? ''
 }
