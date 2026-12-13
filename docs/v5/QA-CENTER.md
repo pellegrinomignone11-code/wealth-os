@@ -73,12 +73,12 @@ Su iPhone i tempi saranno maggiori.
 
 ## Osservazione per il motore (non modificato)
 
-Con i guasti iniettati nelle transazioni, l'adattatore IndexedDB lascia rifiuti di promesse non gestiti (`ABORTED`) per richieste ancora pendenti al momento dell'abort. La causa è nel motore ed è affidata a Claude Code (D51).
+Con i guasti iniettati nelle transazioni, l'adattatore IndexedDB lascia rifiuti di promesse non gestiti (`ABORTED`) per richieste ancora pendenti al momento dell'abort. La causa era nel motore ed è stata corretta da Claude Code (D51).
 
 Dal F004-2 un errore asincrono non gestito non è mai PASS:
 - ogni riga del QA Center ha un proprio ascoltatore, rimosso in un `finally` qualunque cosa accada (fallimento, timeout, Stop, build cambiata); i database sintetici della riga sono cancellati dal runner nel suo `finally`;
 - i rifiuti restano nelle evidenze (`unhandledRejections`) e la riga è FAIL con l'asserzione esplicita «Nessun errore asincrono non gestito»;
-- finché la correzione del motore non è integrata, N-D36 (1 `ABORTED`) e N-F002 (2 `ABORTED`) risultano quindi FAIL in Quick Test, con tutti i sottotest superati.
+- la correzione del motore di Claude Code (PR #21, `66ea205`) è integrata: le richieste già accodate vengono gestite quando l'accodamento fallisce, e N-D36 e N-F002 sono PASS senza rejection. `qa-center.test` lo verifica in modo stretto.
 
 Il report elenca come requisiti di produzione aperti F003-1 e la durabilità IndexedDB strict.
 

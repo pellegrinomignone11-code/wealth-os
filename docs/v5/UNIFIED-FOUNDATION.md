@@ -134,15 +134,17 @@ Baseline `facf3bb`.
 | **F004-3** | `render()` non rigetta mai. Un errore di lettura durante la navigazione o il refresh da un'altra scheda mostra un messaggio Signature («Non riesco a leggere i dati», nessun dato modificato) con Riprova; la bozza resta in memoria | `conti.test` F004-3: abort iniettato sulla prima lettura di `control` aprendo Home; messaggio, Riprova, Home; nessuna rejection non gestita |
 | **F004-4** | La build normale dice «Apro il libro…» e non nomina dati dimostrativi all'avvio, nell'avviso degli archivi precedenti o in Altro | `conti.test` F004-4 |
 
-La correzione nel motore (F004-2, D51) è di Claude Code e va integrata quando sarà disponibile. Con essa N-D36 e N-F002 devono tornare PASS senza rejection, e `qa-center.test` va reso stretto.
+**Integrazione della correzione del motore (F004-2, D51).** La correzione di Claude Code (PR #21, `66ea205`, CI 26/26) è unita nel candidato (`f0f3018`).
+- **Modifica:** `requests()` in `engine/application/engine.js`. Se l'accodamento di un gruppo di richieste fallisce, quelle già accodate vengono gestite e si propaga l'errore originale.
+- **Invariati:** contratti, schema, formato dei dati e backup.
+- **N-D36 e N-F002:** PASS senza rejection `ABORTED`, verificato in modo stretto (`ad19dc3`).
+- **QA Center, pacchetto finale:** Quick Test, Full Certification e Stress Test eseguiti; esiti nella PR.
+- **D54:** approvato dal Founder. Il Design System Signature è il riferimento permanente.
 
-## Aperti
+## Aperti (requisiti di produzione)
 
-1. **D54:** verifica visiva e approvazione delle schermate secondarie (tavola riepilogativa).
-2. **ABORTED (D51, F004-2):** correzione del motore affidata a Claude Code, da integrare; documentato in `QA-CENTER.md` e registrato dal QA Center (`unhandledRejections`), senza effetti sui risultati.
-   - Va sottoposto a verifica specialistica (Claude Code) prima della certificazione finale.
-   - La durabilità stretta va valutata separatamente prima della produzione.
-   - Nessuna modifica autonoma al motore.
-3. **F003-1:** blocco di produzione aperto.
+1. **F003-1:** blocco di produzione aperto.
+2. **Durabilità IndexedDB strict:** da valutare prima della produzione (D51).
+3. **ABORTED su WebKit e iPhone:** corretto e integrato (PR #21); il comportamento delle richieste abortite in Safari va confermato nel collaudo fisico.
 4. **Verifiche fisiche su iPhone:** NOT RUN. Nessun test browser o iPhone dichiarato oltre a quelli automatici in Chromium.
 5. **Patrimonio:** segnaposto (D48). Il campo esercente dedicato appartiene alla Phase 03 (D50).

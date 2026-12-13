@@ -1,6 +1,6 @@
 # Wealth OS · Design System Signature
 
-Stato: direzione estetica approvata dal Founder il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6), con le ultime due modifiche: navigazione solo icone e texture confinata all'angolo dell'intestazione. Il 13 dicembre 2026 (Signature Design Consolidation) il Founder ha confermato Home, Conti e Quick Entry come riferimento visivo ufficiale di tutta l'applicazione: questo documento è il riferimento permanente per le fasi future.
+Stato: direzione estetica approvata dal Founder il 12 dicembre 2026 (Home, Quick Entry e schermate secondarie, PR #6), con le ultime due modifiche: navigazione solo icone e texture confinata all'angolo dell'intestazione. Il 13 dicembre 2026 (Signature Design Consolidation) il Founder ha confermato Home, Conti e Quick Entry come riferimento visivo ufficiale di tutta l'applicazione: questo documento è il riferimento permanente per le fasi future. Lo stesso giorno il Founder ha approvato le schermate secondarie (D54) e confermato il Design System Signature come riferimento permanente.
 Questa approvazione è estetica: i workflow finanziari restano soggetti alle correzioni tecniche e alla revisione indipendente.
 
 Fonte di verità del codice: `app/src/ui/tokens.css` (token) e `components.css` (componenti); per Conti e Carte, `engine/accounts/qa/qa.css` più le regole Compact Flat di `app/src/accounts/conti.js` (§ 11).
