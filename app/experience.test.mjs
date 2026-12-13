@@ -45,12 +45,17 @@ const figures = async page => ({
   income: euro(await page.locator('.flows .money').nth(0).textContent()),
   expenses: euro(await page.locator('.flows .money').nth(1).textContent())
 })
+// The row shows the categories most used at this hour of the day; any other category is in "Altre categorie".
+async function chooseCategory(page, category) {
+  if (await page.locator(`.quick [data-action=category][data-id=${category}]`).count()) await page.click(`.quick [data-action=category][data-id=${category}]`)
+  else { await page.click('[data-action=pick-category]'); await page.click(`.picker [data-action=choose-category][data-id=${category}]`) }
+}
 async function record(page, { kind = 'expense', keys, merchant, category, method = 'cash', opened = false }) {
   if (!opened) await page.click('[data-action=quick]')
   if (kind === 'income') await page.click('[data-action=mode][data-id=income]')
   for (let i = 0; i < 12; i++) await page.click('[data-key=del]')
   for (const key of keys) await page.click(`[data-key="${key}"]`)
-  await page.click(`[data-action=category][data-id=${category}]`)
+  await chooseCategory(page, category)
   await page.click('[data-action=pick-merchant]')
   await page.fill('[data-field=merchant]', merchant)
   await page.click('.picker [data-action=close-picker]')
@@ -109,7 +114,7 @@ test('D35 idempotenza: doppio tocco e ripetizione con lo stesso id registrano un
   for (let i = 0; i < 12; i++) await page.click('[data-key=del]')
   await page.click('[data-key="2"]')
   await page.click('[data-action=pick-merchant]'); await page.fill('[data-field=merchant]', 'Doppio QA'); await page.click('.picker [data-action=close-picker]')
-  await page.click('[data-action=category][data-id=shopping]')
+  await chooseCategory(page, 'shopping')
   await page.click('[data-action=pick-method]'); await page.click('.picker [data-action=choose-method][data-id=cash]')
   await page.locator('[data-action=confirm]').dblclick()
   await page.waitForSelector('.done'); await page.click('.done [data-action=close]')
