@@ -391,7 +391,7 @@ async function report(state, model) {
     persisted: await navigator.storage?.persisted?.().catch(() => null) ?? null,
     profile: run?.profile ?? null, startedAt: run?.startedAt ?? null, endedAt: run?.endedAt ?? null, durationMs: run?.durationMs ?? 0,
     summary: { PASS: count('PASS'), FAIL: count('FAIL'), BLOCKED: count('BLOCKED'), 'NOT RUN': count('NOT RUN'), SKIP: count('SKIP') },
-    isolation: liveSession(state)?.isolation ?? { status: 'NOT RUN' },
+    isolation: liveSession(state)?.isolation ?? { status: ['running', 'draining', 'unsettled'].includes(liveSession(state)?.state) ? 'IN CORSO' : 'NOT RUN' },
     // 005-A: asynchronous errors that arrived during the run but outside any row (late callbacks): never silent.
     // 006: the authoritative result of the run. Rows say what each check found; the verdict also counts the errors of
     // the session that no row can be proven to have caused, pending activities and cleanup.
@@ -441,9 +441,9 @@ function mount(container, { close }) {
     running = abort
     message = ''
     state.run = newRun(rows, profile, profile === 'stress' ? { size: 1000, repetitions: 1 } : { size: 0, repetitions: 1 }) // K01: 1.000 eventi nello Stress
-    sessions.onChange = () => { state.session = sessionRecord(session); save() }
-    state.session = sessionRecord(session)
-    save()
+    // The stored state mirrors the session (its isolation included) for tools reading it after a reload.
+    sessions.onChange = () => { state.session = sessionRecord(session); state.isolation = session.isolation ?? { status: 'IN CORSO' }; save() }
+    sessions.onChange()
     try {
       await exclusive(async () => {
         // 007-2 — the reference picture; the comparison happens at the conclusion of the session (see conclude).
@@ -456,7 +456,7 @@ function mount(container, { close }) {
     } catch (error) { message = 'Collaudo non avviato: ' + (error.code ?? error.message) }
     finally {
       await drain(session, state.owned ??= []) // the session is concluded only when nothing controlled is pending
-      state.session = sessionRecord(session)
+      sessions.onChange()
     }
     running = null
     save()
