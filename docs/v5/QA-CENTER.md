@@ -36,7 +36,7 @@ Su iPhone i tempi saranno maggiori.
 - **S02 Compatibilità.** La versione dell'archivio IndexedDB attivo non supera quella della build (nessun downgrade) e coincide con essa. Senza `indexedDB.databases()`: BLOCKED.
 - **Persistenza, integrità finanziaria, backup, restore, annullamento:** prove Phase 02 (G01, F01, H01, B01…) e suite N-BASE, N-ACC, N-CORE.
 - **Regressioni D35 e D36:** N-D36, N-F002, N-REC su IndexedDB reale, G02 (connessioni indipendenti, abort, quota iniettata).
-- **Isolamento:** prima e dopo ogni collaudo si confronta un'impronta del libro attivo (revisione, generazione, totali, backup). Nel report esce solo l'esito, mai identificativi o digest.
+- **Isolamento:** prima del collaudo e alla conclusione effettiva della sessione si confronta una lettura coerente del libro attivo (contesto, backup). Nel report escono solo l'esito, booleani e un conteggio, mai identificativi, digest o contenuti (D56, sotto).
 
 ## Checkpoint (chiusura e riapertura)
 
@@ -81,7 +81,8 @@ Un errore globale non porta con sé la prova della sua origine. Può essere un `
 
 - **Errori:** sono registrati sulla **sessione**. La fase e la prova in corso compaiono solo come contesto.
 - **Esito della sessione:** è il risultato autorevole del collaudo (`report.verdict`).
-  - **FAIL:** con qualunque errore della sessione, in qualunque fase; con attività controllate ancora pendenti; con una prova FAIL; con il libro attivo modificato.
+  - **FAIL:** con qualunque errore della sessione, in qualunque fase; con attività controllate ancora pendenti; con una prova FAIL; con il libro attivo modificato (isolamento FAIL).
+  - **NON CONCLUSIVO** (D55): con errori di provenienza ambigua o con isolamento non conclusivo o non verificabile. Mai PASS, e mai presentato come difetto della build.
   - **BLOCKED:** se una prova selezionata non è stata eseguita.
   - **PASS:** solo se tutto è pulito. Una sessione con errori inattesi non è mai PASS.
 - **Ciclo di vita:** «in corso» → «in chiusura» → «conclusa».
@@ -89,18 +90,34 @@ Un errore globale non porta con sé la prova della sua origine. Può essere un `
   - I database sintetici creati vengono verificati come eliminati (un nuovo tentativo, poi errore di pulizia).
   - La sessione si conclude solo senza attività pendenti e dopo 400 ms senza errori.
   - Con attività ancora pendenti dopo 15 s la sessione è **non conclusa**: FAIL finché non terminano, poi conclusa ma sempre FAIL.
-- **Errori tardivi e separazione tra sessioni:** un errore arrivato dopo la conclusione, prima della sessione successiva, appartiene ancora alla sessione (fase «dopo la conclusione») e ne rende l'esito FAIL. L'avvio di una nuova sessione sigilla la precedente: nulla passa da una sessione all'altra. Un ricaricamento durante una sessione la lascia «interrotta» (FAIL). Fuori dalle sessioni non si registra nulla.
+- **Errori tardivi e separazione tra sessioni:** un errore arrivato dopo la conclusione, prima della sessione successiva, appartiene ancora alla sessione (fase «dopo la conclusione») e ne rende l'esito FAIL. Un ricaricamento durante una sessione la lascia «interrotta» (FAIL). Fuori dalle sessioni non si registra nulla. Le regole della Certification 007 sono descritte sotto.
 - **Ascoltatori:** un'unica coppia per pagina, installata una volta.
 - **Report:** `session` (id, stato, errori con fase e contesto, attività pendenti) e `verdict` (esito e motivi). Il QA Center mostra «Esito della sessione».
 - **Riproduzione:** `scripts/probe006.mjs` riproduce i due difetti senza modificare l'app. `qa-center.test` verifica errori durante una prova, tra due prove, tardivi in chiusura e dopo la conclusione, un'attività pendente e una sessione successiva pulita.
+
+### Sessioni separate e isolamento alla conclusione (Certification 007, D55, D56)
+
+- **Attività controllate** (prove, sonde, pulizia): appartengono alla sessione che le avvia, per identificativo. Una nuova sessione non parte finché la precedente ha attività pendenti («la sessione precedente ha attività ancora in corso»).
+- **Errori globali:** nella prima sessione della pagina appartengono alla sessione (FAIL, come sopra). Se sulla pagina è già partita un'altra sessione, la provenienza non è dimostrabile: l'errore va in `session.ambiguousErrors` con le sessioni possibili (`possibleSessions`) e non è attribuito a nessuna, né a posteriori alla precedente.
+- **Isolamento:** l'impronta finale si legge alla conclusione effettiva della sessione, dopo che ogni attività controllata è terminata (anche per una sessione non conclusa che termina più tardi). Fino ad allora l'isolamento è «IN CORSO». La lettura è coerente (contesto, backup, contesto; fino a 3 tentativi, poi «NON VERIFICABILE»).
+- **Sincronizzazione dei test:** una sonda QA dormiente (`WEALTH_QA_FAULT('SESSION', fase, id)`) segnala le fasi reali (`draining`, `unsettled`, `concluded`); i test non usano attese temporali per le fasi della sessione.
+
+**D55 — Certificazione non conclusiva (approvata dal PO, 14 dicembre 2026).** Un errore globale di provenienza ambigua rende la sessione **NON CONCLUSIVO**. Per ottenere una sessione certificabile occorre ricaricare la pagina; il QA Center lo indica nel motivo dell'esito.
+
+**D56 — Isolamento conservativo (approvata dal PO, 14 dicembre 2026).**
+- **PASS:** libro attivo identico.
+- **FAIL:** creazione del primo libro, cambio del libro attivo, restore durante la sessione, libro che non si riproduce, qualunque altra differenza.
+- **NON CONCLUSIVO:** stesso libro e generazione, solo comandi validi aggiunti in coda e libro che si riproduce. La presenza di comandi validi in coda non prova da sola la loro origine: nessuna responsabilità viene attribuita (`origin: 'NON DIMOSTRATA'`, `appendedCommands`).
+- **EXTERNAL:** ammesso solo con una prova dimostrabile della provenienza esterna. Il QA Center oggi non dispone di tale prova, quindi non produce questo stato.
 
 Il report elenca come requisiti di produzione aperti F003-1 e la durabilità IndexedDB strict.
 
 ## Verifica automatica
 
-`prototypes/experience/qa-center.test.mjs` (CI, job browser) usa il pacchetto QA reale:
+`app/qa-center.test.mjs` (CI, job browser) usa il pacchetto QA reale:
 - Quick Test con S01 veritiero;
 - isolamento PASS e report con schema completo;
+- Certification 007: errori della prima sessione (FAIL, nessuna prova addebitata); errore ereditato in una seconda sessione (ambiguo, NON CONCLUSIVO); attività pendente con nuovo avvio rifiutato, scrittura da un'altra scheda e isolamento NON CONCLUSIVO alla conclusione;
 - verifiche fisiche mai PASS;
 - C01 resta in attesa dopo un ricaricamento e passa con una nuova sessione;
 - C02 offline e C03 dopo un nuovo deployment;

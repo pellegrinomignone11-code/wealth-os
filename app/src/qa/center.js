@@ -133,10 +133,11 @@ async function fingerprint() {
     return null // the book kept changing while it was read
   } finally { port.close() }
 }
-// Isolation, decided once the session has concluded. PASS: the book is exactly as before. EXTERNAL: it changed, but only
-// by commands appended after the ones it had, and it still replays: writes of another tab, not of the runner (which never
-// opens the active database for writing). It cannot prove isolation, so it is never PASS. FAIL: any other change.
-// Only statuses and booleans enter the report.
+// Isolation, decided once the session has concluded (D56). PASS: the book is exactly as before. NON CONCLUSIVO: same book
+// and generation, only valid commands appended, and it still replays. Valid appended commands do not prove where they
+// came from, so no origin is attributed (EXTERNAL needs a proof of external origin, which the QA Center does not have).
+// FAIL: any other change — a first book created, the active book changed, a restore, a book that does not replay.
+// Only statuses, booleans and a count enter the report.
 async function isolationOf(before) {
   const after = await fingerprint().catch(() => null)
   if (!before || !after) return { status: 'NON VERIFICABILE', activeBookUnchanged: null }
@@ -146,7 +147,7 @@ async function isolationOf(before) {
     const [a, b] = await Promise.all([before.backup, after.backup].map(raw => raw && decodeBackup(raw)))
     const appended = a && b && a.snapshot.lineageId === b.snapshot.lineageId && a.snapshot.log.length <= b.snapshot.log.length &&
       a.snapshot.log.every((entry, i) => canonical(entry) === canonical(b.snapshot.log[i]))
-    if (appended) return { status: 'EXTERNAL', activeBookUnchanged: false, appendedCommands: b.snapshot.log.length - a.snapshot.log.length }
+    if (appended) return { status: 'NON CONCLUSIVO', activeBookUnchanged: false, appendedCommands: b.snapshot.log.length - a.snapshot.log.length, origin: 'NON DIMOSTRATA' }
   } catch { /* an active book that does not replay is a FAIL below */ }
   return { status: 'FAIL', activeBookUnchanged: false }
 }
@@ -274,7 +275,7 @@ function sessionVerdict(session, run, isolation = session?.isolation) {
   // 007: what cannot be attributed or verified is never a PASS, and never presented as a failure of the build.
   const open = []
   if (session.ambiguousErrors?.length) open.push(`${session.ambiguousErrors.length} errori globali di provenienza non dimostrabile (sessioni precedenti su questa pagina): ricarica la pagina per una sessione certificabile`)
-  if (isolation?.status === 'EXTERNAL') open.push('libro attivo modificato da un’altra scheda durante la sessione: isolamento non verificabile')
+  if (isolation?.status === 'NON CONCLUSIVO') open.push('libro attivo modificato durante la sessione da comandi validi in coda, di provenienza non dimostrabile: isolamento non verificabile')
   if (isolation?.status === 'NON VERIFICABILE') open.push('libro attivo non leggibile in modo coerente: isolamento non verificabile')
   if (open.length) return { status: 'NON CONCLUSIVO', reasons: open }
   const blocked = applicable.filter(t => ['BLOCKED', 'NOT RUN'].includes(t.status)).map(t => t.id)

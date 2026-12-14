@@ -150,7 +150,8 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
 
     // Pending controlled activity (fresh page): the session cannot conclude while it runs (unsettled, FAIL); no other
     // session can start meanwhile (007-1, no overlap); the active book is compared only at the actual conclusion
-    // (007-2): a write of another tab while the session waits is seen, and told apart from a corruption (EXTERNAL).
+    // (007-2): a write of another tab while the session waits is seen; valid appended commands do not prove their origin,
+    // so isolation is NON CONCLUSIVO, never PASS and never attributed (D56).
     page = await reopen(page)
     const other = await context.newPage()
     await other.goto(app); await other.waitForSelector('.worth', { timeout: 60000 })
@@ -170,7 +171,7 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     await other.waitForSelector('.quick.done', { timeout: 1500 }).catch(async () => { await other.click('[data-action=confirm]'); await other.waitForSelector('.quick.done') })
     await page.evaluate(() => globalThis.release())
     const settled = await until(page, r => r.session.state === 'concluded')
-    assert.deepEqual(settled.isolation, { status: 'EXTERNAL', activeBookUnchanged: false, appendedCommands: 1 })
+    assert.deepEqual(settled.isolation, { status: 'NON CONCLUSIVO', activeBookUnchanged: false, appendedCommands: 1, origin: 'NON DIMOSTRATA' })
     assert.equal(settled.verdict.status, 'FAIL', 'a session that could not conclude in time never becomes PASS')
     await other.close()
 
