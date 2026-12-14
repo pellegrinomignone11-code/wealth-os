@@ -22,7 +22,7 @@ Richiede `esbuild` e `playwright` installati senza salvarli (`npm i --no-save --
 2. In Safari apri Cloudflare → **Workers & Pages → Create application → Pages → Upload assets** (le etichette possono variare).
 3. Crea un progetto **nuovo** per questo collaudo, per esempio `wealth-os-foundation-qa-002`. Non riusare i progetti QA precedenti (`wealth-os-experience-qa` e simili): un'origine nuova parte senza archivi delle versioni precedenti. Niente domini personalizzati.
 4. Carica lo ZIP e conferma con **Deploy site**. La pubblicazione avviene solo in quel progetto QA.
-5. Apri `https://<nome-progetto>.pages.dev/wealth-os/experience-qa/`. Il primo avvio richiede rete e prepara i dati dimostrativi (qualche secondo).
+5. Apri `https://<nome-progetto>.pages.dev/wealth-os/app-qa/`. Il primo avvio richiede rete e prepara i dati dimostrativi (qualche secondo).
 6. **Condividi → Aggiungi alla schermata Home**. L'icona è nera con la W oro e la scritta "QA"; il nome è "WOS QA". In alto al centro compare il segno "QA".
 7. In **Altro** sono indicati versione e data del pacchetto. Da lì "Ricrea i dati dimostrativi" riporta il libro all'inizio.
 

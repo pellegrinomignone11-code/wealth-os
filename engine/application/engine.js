@@ -42,10 +42,25 @@ const viewTotals = totals => Object.fromEntries(Object.entries(totals).map(([nam
 
 const creditAccounts = async (tx, id) => new Set((await tx.list('cardContracts', [id])).map(row => row.liability))
 
+// F004-2 — parallel requests of one transaction. A synchronous throw while the requests are queued (invalid key,
+// inactive transaction, fault hook) aborts the transaction, and the requests already queued then reject with ABORTED.
+// Those secondary rejections are marked handled; the error that caused the abort is the one propagated. Once every
+// request is queued, Promise.all handles all of them and propagates the first failure.
+function requests(items, start) {
+  const pending = []
+  try {
+    for (const item of items) pending.push(start(item))
+  } catch (error) {
+    for (const request of pending) Promise.resolve(request).catch(() => {})
+    return Promise.reject(error)
+  }
+  return Promise.all(pending)
+}
+
 async function addRows(tx, store, bookId, rows) {
   // Bound memory used by in-flight requests. Each await belongs to this transaction.
   for (let start = 0; start < rows.length; start += 512) {
-    await Promise.all(rows.slice(start, start + 512).map(row => tx.add(store, { ...row, bookId })))
+    await requests(rows.slice(start, start + 512), row => tx.add(store, { ...row, bookId }))
   }
 }
 
@@ -94,7 +109,7 @@ export function createEngine(port, {
   const readerFor = (tx, id) => ({
     ...(accountsEnabled ? accountReader(tx, id) : {}),
     getEvent: key => tx.get('journal', [id, key], 'eventId'),
-    getAccounts: async keys => new Map((await Promise.all(keys.map(key => tx.get('accounts', [id, key]))))
+    getAccounts: async keys => new Map((await requests(keys, key => tx.get('accounts', [id, key])))
       .filter(Boolean).map(row => [row.id, row])),
     getBalances: async keys => new Map(await Promise.all(keys.map(async key =>
       [key, integer((await tx.get('balances', [id, key]))?.minor ?? '0')]))),
@@ -497,7 +512,7 @@ export function createEngine(port, {
         requireThat(id && !purge, 'NO_ACTIVE_BOOK')
         const rows = await tx.list('postings', [id, accountId], 'accountDate')
         const last = [...new Set(rows.reverse().map(row => row.sequence))].slice(0, 100)
-        return withoutBook(await Promise.all(last.map(sequence => tx.get('journal', [id, sequence]))))
+        return withoutBook(await requests(last, sequence => tx.get('journal', [id, sequence])))
       })
     },
     async accountsView({ through, watermark } = {}) {
@@ -510,12 +525,12 @@ export function createEngine(port, {
         requireThat(id && !control.purge, 'NO_ACTIVE_BOOK')
         const book = await tx.get('books', id)
         const date = clock(book.timezone)
-        const [accounts, profiles, contracts, cards, holds, reconciliations, balances] = await Promise.all(
-          ['accounts', ...ACCOUNT_STORE_NAMES, 'balances'].map(store => tx.list(store, [id]).then(withoutBook))
+        const [accounts, profiles, contracts, cards, holds, reconciliations, balances] = await requests(
+          ['accounts', ...ACCOUNT_STORE_NAMES, 'balances'], store => tx.list(store, [id]).then(withoutBook)
         )
         const reconciledAccounts = [...new Set(reconciliations.map(row => row.accountId))]
         const rows = through ? await tx.list('postings', [id], 'accountDate') :
-          (await Promise.all(reconciledAccounts.map(accountId => tx.list('postings', [id, accountId], 'accountDate')))).flat()
+          (await requests(reconciledAccounts, accountId => tx.list('postings', [id, accountId], 'accountDate'))).flat()
         const current = new Map(balances.map(row => [row.accountId, integer(row.minor)]))
         const booked = through ? new Map() : current
         if (through) for (const row of rows) {

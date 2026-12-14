@@ -73,7 +73,28 @@ Su iPhone i tempi saranno maggiori.
 
 ## Osservazione per il motore (non modificato)
 
-Con i guasti iniettati nelle transazioni, l'adattatore IndexedDB lascia rifiuti di promesse non gestiti (`ABORTED`) per richieste ancora pendenti al momento dell'abort. Non cambiano alcun risultato. Il QA Center li registra nelle evidenze della riga (`unhandledRejections`) invece di nasconderli. Va valutato dal responsabile del motore.
+Con i guasti iniettati nelle transazioni, l'adattatore IndexedDB lascia rifiuti di promesse non gestiti (`ABORTED`) per richieste ancora pendenti al momento dell'abort. La causa era nel motore ed è stata corretta da Claude Code (D51).
+
+### Sessione ed esito autorevole (Certification 006)
+
+Un errore globale non porta con sé la prova della sua origine. Può essere un `unhandledrejection` o un `error` nato da un'eccezione in una callback asincrona, e venire da un timer tardivo di una prova precedente, dall'app o da una pulizia. Per questo il QA Center non lo addebita mai alla prova in corso.
+
+- **Errori:** sono registrati sulla **sessione**. La fase e la prova in corso compaiono solo come contesto.
+- **Esito della sessione:** è il risultato autorevole del collaudo (`report.verdict`).
+  - **FAIL:** con qualunque errore della sessione, in qualunque fase; con attività controllate ancora pendenti; con una prova FAIL; con il libro attivo modificato.
+  - **BLOCKED:** se una prova selezionata non è stata eseguita.
+  - **PASS:** solo se tutto è pulito. Una sessione con errori inattesi non è mai PASS.
+- **Ciclo di vita:** «in corso» → «in chiusura» → «conclusa».
+  - In chiusura il runner ha finito tutte le prove. Ogni prova è un'attività tracciata, anche quando ignora il proprio timeout: dopo una tolleranza di 3 s il runner prosegue (prova BLOCKED), ma il lavoro resta pendente.
+  - I database sintetici creati vengono verificati come eliminati (un nuovo tentativo, poi errore di pulizia).
+  - La sessione si conclude solo senza attività pendenti e dopo 400 ms senza errori.
+  - Con attività ancora pendenti dopo 15 s la sessione è **non conclusa**: FAIL finché non terminano, poi conclusa ma sempre FAIL.
+- **Errori tardivi e separazione tra sessioni:** un errore arrivato dopo la conclusione, prima della sessione successiva, appartiene ancora alla sessione (fase «dopo la conclusione») e ne rende l'esito FAIL. L'avvio di una nuova sessione sigilla la precedente: nulla passa da una sessione all'altra. Un ricaricamento durante una sessione la lascia «interrotta» (FAIL). Fuori dalle sessioni non si registra nulla.
+- **Ascoltatori:** un'unica coppia per pagina, installata una volta.
+- **Report:** `session` (id, stato, errori con fase e contesto, attività pendenti) e `verdict` (esito e motivi). Il QA Center mostra «Esito della sessione».
+- **Riproduzione:** `scripts/probe006.mjs` riproduce i due difetti senza modificare l'app. `qa-center.test` verifica errori durante una prova, tra due prove, tardivi in chiusura e dopo la conclusione, un'attività pendente e una sessione successiva pulita.
+
+Il report elenca come requisiti di produzione aperti F003-1 e la durabilità IndexedDB strict.
 
 ## Verifica automatica
 
