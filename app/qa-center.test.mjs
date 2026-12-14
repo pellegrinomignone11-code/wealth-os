@@ -43,14 +43,35 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     await page.click('[data-tab=more]'); await page.click('[data-action=qa-center]'); await page.waitForSelector('.qa-center')
     return page
   }
+  // 007: synchronised on the real phases of the session (dormant QA hook), never on guessed delays.
+  const probe = (page, fault) => page.evaluate(source => { globalThis.PROBE = source ? (0, eval)('(' + source + ')') : null }, fault ? String(fault) : null)
+  const runQuick = async page => {
+    await page.evaluate(() => {
+      globalThis.PHASES = []
+      globalThis.WEALTH_QA_FAULT = (id, moment) => { if (id === 'SESSION') globalThis.PHASES.push(moment); return globalThis.PROBE?.(id, moment) }
+    })
+    await page.click('[data-qa=quick]')
+    await page.waitForFunction(() => globalThis.PHASES.some(p => ['concluded', 'unsettled'].includes(p)) && !document.querySelector('[data-qa=quick]').disabled,
+      null, { timeout: 300000, polling: 200 })
+    return page.evaluate(() => window.WEALTH_QA_CENTER.report())
+  }
+  const until = async (page, condition) => {
+    for (;;) {
+      const report = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
+      if (condition(report)) return report
+      await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))
+    }
+  }
+  const reopen = async page => { // a fresh page: no earlier session ran in it
+    await page.reload(); await page.waitForSelector('.worth', { timeout: 60000 })
+    await page.click('[data-tab=more]'); await page.click('[data-action=qa-center]'); await page.waitForSelector('.qa-center')
+    return page
+  }
   const checkpoint = async (page, id) => page.evaluate(id => JSON.parse(localStorage.getItem('wealth-os-qa-center-checkpoints-v1') ?? '{}')[id], id)
   try {
     let page = await openCenter()
     const worthBefore = await page.evaluate(() => 0)
-    await page.click('[data-qa=quick]')
-    await page.waitForFunction(() => !document.querySelector('[data-qa=stop]') && !document.querySelector('[data-qa=quick]').disabled
-      && /Isolamento del libro attivo: (PASS|FAIL)/.test(document.body.textContent), null, { timeout: 300000, polling: 1000 })
-    const report = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
+    const report = await runQuick(page)
     const byId = Object.fromEntries(report.tests.map(t => [t.id, t]))
     assert.equal(byId.S01.status, build.clean ? 'PASS' : 'FAIL', 'S01 tells the truth about the package')
     for (const id of ['S02', 'A02', 'B01', 'D16', 'D17', 'F01', 'G01', 'N-REC']) assert.equal(byId[id].status, 'PASS', id)
@@ -79,64 +100,85 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     assert.deepEqual(report.checkpoints.map(c => c.status), ['NOT RUN', 'NOT RUN', 'NOT RUN'])
     assert.equal(worthBefore, 0)
 
-    // 006-A1 / 006-A2: global errors are never charged to the row that happens to be running; they belong to the
-    // session, whose verdict can never be PASS with them: during a row, between two rows, late while the session drains,
-    // after its conclusion. A controlled activity still pending keeps the session from concluding. A new session starts
-    // clean (nothing crosses sessions); listeners are never stacked.
-    const runQuick = async () => {
-      await page.click('[data-qa=quick]')
-      await page.waitForSelector('[data-qa=stop]', { timeout: 30000 }).catch(() => {})
-      await page.waitForFunction(() => !document.querySelector('[data-qa=stop]') && !document.querySelector('[data-qa=quick]').disabled
-        && /Isolamento del libro attivo: (PASS|FAIL)/.test(document.body.textContent), null, { timeout: 300000, polling: 500 })
-      return page.evaluate(() => window.WEALTH_QA_CENTER.report())
-    }
+    // 006-A1 / 006-A2, first session of a fresh page: no other session can have produced a global error, so it belongs to
+    // this session (never to the row that happens to be running) and the verdict is FAIL — during a row, between rows,
+    // while draining, after the conclusion.
     const applicable = r => r.tests.filter(t => t.status !== 'SKIP')
     const lastRow = applicable(report).at(-1).id
-    await page.evaluate(lastRow => {
-      const fail = (code, ms) => setTimeout(() => { throw Object.assign(new Error('probe'), { code }) }, ms)
-      globalThis.WEALTH_QA_FAULT = (id, moment) => {
-        if (id === 'S01' && moment === 'start') Promise.reject(Object.assign(new Error('probe'), { code: 'PROBE-REJECTION-DURING-S01' }))
-        if (id === 'S02' && moment === 'start') fail('PROBE-ERROR-DURING-S02', 0)
-        if (id === 'S02' && moment === 'end') fail('PROBE-ERROR-BETWEEN-ROWS', 0)
-        if (id === lastRow && moment === 'end') fail('PROBE-ERROR-LATE', 150) // the runner is done: the session is draining
+    page = await reopen(page)
+    await probe(page, (id, moment) => {
+      const fail = code => setTimeout(() => { throw Object.assign(new Error('probe'), { code }) }, 0)
+      if (id === 'S01' && moment === 'start') {
+        Promise.reject(Object.assign(new Error('probe'), { code: 'PROBE-REJECTION-DURING-S01' }))
+        // 007-1: uncontrolled work started here fails during the NEXT session.
+        new Promise(resolve => { globalThis.lateWork = resolve }).then(() => { throw Object.assign(new Error('probe'), { code: 'PROBE-FROM-PREVIOUS-SESSION' }) })
       }
-    }, lastRow)
-    const faulty = await runQuick()
-    const codes = faulty.session.errors.map(e => e.message)
-    for (const code of ['PROBE-REJECTION-DURING-S01', 'PROBE-ERROR-DURING-S02', 'PROBE-ERROR-BETWEEN-ROWS', 'PROBE-ERROR-LATE']) assert.ok(codes.includes(code), code)
-    assert.equal(faulty.session.errors.find(e => e.message === 'PROBE-ERROR-DURING-S02').rowInProgress, 'S02', 'context only')
-    assert.equal(faulty.session.errors.find(e => e.message === 'PROBE-ERROR-LATE').phase, 'draining')
+      if (id === 'S02' && moment === 'start') fail('PROBE-ERROR-DURING-S02')
+      if (id === 'S02' && moment === 'end') fail('PROBE-ERROR-BETWEEN-ROWS')
+      if (id === 'SESSION' && moment === 'draining') fail('PROBE-ERROR-LATE') // on the real phase, not after a guessed delay
+      if (id === 'SESSION' && moment === 'concluded') fail('PROBE-ERROR-AFTER-CONCLUSION')
+    })
+    const faulty = await runQuick(page)
+    const first = await until(page, r => r.session.errors.length === 5)
+    const codes = first.session.errors.map(e => e.message)
+    for (const code of ['PROBE-REJECTION-DURING-S01', 'PROBE-ERROR-DURING-S02', 'PROBE-ERROR-BETWEEN-ROWS', 'PROBE-ERROR-LATE', 'PROBE-ERROR-AFTER-CONCLUSION']) assert.ok(codes.includes(code), code)
+    assert.equal(first.session.errors.find(e => e.message === 'PROBE-ERROR-DURING-S02').rowInProgress, 'S02', 'context only')
+    assert.equal(first.session.errors.find(e => e.message === 'PROBE-ERROR-LATE').phase, 'draining')
+    assert.equal(first.session.errors.find(e => e.message === 'PROBE-ERROR-AFTER-CONCLUSION').phase, 'after-conclusion')
+    assert.deepEqual(first.session.ambiguousErrors, [])
     // No row is charged: every row has exactly the status of the clean run.
     assert.deepEqual(faulty.tests.map(t => [t.id, t.status]), report.tests.map(t => [t.id, t.status]))
-    assert.equal(faulty.session.state, 'concluded')
-    assert.equal(faulty.verdict.status, 'FAIL')
-    assert.ok(faulty.verdict.reasons[0].startsWith('4 errori inattesi'))
-    // After the conclusion, before another session: the error still belongs to it and its verdict stays FAIL.
-    await page.evaluate(() => { delete globalThis.WEALTH_QA_FAULT; setTimeout(() => { throw Object.assign(new Error('probe'), { code: 'PROBE-ERROR-AFTER-CONCLUSION' }) }, 0) })
-    await page.waitForTimeout(300)
-    const after = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
-    assert.equal(after.session.errors.at(-1).message, 'PROBE-ERROR-AFTER-CONCLUSION')
-    assert.equal(after.session.errors.at(-1).phase, 'after-conclusion')
-    assert.equal(after.verdict.status, 'FAIL')
-    // Pending controlled activity: the session is not concluded while it runs (unsettled, FAIL); it concludes when it
-    // settles, still FAIL.
-    await page.evaluate(lastRow => {
-      globalThis.WEALTH_QA_DRAIN_MS = 1000
-      globalThis.WEALTH_QA_FAULT = (id, moment) => id === lastRow && moment === 'end' ? new Promise(resolve => setTimeout(resolve, 4000)) : undefined
-    }, lastRow)
-    const pending = await runQuick()
+    assert.equal(first.session.state, 'concluded')
+    assert.deepEqual(first.isolation, { status: 'PASS', activeBookUnchanged: true })
+    assert.equal(first.verdict.status, 'FAIL')
+    assert.ok(first.verdict.reasons[0].startsWith('5 errori inattesi'))
+
+    // 007-1: second session of the same page. The work left over by the first one rejects during S02: its origin cannot
+    // be proven, so it belongs to no session — neither to the second (no error of its own, rows untouched) nor,
+    // retroactively, to the first. The second session is NON CONCLUSIVO, never PASS and never a false FAIL.
+    await probe(page, (id, moment) => { if (id === 'S02' && moment === 'start') globalThis.lateWork() })
+    const second = await runQuick(page)
+    assert.notEqual(second.session.id, first.session.id)
+    assert.deepEqual(second.session.errors, [])
+    assert.deepEqual(second.session.ambiguousErrors.map(e => [e.message, e.rowInProgress, e.possibleSessions]),
+      [['PROBE-FROM-PREVIOUS-SESSION', 'S02', [first.session.id, second.session.id]]])
+    assert.deepEqual(second.tests.map(t => [t.id, t.status]), report.tests.map(t => [t.id, t.status]))
+    // An uncommitted package fails S01 honestly (FAIL first); a clean one leaves only the ambiguity.
+    assert.equal(second.verdict.status, build.clean ? 'NON CONCLUSIVO' : 'FAIL')
+    if (build.clean) assert.equal(second.verdict.reasons.length, 1)
+    else assert.deepEqual(second.verdict.reasons, ['prove FAIL: S01'])
+
+    // Pending controlled activity (fresh page): the session cannot conclude while it runs (unsettled, FAIL); no other
+    // session can start meanwhile (007-1, no overlap); the active book is compared only at the actual conclusion
+    // (007-2): a write of another tab while the session waits is seen, and told apart from a corruption (EXTERNAL).
+    page = await reopen(page)
+    const other = await context.newPage()
+    await other.goto(app); await other.waitForSelector('.worth', { timeout: 60000 })
+    await page.bringToFront()
+    await page.evaluate(() => { globalThis.WEALTH_QA_DRAIN_MS = 1000 })
+    await probe(page, (id, moment) => id === 'N-REC' && moment === 'end' ? new Promise(resolve => { globalThis.release = resolve }) : undefined)
+    const pending = await runQuick(page)
     assert.equal(pending.session.state, 'unsettled')
-    assert.deepEqual(pending.session.pending, ['probe ' + lastRow])
+    assert.deepEqual(pending.session.pending.map(p => p.split(' · ')[0]), ['probe N-REC'])
+    assert.deepEqual(pending.isolation, { status: 'IN CORSO' }, 'no isolation verdict before the conclusion')
     assert.equal(pending.verdict.status, 'FAIL')
     assert.ok(pending.verdict.reasons.includes('attività controllate ancora pendenti'))
-    await page.waitForTimeout(4500)
-    const settled = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
-    assert.equal(settled.session.state, 'concluded')
+    await page.click('[data-qa=quick]')
+    await page.waitForFunction(() => /attività ancora in corso/.test(document.querySelector('[role=status]').textContent))
+    assert.equal((await page.evaluate(() => window.WEALTH_QA_CENTER.report())).session.id, pending.session.id, 'no overlapping session')
+    await other.click('[data-action=quick]'); await other.click('[data-key="7"]'); await other.click('[data-action=confirm]')
+    await other.waitForSelector('.quick.done', { timeout: 1500 }).catch(async () => { await other.click('[data-action=confirm]'); await other.waitForSelector('.quick.done') })
+    await page.evaluate(() => globalThis.release())
+    const settled = await until(page, r => r.session.state === 'concluded')
+    assert.deepEqual(settled.isolation, { status: 'EXTERNAL', activeBookUnchanged: false, appendedCommands: 1 })
     assert.equal(settled.verdict.status, 'FAIL', 'a session that could not conclude in time never becomes PASS')
-    // Separation: a new clean session carries nothing from the previous ones.
-    await page.evaluate(() => { delete globalThis.WEALTH_QA_FAULT; delete globalThis.WEALTH_QA_DRAIN_MS })
-    const clean = await runQuick()
+    await other.close()
+
+    // Separation: a clean session on a fresh page carries nothing from the previous ones and is certifiable again.
+    page = await reopen(page)
+    const clean = await runQuick(page)
     assert.deepEqual(clean.session.errors, [])
+    assert.deepEqual(clean.session.ambiguousErrors, [])
     assert.deepEqual(clean.verdict, cleanVerdict)
     errors.splice(0, errors.length, ...errors.filter(message => !message.includes('probe'))) // the injected exceptions themselves
 
