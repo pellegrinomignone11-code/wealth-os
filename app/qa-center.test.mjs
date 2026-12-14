@@ -58,11 +58,14 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     // injection rows meet none: strict PASS, no rejection in the evidence.
     for (const id of ['N-D36', 'N-F002']) {
       const row = byId[id]
-      console.log(`${id}: ${row.status}, rejections non gestite ${JSON.stringify(row.evidence?.unhandledRejections ?? [])}`)
       assert.equal(row.status, 'PASS', id)
-      assert.deepEqual(row.evidence.unhandledRejections, [], id)
-      assert.ok(row.assertions.some(a => a.label === 'Nessun errore asincrono non gestito' && a.pass), id)
     }
+    // 006: the session is the authoritative result; a clean run concludes with no error and nothing pending.
+    console.log('session', JSON.stringify(report.session), 'verdict', JSON.stringify(report.verdict))
+    assert.equal(report.session.state, 'concluded')
+    assert.deepEqual(report.session.errors, [])
+    assert.deepEqual(report.session.pending, [])
+    const cleanVerdict = report.verdict
     assert.equal(byId['N-D36'].evidence.tests.length, 7)
     assert.equal(byId['N-ACC'].status, 'SKIP', 'full-only suites are not run by Quick')
     assert.deepEqual(report.isolation, { status: 'PASS', activeBookUnchanged: true })
@@ -76,31 +79,66 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     assert.deepEqual(report.checkpoints.map(c => c.status), ['NOT RUN', 'NOT RUN', 'NOT RUN'])
     assert.equal(worthBefore, 0)
 
-    // 005-A: an exception in an asynchronous callback (error event) and an unhandled rejection make THEIR row FAIL, with
-    // the error kept in the row; no other row is charged with them (no contamination); listeners are not stacked.
-    await page.evaluate(() => {
-      globalThis.WEALTH_QA_FAULT = id => {
-        if (id === 'S01') Promise.reject(Object.assign(new Error('probe'), { code: 'INJECTED-REJECTION' }))
-        if (id === 'S02') setTimeout(() => { throw Object.assign(new Error('probe'), { code: 'INJECTED-ERROR' }) }, 0)
-      }
-    })
-    for (let round = 0; round < 2; round++) { // twice: the second run proves that nothing accumulates across runs
+    // 006-A1 / 006-A2: global errors are never charged to the row that happens to be running; they belong to the
+    // session, whose verdict can never be PASS with them: during a row, between two rows, late while the session drains,
+    // after its conclusion. A controlled activity still pending keeps the session from concluding. A new session starts
+    // clean (nothing crosses sessions); listeners are never stacked.
+    const runQuick = async () => {
       await page.click('[data-qa=quick]')
       await page.waitForSelector('[data-qa=stop]', { timeout: 30000 }).catch(() => {})
       await page.waitForFunction(() => !document.querySelector('[data-qa=stop]') && !document.querySelector('[data-qa=quick]').disabled
-        && /Isolamento del libro attivo: (PASS|FAIL)/.test(document.body.textContent), null, { timeout: 300000, polling: 1000 })
-      const faulty = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
-      const rows = Object.fromEntries(faulty.tests.map(t => [t.id, t]))
-      const failed = id => rows[id].assertions.find(a => a.label === 'Nessun errore asincrono non gestito' && !a.pass)?.actual
-      assert.equal(rows.S01.status, 'FAIL'); assert.deepEqual(failed('S01'), ['INJECTED-REJECTION'])
-      assert.equal(rows.S02.status, 'FAIL'); assert.deepEqual(failed('S02'), ['INJECTED-ERROR'])
-      for (const t of faulty.tests.filter(t => !['S01', 'S02', 'SKIP'].includes(t.id) && t.status !== 'SKIP'))
-        assert.equal(t.status, 'PASS', 'not charged to ' + t.id)
-      assert.equal(faulty.unattributedErrors.status, 'PASS')
-      assert.equal(faulty.isolation.status, 'PASS')
+        && /Isolamento del libro attivo: (PASS|FAIL)/.test(document.body.textContent), null, { timeout: 300000, polling: 500 })
+      return page.evaluate(() => window.WEALTH_QA_CENTER.report())
     }
-    await page.evaluate(() => { delete globalThis.WEALTH_QA_FAULT })
-    errors.splice(0, errors.length, ...errors.filter(message => !message.includes('probe'))) // the injected exception itself
+    const applicable = r => r.tests.filter(t => t.status !== 'SKIP')
+    const lastRow = applicable(report).at(-1).id
+    await page.evaluate(lastRow => {
+      const fail = (code, ms) => setTimeout(() => { throw Object.assign(new Error('probe'), { code }) }, ms)
+      globalThis.WEALTH_QA_FAULT = (id, moment) => {
+        if (id === 'S01' && moment === 'start') Promise.reject(Object.assign(new Error('probe'), { code: 'PROBE-REJECTION-DURING-S01' }))
+        if (id === 'S02' && moment === 'start') fail('PROBE-ERROR-DURING-S02', 0)
+        if (id === 'S02' && moment === 'end') fail('PROBE-ERROR-BETWEEN-ROWS', 0)
+        if (id === lastRow && moment === 'end') fail('PROBE-ERROR-LATE', 150) // the runner is done: the session is draining
+      }
+    }, lastRow)
+    const faulty = await runQuick()
+    const codes = faulty.session.errors.map(e => e.message)
+    for (const code of ['PROBE-REJECTION-DURING-S01', 'PROBE-ERROR-DURING-S02', 'PROBE-ERROR-BETWEEN-ROWS', 'PROBE-ERROR-LATE']) assert.ok(codes.includes(code), code)
+    assert.equal(faulty.session.errors.find(e => e.message === 'PROBE-ERROR-DURING-S02').rowInProgress, 'S02', 'context only')
+    assert.equal(faulty.session.errors.find(e => e.message === 'PROBE-ERROR-LATE').phase, 'draining')
+    // No row is charged: every row has exactly the status of the clean run.
+    assert.deepEqual(faulty.tests.map(t => [t.id, t.status]), report.tests.map(t => [t.id, t.status]))
+    assert.equal(faulty.session.state, 'concluded')
+    assert.equal(faulty.verdict.status, 'FAIL')
+    assert.ok(faulty.verdict.reasons[0].startsWith('4 errori inattesi'))
+    // After the conclusion, before another session: the error still belongs to it and its verdict stays FAIL.
+    await page.evaluate(() => { delete globalThis.WEALTH_QA_FAULT; setTimeout(() => { throw Object.assign(new Error('probe'), { code: 'PROBE-ERROR-AFTER-CONCLUSION' }) }, 0) })
+    await page.waitForTimeout(300)
+    const after = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
+    assert.equal(after.session.errors.at(-1).message, 'PROBE-ERROR-AFTER-CONCLUSION')
+    assert.equal(after.session.errors.at(-1).phase, 'after-conclusion')
+    assert.equal(after.verdict.status, 'FAIL')
+    // Pending controlled activity: the session is not concluded while it runs (unsettled, FAIL); it concludes when it
+    // settles, still FAIL.
+    await page.evaluate(lastRow => {
+      globalThis.WEALTH_QA_DRAIN_MS = 1000
+      globalThis.WEALTH_QA_FAULT = (id, moment) => id === lastRow && moment === 'end' ? new Promise(resolve => setTimeout(resolve, 4000)) : undefined
+    }, lastRow)
+    const pending = await runQuick()
+    assert.equal(pending.session.state, 'unsettled')
+    assert.deepEqual(pending.session.pending, ['probe ' + lastRow])
+    assert.equal(pending.verdict.status, 'FAIL')
+    assert.ok(pending.verdict.reasons.includes('attività controllate ancora pendenti'))
+    await page.waitForTimeout(4500)
+    const settled = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
+    assert.equal(settled.session.state, 'concluded')
+    assert.equal(settled.verdict.status, 'FAIL', 'a session that could not conclude in time never becomes PASS')
+    // Separation: a new clean session carries nothing from the previous ones.
+    await page.evaluate(() => { delete globalThis.WEALTH_QA_FAULT; delete globalThis.WEALTH_QA_DRAIN_MS })
+    const clean = await runQuick()
+    assert.deepEqual(clean.session.errors, [])
+    assert.deepEqual(clean.verdict, cleanVerdict)
+    errors.splice(0, errors.length, ...errors.filter(message => !message.includes('probe'))) // the injected exceptions themselves
 
     // C01: a reload is NOT a close; a new session is.
     for (const id of ['C01', 'C02', 'C03']) { await page.click(`[data-qa=prepare][data-id=${id}]`); await page.waitForFunction(id => JSON.parse(localStorage.getItem('wealth-os-qa-center-checkpoints-v1') ?? '{}')[id], id) }

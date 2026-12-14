@@ -68,8 +68,7 @@ function nodeRow([id, title, source, profiles, ...loaders]) {
         globalThis.__wealthQaDatabase = null
       }
     }
-    await settle()
-    q.evidence({ tests: results, unhandledRejections: [...q.unhandled], uncaughtErrors: [...q.uncaught] })
+    q.evidence({ tests: results })
     q.equal(`Test della suite superati (${results.length})`, results.filter(r => r.status === 'FAIL').map(r => r.name + ': ' + r.error), [])
     return { tests: results.length }
   } }
@@ -131,46 +130,116 @@ async function fingerprint() {
   } finally { port.close() }
 }
 
-// ---------- Registry ----------
-// F004-2 / 005-A: an asynchronous error that nobody handles is never a PASS, whichever form it takes: a rejected
-// promise without a handler (`unhandledrejection`) or an exception thrown in an asynchronous callback (`error`, e.g. a
-// timer, an IndexedDB or BroadcastChannel callback). One pair of listeners for the page, installed once and never
-// stacked: while a row runs, what they receive belongs to that row (evidence + FAIL with an explicit assertion); while a
-// run is in progress but between rows (an error that arrives late, after its row has settled), it is recorded as
-// unattributed in the run's evidence and never charged to the next row; outside a run they do nothing.
-// The runner deletes the row's synthetic databases in its own finally.
-const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setTimeout(resolve, 0)) }
-const errorWatch = { row: null, run: null, installed: false }
+// ---------- Session: the authoritative verdict (006-A1, 006-A2) ----------
+// A global error (`unhandledrejection`, or `error` from an exception in an asynchronous callback) carries no proof of
+// where it came from: a late timer of an earlier row, the app, a cleanup. So it is NEVER charged to the row that happens
+// to be running. It is recorded on the SESSION, with the phase and the row in progress only as context, and the
+// session's verdict — the only authoritative result of a run — can never be PASS while it holds an error.
+// A session goes running → draining → concluded. Draining: the runner has finished every row (each row's promise is
+// tracked, including work that ignores its timeout), the synthetic databases it created are verified deleted, and no
+// controlled activity is pending and no error has arrived for QUIET_MS. A session whose controlled activities are still
+// pending after DRAIN_MS is "unsettled" (FAIL), never concluded, until they settle. Errors that arrive after the
+// conclusion, before the next session, still belong to it (late) and turn its verdict to FAIL; starting a new session
+// seals the previous one, so nothing crosses from one session to the next. Outside sessions nothing is recorded.
+const QUIET_MS = 400, DRAIN_MS = 15000, TIMEOUT_GRACE_MS = 3000
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const describe = value => String(value?.code ?? value?.message ?? value).slice(0, 200)
-function watchErrors() {
-  if (errorWatch.installed) return
-  errorWatch.installed = true
-  const take = (kind, text, event) => {
-    const target = errorWatch.row ?? errorWatch.run
-    if (!target) return
-    target[kind].push(text)
-    event.preventDefault()
-  }
-  addEventListener('unhandledrejection', event => take('unhandled', describe(event.reason), event))
-  addEventListener('error', event => take('errors', describe(event.error ?? event.message), event))
+const sessions = { current: null, installed: false, onChange: () => {} }
+function observe(kind, message, event) {
+  const target = sessions.current
+  if (!target || target.sealed) return
+  target.errors.push({ kind, message, at: new Date().toISOString(), phase: target.state === 'concluded' ? 'after-conclusion' : target.state, rowInProgress: target.row })
+  target.lastEventAt = Date.now()
+  event.preventDefault()
+  sessions.onChange()
 }
-const watched = row => ({ ...row, run: async (q, options) => {
-  watchErrors()
-  const collected = { unhandled: [], errors: [] }
-  errorWatch.row = collected
-  let result
-  // Fault injection for the QA Center's own tests (005-A): dormant unless a test defines it; QA build only.
-  try { globalThis.WEALTH_QA_FAULT?.(row.id) } catch { /* a probe never breaks the run */ }
-  let failure = null
-  try { result = await row.run(Object.assign(Object.create(q), { unhandled: collected.unhandled, uncaught: collected.errors }), options) }
-  catch (error) { failure = error }
-  finally { await settle(); if (errorWatch.row === collected) errorWatch.row = null }
-  const caught = [...collected.unhandled, ...collected.errors]
-  // Kept as evidence also when the row has already failed for another reason.
-  if (failure) { if (caught.length) try { q.equal('Nessun errore asincrono non gestito', caught, []) } catch { /* recorded */ } throw failure }
-  q.equal('Nessun errore asincrono non gestito', caught, [])
-  return result
+function installObservers() {
+  if (sessions.installed) return
+  sessions.installed = true
+  addEventListener('unhandledrejection', event => observe('unhandledrejection', describe(event.reason), event))
+  addEventListener('error', event => observe('error', describe(event.error ?? event.message), event))
+}
+function openSession(profile) {
+  installObservers()
+  if (sessions.current) sessions.current.sealed = true
+  const session = { id: crypto.randomUUID(), profile, state: 'running', startedAt: new Date().toISOString(), concludedAt: null,
+    errors: [], pending: new Map(), row: null, sealed: false, lastEventAt: Date.now() }
+  sessions.current = session
+  return session
+}
+function track(session, label, promise) {
+  const key = Symbol(label)
+  session.pending.set(key, label)
+  const done = () => { session.pending.delete(key); if (session.state === 'unsettled' && !session.pending.size) { session.state = 'concluded'; session.concludedAt = new Date().toISOString(); sessions.onChange() } }
+  promise.then(done, done)
+  return promise
+}
+// Each row runs as a tracked activity. Its timeout (runner) is cooperative: if the row ignores the abort, the runner
+// is released after TIMEOUT_GRACE_MS (row BLOCKED) while the row's work stays tracked as pending.
+const tracked = row => ({ ...row, run: (q, options) => {
+  const session = sessions.current
+  // Fault injection for the QA Center's own tests: dormant unless a test defines it; QA build only. A promise returned
+  // by the probe is a controlled activity of the session (it must settle before the session can conclude).
+  try { const injected = globalThis.WEALTH_QA_FAULT?.(row.id, 'start'); if (injected?.then && session) track(session, 'probe ' + row.id, injected) }
+  catch { /* a probe never breaks the run */ }
+  if (session) session.row = row.id
+  const work = Promise.resolve().then(() => row.run(q, options))
+  if (session) track(session, row.id, work)
+  let grace = null
+  const onAbort = () => { grace = setTimeout(() => release(Object.assign(new Error('QA_TIMEOUT'), { code: 'QA_TIMEOUT' })), TIMEOUT_GRACE_MS) }
+  let release
+  const outcome = new Promise((resolve, reject) => { release = reject; work.then(resolve, reject) })
+  q.signal.addEventListener('abort', onAbort, { once: true })
+  const end = () => { clearTimeout(grace); q.signal.removeEventListener('abort', onAbort); if (session?.row === row.id) session.row = null
+    try { const injected = globalThis.WEALTH_QA_FAULT?.(row.id, 'end'); if (injected?.then && session) track(session, 'probe ' + row.id, injected) } catch { /* probe */ } }
+  return outcome.finally(end)
 } })
+async function drain(session, owned) {
+  session.state = 'draining'
+  session.row = null
+  // Cleanup verified, not assumed: whatever the runner could not delete is retried once and otherwise recorded.
+  for (const name of [...owned]) {
+    const deletion = new Promise((resolve, reject) => { const request = indexedDB.deleteDatabase(name); request.onsuccess = resolve; request.onerror = () => reject(request.error); request.onblocked = () => reject(new Error('BLOCKED')) })
+    const result = await Promise.race([track(session, 'cleanup ' + name, deletion).then(() => true, () => false), sleep(3000).then(() => false)])
+    if (result) owned.splice(owned.indexOf(name), 1)
+    else session.errors.push({ kind: 'cleanup', message: 'Database sintetico non eliminato: ' + name, at: new Date().toISOString(), phase: 'draining', rowInProgress: null })
+  }
+  session.lastEventAt = Math.max(session.lastEventAt, Date.now())
+  const limit = globalThis.WEALTH_QA_DRAIN_MS ?? DRAIN_MS // shorter only in the QA Center's own tests
+  const deadline = Date.now() + limit
+  while (Date.now() < deadline && (session.pending.size || Date.now() - session.lastEventAt < QUIET_MS)) await sleep(50)
+  if (session.pending.size) {
+    session.state = 'unsettled'
+    session.errors.push({ kind: 'pending', message: `Attività ancora in corso dopo ${limit / 1000} s: ${[...session.pending.values()].join(', ')}`, at: new Date().toISOString(), phase: 'draining', rowInProgress: null })
+  } else {
+    session.state = 'concluded'
+    session.concludedAt = new Date().toISOString()
+  }
+}
+// The verdict: FAIL with any error of the session (whatever its phase), with any pending activity, with any FAILed row
+// or a changed active book; then BLOCKED if a selected row could not run; PASS only when everything is clean.
+function sessionVerdict(session, run, isolation) {
+  if (!session || !run) return { status: 'NOT RUN', reasons: [] }
+  const applicable = run.tests.filter(t => t.status !== 'SKIP')
+  const reasons = []
+  if (session.errors.length) reasons.push(`${session.errors.length} errori inattesi nella sessione`)
+  if (session.state === 'unsettled') reasons.push('attività controllate ancora pendenti')
+  if (session.state === 'interrupted') reasons.push('sessione interrotta prima della chiusura')
+  const failed = applicable.filter(t => t.status === 'FAIL').map(t => t.id)
+  if (failed.length) reasons.push('prove FAIL: ' + failed.join(', '))
+  if (isolation?.status === 'FAIL') reasons.push('libro attivo modificato')
+  if (reasons.length) return { status: 'FAIL', reasons }
+  if (['running', 'draining'].includes(session.state)) return { status: 'IN CORSO', reasons: [] }
+  const blocked = applicable.filter(t => ['BLOCKED', 'NOT RUN'].includes(t.status)).map(t => t.id)
+  if (blocked.length || isolation?.status !== 'PASS') return { status: 'BLOCKED', reasons: blocked.length ? ['prove non eseguite: ' + blocked.join(', ')] : ['isolamento non verificato'] }
+  return { status: 'PASS', reasons: [] }
+}
+// The session of this page if it is the one in the state; otherwise the stored record (a reload ends a session that
+// was still running or draining: it is "interrupted", FAIL).
+const liveSession = state => sessions.current && state.session?.id === sessions.current.id ? sessionRecord(sessions.current) : state.session ?? null
+const sessionRecord = session => session && ({ id: session.id, profile: session.profile, state: session.state, startedAt: session.startedAt,
+  concludedAt: session.concludedAt, errors: session.errors, pending: [...session.pending.values()] })
+
 function registry() {
   const native = suite({ info: ACCOUNT_VERSIONS }).filter(row => row.id !== 'A-J01') // A-J01 belongs to the Phase 02 shell
     .map(row => ({ ...row, section: 'Motore nativo · Phase 02' }))
@@ -179,7 +248,7 @@ function registry() {
     { id: 'S02', section: 'Build', title: 'Compatibilità dell’archivio, nessun downgrade', source: 'IndexedDB', profiles: all, run: compatibilityRow },
     ...native,
     ...NODE_SUITES.map(nodeRow)
-  ].map(watched)
+  ].map(tracked)
 }
 const PHYSICAL = [
   { id: 'P01', title: 'Durabilità dopo interruzione improvvisa (spegnimento, batteria)', status: 'BLOCKED', reason: 'Non verificabile via software. La durabilità strict dell’adattatore non è attiva: rischio residuo.' },
@@ -276,7 +345,10 @@ async function report(state, model) {
     summary: { PASS: count('PASS'), FAIL: count('FAIL'), BLOCKED: count('BLOCKED'), 'NOT RUN': count('NOT RUN'), SKIP: count('SKIP') },
     isolation: state.isolation ?? { status: 'NOT RUN' },
     // 005-A: asynchronous errors that arrived during the run but outside any row (late callbacks): never silent.
-    unattributedErrors: state.run?.unattributed ? { status: state.run.unattributed.unhandled.length + state.run.unattributed.errors.length ? 'FAIL' : 'PASS', ...state.run.unattributed } : { status: 'NOT RUN' },
+    // 006: the authoritative result of the run. Rows say what each check found; the verdict also counts the errors of
+    // the session that no row can be proven to have caused, pending activities and cleanup.
+    verdict: sessionVerdict(liveSession(state), state.run, state.isolation),
+    session: liveSession(state),
     tests,
     checkpoints: CHECKPOINTS.map(({ id, title }) => ({ id, title, status: checkpoints[id]?.status === 'PASS' || checkpoints[id]?.status === 'FAIL' ? checkpoints[id].status : 'NOT RUN',
       prepared: Boolean(checkpoints[id]), note: checkpoints[id]?.note ?? null, evidence: checkpoints[id]?.evidence ?? null })),
@@ -305,6 +377,8 @@ function mount(container, { close }) {
   let state
   try { state = JSON.parse(localStorage.getItem(STATE_KEY) ?? '{}') } catch { state = {} }
   const save = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(state)) } catch { /* QA state only */ } ; schedule() }
+  if (state.session && state.session.id !== sessions.current?.id && ['running', 'draining', 'unsettled'].includes(state.session.state))
+    state.session = { ...state.session, state: 'interrupted' }
   let running = null, checkpoints = readCheckpoints(), model = state.model ?? '', message = ''
   let queued = false
   const schedule = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw() }) } }
@@ -318,8 +392,9 @@ function mount(container, { close }) {
     state.run = newRun(rows, profile, profile === 'stress' ? { size: 1000, repetitions: 1 } : { size: 0, repetitions: 1 }) // K01: 1.000 eventi nello Stress
     state.isolation = { status: 'NOT RUN' }
     save()
-    watchErrors()
-    errorWatch.run = state.run.unattributed = { unhandled: [], errors: [] }
+    const session = openSession(profile)
+    sessions.onChange = () => { state.session = sessionRecord(session); save() }
+    state.session = sessionRecord(session)
     try {
       await exclusive(async () => {
         const before = await fingerprint()
@@ -331,7 +406,10 @@ function mount(container, { close }) {
       const build = state.run.tests.find(t => t.id === 'S01')?.result
       if (build) state.build = build
     } catch (error) { message = 'Collaudo non avviato: ' + (error.code ?? error.message) }
-    finally { await settle(); errorWatch.row = null; errorWatch.run = null }
+    finally {
+      await drain(session, state.owned ??= []) // the session is concluded only when nothing controlled is pending
+      state.session = sessionRecord(session)
+    }
     running = null
     save()
   }
@@ -358,7 +436,7 @@ function mount(container, { close }) {
         ${running ? `<button class="text-button" data-qa="stop">Interrompi</button>` : ''}
         <p class="caption" role="status">${run ? `${done}/${applicable.length} · ${escape(counts)}${run.current ? ' · ' + escape(run.current + (run.step ? ': ' + run.step : '')) : ''} · ${Math.round((run.durationMs ?? 0) / 1000)} s` : 'Nessun collaudo eseguito.'}${message ? ' · ' + escape(message) : ''}</p>
         <p class="caption">Isolamento del libro attivo: ${escape(state.isolation?.status ?? 'NOT RUN')}</p>
-        ${(state.run?.unattributed?.unhandled.length || state.run?.unattributed?.errors.length) ? `<p class="caption">Errori asincroni fuori dalle prove: FAIL (${state.run.unattributed.unhandled.length + state.run.unattributed.errors.length})</p>` : ''}
+        ${(() => { const v = sessionVerdict(liveSession(state), state.run, state.isolation); return v.status === 'NOT RUN' ? '' : `<p class="caption qa-verdict" data-verdict="${escape(v.status)}">Esito della sessione: ${escape(v.status)}${v.reasons.length ? ' · ' + escape(v.reasons.join(' · ')) : ''}</p>` })()}
         <div class="rows" role="list">${list.filter(t => t.status !== 'SKIP').map(t => row(t.status, `${t.id} · ${t.title}`, t.error ? (t.assertions?.filter(x => !x.pass).map(x => x.label).join(', ') || t.error) : (t.evidence?.tests ? `${t.evidence.tests.filter(x => x.status === 'PASS').length}/${t.evidence.tests.length} test` : ''))).join('')}</div>
       </section>
       <section class="block">

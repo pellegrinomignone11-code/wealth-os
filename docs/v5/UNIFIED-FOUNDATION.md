@@ -153,6 +153,24 @@ Baseline `6455717`. F004-1 e F004-4 sono FIXED e la correzione del motore è val
 
 Regressioni: `qa-center.test` (005-A su due collaudi consecutivi), `conti.test` (005-B, Home e bozza Conti).
 
+## QA Center Final Reliability (Certification 006)
+
+Baseline `111dd17`. 005-B e la riproducibilità del pacchetto sono confermati da Codex.
+
+Restavano 006-A1 (un errore globale addebitato alla prova in corso senza prova della sua origine) e 006-A2 (errori tardivi o successivi al collaudo assenti dal risultato).
+
+La correzione è strutturale, non incrementale: il risultato autorevole del collaudo è la **sessione** (`docs/v5/QA-CENTER.md`, «Sessione ed esito autorevole»), con errori di origine incerta registrati a livello di sessione. Il ciclo di vita è esplicito: chiusura, pulizia verificata, attività pendenti, timeout e separazione tra sessioni.
+
+| Probe `scripts/probe006.mjs` | Baseline `111dd17` | Candidato |
+|---|---|---|
+| Errore estraneo durante S02 (A1) | S02 FAIL, addebitato senza prova | prove invariate; errore nella sessione con contesto «S02»; esito FAIL |
+| Errore dopo il collaudo (A2) | ignorato, risultato pulito | errore «dopo la conclusione»; esito FAIL |
+
+`qa-center.test` copre:
+- errori durante una prova, tra due prove, tardivi in chiusura e dopo la conclusione;
+- un'attività pendente (sessione non conclusa, FAIL, poi conclusa e ancora FAIL);
+- una sessione successiva pulita.
+
 ## Aperti (requisiti di produzione)
 
 1. **F003-1:** blocco di produzione aperto.

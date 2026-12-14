@@ -1,4 +1,4 @@
-// Certification 005 probe: reproduces 005-A and 005-B on a QA package ZIP without hooks (works on the baseline too).
+// Certification 005 probe: reproduces 005-B on a QA package ZIP without hooks (works on the baseline too).
 // Usage: node scripts/probe005.mjs <zip>   (Chromium via Playwright; synthetic demo book; loopback server)
 import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync } from 'node:fs'
@@ -27,26 +27,7 @@ const open = async () => {
 }
 const out = {}
 
-// 005-A: an exception thrown in an asynchronous callback while S02 runs (S02 is the first caller of indexedDB.databases).
-{
-  const page = await open()
-  await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 }).catch(async () => { await page.reload(); await page.waitForSelector('.worth') })
-  await page.reload(); await page.waitForSelector('.worth')
-  await page.click('[data-tab=more]'); await page.click('[data-action=qa-center]'); await page.waitForSelector('.qa-center')
-  await page.evaluate(() => {
-    const databases = indexedDB.databases.bind(indexedDB); let armed = true
-    indexedDB.databases = (...args) => { if (armed) { armed = false; setTimeout(() => { throw new Error('PROBE-ASYNC-ERROR') }, 0) } return databases(...args) }
-  })
-  await page.click('[data-qa=quick]')
-  await page.waitForSelector('[data-qa=stop]', { timeout: 30000 }).catch(() => {})
-  await page.waitForFunction(() => !document.querySelector('[data-qa=stop]') && /Isolamento del libro attivo: (PASS|FAIL)/.test(document.body.textContent), null, { timeout: 300000, polling: 500 })
-  const r = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
-  const s02 = r.tests.find(t => t.id === 'S02')
-  out['005-A'] = { S02: s02.status, failedAssertions: s02.assertions.filter(a => !a.pass).map(a => [a.label, a.actual]),
-    others: r.tests.filter(t => !['S01', 'S02'].includes(t.id) && !['PASS', 'SKIP'].includes(t.status)).map(t => t.id + ':' + t.status),
-    unattributed: r.unattributedErrors ?? 'n/a', verdict: s02.status === 'FAIL' ? 'FIXED: the row with the error is FAIL' : 'REPRODUCED: PASS despite the error' }
-  await page.close()
-}
+// 005-A is superseded by the session model of Certification 006: see scripts/probe006.mjs.
 
 // 005-B: the refresh after a message from another tab meets an aborted read (first readonly read of `control`).
 for (const variant of ['home', 'conti-draft']) {
