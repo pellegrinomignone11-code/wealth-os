@@ -1,7 +1,7 @@
 # Unified Foundation — rapporto di integrazione
 
 Branch `claude/unified-foundation`, base `019b0c2` (QA Center, Draft PR #19). Nessun merge, nessun deploy.
-Decisioni del Founder applicate: D45–D51; D55 e D56 (QA Center, Certification 007) sono registrate in `QA-CENTER.md`. F003-1 resta un blocco di produzione aperto.
+Decisioni del Founder applicate: D45–D51; D55–D58 (QA Center, Certification 007 e 008) sono registrate in `QA-CENTER.md`. F003-1 resta un blocco di produzione aperto.
 
 ## Esito in breve
 
