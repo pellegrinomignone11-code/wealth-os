@@ -3,7 +3,9 @@
 import * as data from '../app/data.js'
 import { applyFilters, EMPTY_FILTERS, euroToMinor, monthSummary, toCsv } from './model.js'
 import { readHistory, refundMovement, reverseMovement } from './source.js'
-import { detailView, filtersView, HISTORY_CSS, movementsView, refundView, resultsView, reverseView } from './view.js'
+import { detailView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundView, resultsView, reverseView } from './view.js'
+import { plain } from '../ui/components.js'
+const isoToItalian = iso => iso ? iso.split('-').reverse().join('/') : ''
 
 const PAGE = 200
 const fresh = () => ({ filters: { ...EMPTY_FILTERS }, month: null, selection: null, limit: PAGE, model: null })
@@ -38,7 +40,10 @@ export function installHistory(h) {
     }
     if (s?.kind === 'history-filters') {
       const key = { 'history-from': 'from', 'history-to': 'to', 'history-merchant': 'merchant', 'history-min': 'min', 'history-max': 'max' }[field]
-      if (key) { s.draft[key] = value; void syncFilterCount(s) }
+      // Dates are typed the Italian way (gg/mm/aaaa) and kept as ISO: a date not yet complete filters nothing.
+      if (key === 'from' || key === 'to') { s.dateText[key] = value; s.draft[key] = italianDate(value) ?? ''; syncDate(event.target, value) }
+      else if (key) s.draft[key] = value
+      if (key) void syncFilterCount(s)
     }
   })
 }
@@ -53,7 +58,19 @@ function syncRefund(s) {
   const button = hooks.app.querySelector('[data-action="history-refund-confirm"]')
   if (button) button.disabled = !s.valid || s.busy
   if (box) box.textContent = s.text && s.error ? s.error : ''
+  const m = history.model?.byId.get(s.id)
+  const amount = hooks.app.querySelector('.history-refund-amount'), after = hooks.app.querySelector('.history-refund-after')
+  if (amount) amount.innerHTML = refundAmount(s.minor)
+  if (after && m) after.textContent = s.minor !== null && !s.error ? plain(m.refundable - s.minor) : '—'
 }
+// gg/mm/aaaa → aaaa-mm-gg (a real calendar date), otherwise null.
+export function italianDate(text) {
+  const match = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text ?? '')
+  if (!match) return null
+  const iso = `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`
+  return new Date(iso + 'T12:00:00Z').toISOString().slice(0, 10) === iso ? iso : null
+}
+function syncDate(input, value) { input.setAttribute('aria-invalid', String(Boolean(value) && !italianDate(value))) }
 async function syncFilterCount(s) {
   const h = await model(), n = results(h, s.draft).length
   const button = hooks.app.querySelector('[data-action="history-filters-apply"]')
@@ -78,7 +95,8 @@ function results(h, filters = history.filters) {
 export async function drawHistory() {
   const h = await model()
   history.month ??= h.today.slice(0, 7)
-  const st = { ...history, custom: Boolean(history.filters.from || history.filters.to), results: results(h), summary: monthSummary(h.movements, history.month, h.ledger) }
+  const st = { ...history, custom: Boolean(history.filters.from || history.filters.to), results: results(h), summary: monthSummary(h.movements, history.month, h.ledger),
+    status: await data.monthStatus(history.month) }
   return movementsView(h, st)
 }
 export async function drawHistorySheet(s) {
@@ -89,7 +107,7 @@ export async function drawHistorySheet(s) {
   if (s.kind === 'history-reverse') return reverseView(m, s)
   if (s.kind === 'history-filters') {
     const categories = [...data.choices().expenseCategories, ...data.choices().incomeCategories]
-    return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories)
+    return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories, s.dateText)
   }
   return ''
 }
@@ -131,10 +149,10 @@ export const historyActions = {
     history.month = d.toISOString().slice(0, 7); history.limit = PAGE
   },
   'history-more': () => { history.limit += PAGE },
-  'history-filters': () => { hooks.ui.sheet = { kind: 'history-filters', draft: structuredClone(history.filters) } },
+  'history-filters': () => { hooks.ui.sheet = { kind: 'history-filters', draft: structuredClone(history.filters), dateText: { from: isoToItalian(history.filters.from), to: isoToItalian(history.filters.to) } } },
   'history-filters-close': () => { hooks.ui.sheet = null },
   'history-filters-apply': s => { history.filters = { ...s.draft, query: history.filters.query }; history.limit = PAGE; hooks.ui.sheet = null },
-  'history-filters-clear': s => { s.draft = { ...EMPTY_FILTERS } },
+  'history-filters-clear': s => { s.draft = { ...EMPTY_FILTERS }; s.dateText = { from: '', to: '' } },
   'history-toggle': (s, el) => {
     const list = s.draft[el.dataset.key], value = el.dataset.value
     s.draft[el.dataset.key] = list.includes(value) ? list.filter(v => v !== value) : [...list, value]

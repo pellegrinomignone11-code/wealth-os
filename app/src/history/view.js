@@ -39,8 +39,8 @@ function movementRow(m, names, selection) {
 export function movementsView(h, st) {
   const s = st.summary
   return `<main class="home history">${head('Movimenti', 'history-back', st.selection
-      ? `<button class="text-button history-done" data-action="history-select">Fine</button>`
-      : `<button class="icon-button" data-action="history-select" aria-label="Seleziona più movimenti">${glyph('check', ICON_LARGE)}</button>`)}
+      ? `<button class="text-button history-head-action" data-action="history-select">Fine</button>`
+      : `<button class="text-button history-head-action" data-action="history-select" aria-label="Seleziona più movimenti per esportarli">Seleziona</button>`)}
     ${st.custom ? `<section class="history-month"><p class="label">Periodo personalizzato</p></section>` : `<section class="history-month">
       <div class="history-month-nav">
         <button class="icon-button" data-action="history-month" data-id="-1" aria-label="Mese precedente">${glyph('chevron', ICON, 'flip')}</button>
@@ -52,10 +52,11 @@ export function movementsView(h, st) {
         <div><p class="label">Uscite</p><p class="value">${money(s.expenses)}</p></div>
         <div><p class="label">Flusso netto</p><p class="value">${money(s.net, { sign: true })}</p></div>
       </div>
-      <p class="caption">${s.count} movimenti${st.month === h.today.slice(0, 7) ? ' · mese in corso, cifre fino a oggi' : ''}</p>
+      <p class="caption">${s.count} movimenti · ${st.month === h.today.slice(0, 7) ? 'mese in corso, cifre fino a oggi' : 'mese concluso'}${st.status?.quality === 'incomplete' ? '' : ' · cifre registrate'}</p>
+      ${st.status?.quality === 'incomplete' ? `<p class="flag history-quality">Incompleto · ${plain(st.status.gap)} di differenze da classificare</p>` : ''}
     </section>`}
     <label class="history-search">${SEARCH}<span class="sr-only">Cerca nei movimenti</span>
-      <input type="search" data-field="history-query" value="${escape(st.filters.query)}" placeholder="Descrizione, categoria, conto, importo" enterkeyhint="search" autocomplete="off"></label>
+      <input type="search" data-field="history-query" value="${escape(st.filters.query)}" placeholder="Cerca movimenti" enterkeyhint="search" autocomplete="off"></label>
     <div id="history-results">${resultsView(h, st)}</div>
   </main>
   ${st.selection ? `<div class="history-bar" role="region" aria-label="Selezione">
@@ -75,7 +76,7 @@ export function resultsView(h, st) {
     ...st.filters.categories.map(v => [h.names.category(v), 'categories', v]),
     ...(st.filters.merchant ? [['Esercente: ' + st.filters.merchant, 'merchant', '']] : []),
     ...(st.filters.min || st.filters.max ? [[`Importo ${st.filters.min || '0'}–${st.filters.max || '∞'} €`, 'amount', '']] : []),
-    ...(st.filters.from || st.filters.to ? [[`${st.filters.from || '…'} → ${st.filters.to || '…'}`, 'period', '']] : [])]
+    ...(st.filters.from || st.filters.to ? [[`${st.filters.from ? dayLabel(st.filters.from, h.today) : '…'} → ${st.filters.to ? dayLabel(st.filters.to, h.today) : '…'}`, 'period', '']] : [])]
   const total = filtered.reduce((sum, m) => sum + m.effect, 0n)
   return `<div class="history-chips">
       <button class="history-chip ${count ? 'on' : ''}" data-action="history-filters">Filtri${count ? ` · ${count}` : ''}</button>
@@ -131,8 +132,11 @@ export function detailView(m, h) {
 
 export function refundView(m, s) {
   return `<div class="quick flow" role="dialog" aria-modal="true" aria-label="Rimborso">${head('Rimborso', 'history-back-detail')}
-    <p class="entry">${money(s.minor ?? m.refundable)}</p>
-    <p class="body-muted center">${escape(title(m))} · residuo rimborsabile ${plain(m.refundable)}. Il rimborso riduce la spesa: non è un’entrata.</p>
+    <p class="label center">Importo del rimborso</p>
+    <p class="entry history-refund-amount">${refundAmount(s.minor)}</p>
+    <p class="body-muted center">${escape(title(m))}. Il rimborso riduce la spesa: non è un’entrata.</p>
+    <div class="history-lines"><p class="line"><span class="label">Residuo rimborsabile</span><span class="caption-money">${plain(m.refundable)}</span></p>
+      <p class="line"><span class="label">Residuo dopo il rimborso</span><span class="caption-money history-refund-after">${s.minor !== null && !s.error ? plain(m.refundable - s.minor) : '—'}</span></p></div>
     <label class="history-field"><span class="label">Importo rimborsato</span><input data-field="history-refund-amount" inputmode="decimal" value="${escape(s.text)}" autocomplete="off"></label>
     <label class="history-field"><span class="label">Motivo</span><input data-field="history-refund-reason" value="${escape(s.reason)}" maxlength="120" autocomplete="off"></label>
     <p class="flag history-refund-state" role="status">${s.text && s.error ? escape(s.error) : ''}</p>
@@ -150,15 +154,16 @@ export function reverseView(m, s) {
 }
 
 // Filters: a sheet from the bottom, every group combinable; the primary action shows how many results it will give.
-export function filtersView(h, draft, resultCount, categoryIds) {
+export const refundAmount = minor => minor === null || minor === undefined ? '<span class="money dim">—</span>' : money(minor, { sign: true, cls: 'positive' })
+export function filtersView(h, draft, resultCount, categoryIds, dateText = { from: '', to: '' }) {
   const group = (titleText, key, values, label) => values.length ? `<p class="label">${escape(titleText)}</p><div class="history-toggles">${values.map(v =>
     `<button class="history-chip ${draft[key].includes(v) ? 'on' : ''}" data-action="history-toggle" data-key="${key}" data-value="${escape(v)}" aria-pressed="${draft[key].includes(v)}">${escape(label(v))}</button>`).join('')}</div>` : ''
   return `<button class="scrim" data-action="history-filters-close" aria-label="Chiudi i filtri"></button>
   <div class="picker history-filters" role="dialog" aria-modal="true" aria-label="Filtri">
     <h2>Filtri</h2>
     <p class="label">Periodo</p><div class="history-pair">
-      <label class="history-field"><span class="label">Dal</span><input type="date" data-field="history-from" value="${escape(draft.from)}"></label>
-      <label class="history-field"><span class="label">Al</span><input type="date" data-field="history-to" value="${escape(draft.to)}"></label></div>
+      <label class="history-field"><span class="label">Dal</span><input data-field="history-from" inputmode="numeric" placeholder="gg/mm/aaaa" value="${escape(dateText.from)}" autocomplete="off"></label>
+      <label class="history-field"><span class="label">Al</span><input data-field="history-to" inputmode="numeric" placeholder="gg/mm/aaaa" value="${escape(dateText.to)}" autocomplete="off"></label></div>
     ${group('Tipo', 'types', Object.keys(TYPE_LABEL), v => TYPE_LABEL[v])}
     ${group('Stato', 'statuses', Object.keys(STATUS_LABEL), v => STATUS_LABEL[v])}
     ${group('Conto', 'accounts', h.names.accountIds, h.names.account)}
@@ -213,6 +218,11 @@ export const HISTORY_CSS = `
 .history-field input { min-height: 48px; padding: 0 var(--s4); border-radius: var(--radius-small); border: 1px solid var(--line); background: var(--surface); color: var(--ivory); font: inherit; font-size: 16px; color-scheme: dark; }
 .history-field input:focus { outline: none; border-color: var(--gold-line); }
 .history-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+.history-field input::placeholder { color: var(--faint); }
+.history-field input[aria-invalid=true] { border-color: var(--warn, #D6B07A); }
+.history-head-action { min-height: var(--target); padding: 0 var(--s2); color: var(--gold); font-size: var(--t-label); font-weight: 600; justify-self: end; }
+.history-quality { margin-top: var(--s2); }
+.caption-money { color: var(--muted); font-weight: 300; white-space: nowrap; }
 .history-filters > .label { margin-top: var(--s2); }
 .history-filters .history-toggles { margin-top: 0; }
 .center { text-align: center; }

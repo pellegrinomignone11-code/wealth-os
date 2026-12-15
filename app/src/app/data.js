@@ -231,6 +231,14 @@ export async function netWorthSeries(days = 30) {
   return dates.map((date, i) => ({ date, minor: values[i] }))
 }
 
+// Quality of a month's figures, as Home states it for the current month (metric-quality): incomplete while
+// unexplained differences are open, with their amount (Phase 03 · Movimenti, any month).
+export async function monthStatus(month) {
+  const m = await monthMetrics(ctx(), month)
+  const f = monthFigures({ income: m.income, expenses: m.expenses, unexplained: m.unexplained })
+  return { quality: f.income.quality, gap: f.income.gap }
+}
+
 export async function homeData() {
   await fresh()
   const t = now()

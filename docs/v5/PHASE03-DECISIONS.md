@@ -29,7 +29,7 @@ Il pacchetto QA della Phase 03 è separato in tre punti:
 |---|---|---|
 | D59 | C1 approvato: nuovo store `records` nello stesso database IndexedDB. I metadati sono autorevoli, versionati e tracciabili; entrano in backup, ripristino, verifiche d'integrità e migrazioni. | Contratto dettagliato in `P03-C1-METADATA.md`, in revisione mirata prima dell'implementazione. Comportamento definito per storno, correzione, sostituzione e ripristino. Nessuna riscrittura silenziosa della storia. |
 | D60 | Esercente dedicato nei metadati; la descrizione originale resta intatta. Normalizzazione e alias locali, modificabili e tracciabili. | `P03-C1-METADATA.md` § Esercenti. |
-| D61 | C2 approvato. Rimborsi sia per categorie esplicite sia proporzionali. La parte proporzionale si calcola sui residui rimborsabili delle singole parti, in centesimi esatti, con *largest remainder* e criterio deterministico. Il residuo complessivo e quello di ogni categoria non si superano. | Contratto C2 da redigere prima di M2. Casi da coprire: rimborsi multipli, storni, correzioni, categorie archiviate, periodi chiusi, split su carta di credito. |
+| D61 | C2 approvato. Rimborsi sia per categorie esplicite sia proporzionali. La parte proporzionale si calcola sui residui rimborsabili delle singole parti, in centesimi esatti, con *largest remainder* e criterio deterministico. Il residuo complessivo e quello di ogni categoria non si superano. | Contratto redatto: `P03-C2-SPLIT-REFUND.md`, in revisione Codex, con tre decisioni PO (C2-A storno di un rimborso, C2-B versione del backup, C2-C split delle entrate). Casi da coprire: rimborsi multipli, storni, correzioni, categorie archiviate, periodi chiusi, split su carta di credito. |
 | D62 | Approvato l'obiettivo di C3: operazioni massive atomiche, idempotenti e tracciabili. Il limite di 2.000 comandi è un candidato tecnico; l'obiettivo di 1.000 righe resta. | Contratto da definire prima dell'implementazione: concorrenza, quota, rollback, identità del lotto, replay, backup e prestazioni. Claude Code entra a contratto approvato. Le parti di M1 che non dipendono da C3 procedono. |
 | D63 | Accessi progressivi dalla Home a Movimenti, Financial Radar e Spending Intelligence. Composizione libera, purché restino gerarchia, tipografia, leggibilità, carattere premium e informazioni principali. | Screenshot reali prima e dopo. Il test visivo distingue la modifica autorizzata (build `--phase03`) dalle regressioni (build approvata, ancora identica al pixel). Conti, Quick Entry e navigazione restano invariati. |
 | D64 | Avvio immediato della Phase 03 su `claude/phase03`. | Baseline verificata (sopra). PR #22 non integrata. Funzioni isolate in QA con database e origine separati. |
@@ -47,6 +47,14 @@ La prima versione utilizzabile copre le funzioni che usano solo i contratti esis
 - Rimborso, con il tetto del motore;
 - selezione multipla ed esportazione CSV con neutralizzazione delle formule.
 
+M1 è approvata per direzione estetica e funzionale, in attesa della verifica tecnica indipendente. Le rifiniture richieste sono applicate senza cambiare l'impostazione grafica:
+
+- date dei filtri in formato italiano (gg/mm/aaaa, con verifica della data di calendario) e chip del periodo in italiano;
+- segnaposto «Cerca movimenti»;
+- selezione multipla con l'azione testuale «Seleziona» / «Fine»;
+- nel rimborso, importo del rimborso, residuo rimborsabile e residuo dopo il rimborso sono righe distinte;
+- il riepilogo mensile indica la qualità come la Home: «Incompleto · importo di differenze da classificare» per qualsiasi mese, con la stessa regola di `monthFigures`.
+
 Restano in attesa:
 
 | Funzione | In attesa di |
@@ -54,4 +62,4 @@ Restano in attesa:
 | Note e tag | C1 |
 | Modifica tracciata, cioè storno più sostituzione | Collegamento in C1 |
 | Ricategorizzazione multipla | C1, poi C3 oltre i piani da 16 passi |
-| Split | C2 |
+| Split e rimborsi per categoria | C2 (contratto in revisione) |
