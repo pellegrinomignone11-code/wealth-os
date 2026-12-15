@@ -74,6 +74,7 @@ export function homeView(d, { privacy, open, holdLabel }) {
       <div class="stats">${stat('percent', f.savingsRate)}${stat('clock', f.freedomClock)}</div>
       ${reasons.length ? disclosure({ action: 'why', open: open.why, label: 'Perché N/D' }) : ''}
       ${open.why ? `<div class="details">${reasons.map(m => `<p class="line"><span>${m.label}<span class="caption">${escape(m.limitation)}</span></span></p>`).join('')}</div>` : ''}
+      ${typeof __PHASE03__ !== 'undefined' && __PHASE03__ ? `<div class="rows home-links">${listRow({ icon: 'calendar', label: 'Movimenti', detail: 'Cronologia, ricerca, filtri ed esportazione', action: 'movements' })}</div>` : ''}
     </section>
 
     <p class="footnote">${QA_BUILD ? 'Prototipo con dati sintetici · ' : ''}patrimonio, liquidità e debiti verificati dal libro contabile</p>

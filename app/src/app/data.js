@@ -211,7 +211,7 @@ export async function reset(progress) {
 
 // One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
 // the engine either records it once or returns the stored result. Any other error, QUOTA included, reaches the UI.
-async function commit(command) {
+export async function commit(command) {
   for (let attempt = 0; ; attempt++) {
     try { return await store.engine.dispatch(command, await store.engine.context()) }
     catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }

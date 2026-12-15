@@ -11,8 +11,9 @@ const root = join(here, '..')
 const out = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? join(here, 'dist')
 // --qa: QA variant (synthetic demo book on first opening). The normal build starts from an empty book.
 const qa = process.argv.includes('--qa')
+const phase03 = process.argv.includes('--phase03') // Phase 03 features (D64: QA only, own database and origin)
 const result = await build({ entryPoints: [join(here, 'src/main.js')], bundle: true, format: 'esm', minify: true,
-  target: ['safari16'], write: false, legalComments: 'none', define: { __QA_BUILD__: String(qa) },
+  target: ['safari16'], write: false, legalComments: 'none', define: { __QA_BUILD__: String(qa), __PHASE03__: String(phase03) },
   loader: { '.css': 'text' } }) // qa.css of Conti e Carte goes into its Shadow DOM as text
 const code = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 const css = ['tokens.css', 'components.css'].map(file => readFileSync(join(here, 'src/ui', file), 'utf8')).join('\n')

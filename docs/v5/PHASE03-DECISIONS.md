@@ -1,0 +1,57 @@
+# Phase 03 — Transaction Intelligence · Decisioni e baseline
+
+Riferimenti: piano tecnico approvato (Claude Doc «Wealth OS — Phase 03 Transaction Intelligence · Piano tecnico») e Master Specification V5.0.
+
+## Baseline
+
+| Elemento | Valore verificato il 15/12/2026 |
+|---|---|
+| Ramo | `claude/phase03`, creato da `9d408ffdfe74d0f7f6157051ff53b0a884829913` |
+| Origine | Testa della Draft PR #20 (`claude/unified-foundation`), verificata su GitHub prima della creazione |
+| Non integrato | Draft PR #22 (`claude/qa-center-007`, candidato `7e6955f`, in attesa del Gate 009): resta fuori finché non è autorizzata |
+| Aggiornamenti della Foundation | Solo dopo autorizzazione, con merge esplicito e checkpoint di regressione |
+| Produzione | Invariata, V4.2 |
+| Requisiti di produzione aperti | F003-1, durabilità IndexedDB strict, certificazione fisica definitiva |
+
+## Isolamento (D64)
+
+Le funzioni della Phase 03 esistono solo nelle build compilate con `--phase03` (definizione `__PHASE03__`). La build normale e il pacchetto QA della Foundation non le contengono e restano identici alla baseline.
+
+Il pacchetto QA della Phase 03 è separato in tre punti:
+
+- **Ambito:** `wealth-os/app-p03-qa/`, distinto dal pacchetto della Foundation.
+- **Database:** `wealth-os-p03-qa`, distinto sia da `wealth-os-v5` sia dagli archivi di produzione.
+- **Origine:** va pubblicato su un'origine HTTPS QA dedicata, mai sull'origine di produzione.
+
+## Decisioni
+
+| # | Decisione | Applicazione |
+|---|---|---|
+| D59 | C1 approvato: nuovo store `records` nello stesso database IndexedDB. I metadati sono autorevoli, versionati e tracciabili; entrano in backup, ripristino, verifiche d'integrità e migrazioni. | Contratto dettagliato in `P03-C1-METADATA.md`, in revisione mirata prima dell'implementazione. Comportamento definito per storno, correzione, sostituzione e ripristino. Nessuna riscrittura silenziosa della storia. |
+| D60 | Esercente dedicato nei metadati; la descrizione originale resta intatta. Normalizzazione e alias locali, modificabili e tracciabili. | `P03-C1-METADATA.md` § Esercenti. |
+| D61 | C2 approvato. Rimborsi sia per categorie esplicite sia proporzionali. La parte proporzionale si calcola sui residui rimborsabili delle singole parti, in centesimi esatti, con *largest remainder* e criterio deterministico. Il residuo complessivo e quello di ogni categoria non si superano. | Contratto C2 da redigere prima di M2. Casi da coprire: rimborsi multipli, storni, correzioni, categorie archiviate, periodi chiusi, split su carta di credito. |
+| D62 | Approvato l'obiettivo di C3: operazioni massive atomiche, idempotenti e tracciabili. Il limite di 2.000 comandi è un candidato tecnico; l'obiettivo di 1.000 righe resta. | Contratto da definire prima dell'implementazione: concorrenza, quota, rollback, identità del lotto, replay, backup e prestazioni. Claude Code entra a contratto approvato. Le parti di M1 che non dipendono da C3 procedono. |
+| D63 | Accessi progressivi dalla Home a Movimenti, Financial Radar e Spending Intelligence. Composizione libera, purché restino gerarchia, tipografia, leggibilità, carattere premium e informazioni principali. | Screenshot reali prima e dopo. Il test visivo distingue la modifica autorizzata (build `--phase03`) dalle regressioni (build approvata, ancora identica al pixel). Conti, Quick Entry e navigazione restano invariati. |
+| D64 | Avvio immediato della Phase 03 su `claude/phase03`. | Baseline verificata (sopra). PR #22 non integrata. Funzioni isolate in QA con database e origine separati. |
+
+## Stato di M1 · Smart Transaction History
+
+La prima versione utilizzabile copre le funzioni che usano solo i contratti esistenti:
+
+- cronologia per giorno;
+- riepilogo mensile dal ledger;
+- ricerca locale e filtri combinabili, con conteggio e azzeramento;
+- dettaglio del movimento, con rimborsi collegati, residuo rimborsabile e storico;
+- Ripeti, tramite Quick Entry;
+- Annulla, tramite storno;
+- Rimborso, con il tetto del motore;
+- selezione multipla ed esportazione CSV con neutralizzazione delle formule.
+
+Restano in attesa:
+
+| Funzione | In attesa di |
+|---|---|
+| Note e tag | C1 |
+| Modifica tracciata, cioè storno più sostituzione | Collegamento in C1 |
+| Ricategorizzazione multipla | C1, poi C3 oltre i piani da 16 passi |
+| Split | C2 |

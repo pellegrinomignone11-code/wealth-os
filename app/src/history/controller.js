@@ -1,0 +1,194 @@
+// Phase 03 · M1 Smart Transaction History — state and actions, wired into the app by main.js in Phase 03 builds only.
+// Writes only through existing engine contracts (money.reverse, refund); every other interaction is read-only.
+import * as data from '../app/data.js'
+import { applyFilters, EMPTY_FILTERS, euroToMinor, monthSummary, toCsv } from './model.js'
+import { readHistory, refundMovement, reverseMovement } from './source.js'
+import { detailView, filtersView, HISTORY_CSS, movementsView, refundView, resultsView, reverseView } from './view.js'
+
+const PAGE = 200
+const fresh = () => ({ filters: { ...EMPTY_FILTERS }, month: null, selection: null, limit: PAGE, model: null })
+export const history = fresh()
+let hooks = null
+
+export function installHistory(h) {
+  hooks = h // { app, ui, render, openQuick, apply, methodsFor }
+  if (!document.querySelector('style[data-history]')) {
+    const style = document.createElement('style'); style.dataset.history = ''; style.textContent = HISTORY_CSS; document.head.append(style)
+  }
+  // Long press on a movement: selection mode (Specification § 3, interactions). The tap that ends it is swallowed.
+  let timer = null, swallow = false
+  h.app.addEventListener('pointerdown', event => {
+    const row = event.target.closest('.history-row')
+    if (!row || history.selection) return
+    timer = setTimeout(() => { history.selection = new Set([row.dataset.id]); swallow = true; navigator.vibrate?.(10); h.render() }, 500)
+  })
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'scroll']) h.app.addEventListener(type, () => clearTimeout(timer), true)
+  h.app.addEventListener('click', event => { if (swallow) { swallow = false; event.stopImmediatePropagation(); event.preventDefault() } }, true)
+  h.app.addEventListener('input', event => {
+    const field = event.target.dataset?.field
+    if (!field?.startsWith('history-')) return
+    const value = event.target.value
+    const s = h.ui.sheet
+    // Typing never redraws the field being typed in (the iPhone keyboard stays open): only what depends on it changes.
+    if (field === 'history-query') { history.filters.query = value; history.limit = PAGE; void redrawResults(); return }
+    if (s?.kind === 'history-refund' && field === 'history-refund-amount') { s.text = value; validateRefund(s); syncRefund(s); return }
+    if (s?.kind === 'history-refund' && field === 'history-refund-reason') { s.reason = value; validateRefund(s); syncRefund(s); return }
+    if (s?.kind === 'history-reverse' && field === 'history-reverse-reason') {
+      s.reason = value; const button = h.app.querySelector('[data-action="history-reverse-confirm"]'); if (button) button.disabled = !value.trim() || s.busy; return
+    }
+    if (s?.kind === 'history-filters') {
+      const key = { 'history-from': 'from', 'history-to': 'to', 'history-merchant': 'merchant', 'history-min': 'min', 'history-max': 'max' }[field]
+      if (key) { s.draft[key] = value; void syncFilterCount(s) }
+    }
+  })
+}
+async function redrawResults() {
+  const box = hooks.app.querySelector('#history-results')
+  if (!box) return
+  const h = await model()
+  box.innerHTML = resultsView(h, { ...history, results: results(h) })
+}
+function syncRefund(s) {
+  const box = hooks.app.querySelector('.history-refund-state')
+  const button = hooks.app.querySelector('[data-action="history-refund-confirm"]')
+  if (button) button.disabled = !s.valid || s.busy
+  if (box) box.textContent = s.text && s.error ? s.error : ''
+}
+async function syncFilterCount(s) {
+  const h = await model(), n = results(h, s.draft).length
+  const button = hooks.app.querySelector('[data-action="history-filters-apply"]')
+  if (button) button.textContent = `Mostra ${n === 1 ? '1 risultato' : `${n} risultati`}`
+}
+
+// Idle for the QA package's update script: an open selection is a choice in progress.
+export const historyIdle = () => !history.selection
+
+async function model() {
+  if (!history.model) history.model = await readHistory()
+  return history.model
+}
+export function invalidateHistory() { history.model = null }
+
+function results(h, filters = history.filters) {
+  const custom = Boolean(filters.from || filters.to)
+  const base = custom ? h.movements : h.movements.filter(m => m.date.startsWith(history.month))
+  return applyFilters(base, filters, h.names)
+}
+
+export async function drawHistory() {
+  const h = await model()
+  history.month ??= h.today.slice(0, 7)
+  const st = { ...history, custom: Boolean(history.filters.from || history.filters.to), results: results(h), summary: monthSummary(h.movements, history.month, h.ledger) }
+  return movementsView(h, st)
+}
+export async function drawHistorySheet(s) {
+  const h = await model()
+  const m = s.id ? h.byId.get(s.id) : null
+  if (s.kind === 'history-movement') return detailView(m, h)
+  if (s.kind === 'history-refund') return refundView(m, s)
+  if (s.kind === 'history-reverse') return reverseView(m, s)
+  if (s.kind === 'history-filters') {
+    const categories = [...data.choices().expenseCategories, ...data.choices().incomeCategories]
+    return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories)
+  }
+  return ''
+}
+
+function validateRefund(s) {
+  const minor = euroToMinor(s.text)
+  const m = history.model?.byId.get(s.id)
+  s.minor = minor
+  s.error = minor === null ? 'Scrivi un importo, per esempio 12,50.' : minor <= 0n ? 'L’importo deve essere maggiore di zero.'
+    : m && minor > m.refundable ? 'Supera il residuo rimborsabile.' : null
+  s.valid = !s.error && s.reason.trim().length > 0
+}
+const csvDownload = (movements, h) => {
+  const blob = new Blob([toCsv(movements, h.names)], { type: 'text/csv;charset=utf-8' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `Wealth-OS-Movimenti-${h.today}.csv`
+  document.body.append(link); link.click(); link.remove()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+}
+const commandId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+export const historyActions = {
+  movements: () => { Object.assign(history, fresh()); hooks.ui.tab = 'movements'; hooks.ui.sheet = null; requestAnimationFrame(() => scrollTo(0, 0)) },
+  'history-back': () => { Object.assign(history, fresh()); hooks.ui.tab = 'home' },
+  'history-open': (s, el) => {
+    if (history.selection && !hooks.ui.sheet) {
+      const id = el.dataset.id
+      history.selection.has(id) ? history.selection.delete(id) : history.selection.add(id)
+      return
+    }
+    hooks.ui.sheet = { kind: 'history-movement', id: el.dataset.id }
+  },
+  'history-back-detail': s => { hooks.ui.sheet = { kind: 'history-movement', id: s.id } },
+  'history-select': () => { history.selection = history.selection ? null : new Set() },
+  'history-month': (s, el) => {
+    const [y, m] = history.month.split('-').map(Number)
+    const d = new Date(Date.UTC(y, m - 1 + Number(el.dataset.id), 1))
+    history.month = d.toISOString().slice(0, 7); history.limit = PAGE
+  },
+  'history-more': () => { history.limit += PAGE },
+  'history-filters': () => { hooks.ui.sheet = { kind: 'history-filters', draft: structuredClone(history.filters) } },
+  'history-filters-close': () => { hooks.ui.sheet = null },
+  'history-filters-apply': s => { history.filters = { ...s.draft, query: history.filters.query }; history.limit = PAGE; hooks.ui.sheet = null },
+  'history-filters-clear': s => { s.draft = { ...EMPTY_FILTERS } },
+  'history-toggle': (s, el) => {
+    const list = s.draft[el.dataset.key], value = el.dataset.value
+    s.draft[el.dataset.key] = list.includes(value) ? list.filter(v => v !== value) : [...list, value]
+  },
+  'history-unfilter': (s, el) => {
+    const f = history.filters, key = el.dataset.key
+    if (key === 'amount') Object.assign(f, { min: '', max: '' })
+    else if (key === 'period') Object.assign(f, { from: '', to: '' })
+    else if (key === 'merchant') f.merchant = ''
+    else f[key] = f[key].filter(v => v !== el.dataset.value)
+  },
+  'history-reset': () => { history.filters = { ...EMPTY_FILTERS }; history.limit = PAGE },
+  'history-export': async () => { const h = await model(); csvDownload(results(h), h) },
+  'history-export-selected': async () => {
+    const h = await model()
+    csvDownload(h.movements.filter(m => history.selection.has(m.id)), h)
+    history.selection = null
+  },
+  // Ripeti: Quick Entry opens with the movement's data, still a draft: nothing is recorded without the person's confirmation.
+  'history-repeat': async (s, el) => {
+    const m = (await model()).byId.get(el.dataset.id)
+    const mode = m.type === 'income' ? 'income' : 'expense'
+    hooks.openQuick(mode)
+    const methods = hooks.methodsFor(mode).ids
+    const method = [m.cardId, ...m.money.map(a => a.id)].find(id => id && methods.includes(id)) ?? hooks.ui.sheet.method
+    const minor = String(m.effect < 0n ? -m.effect : m.effect)
+    hooks.apply(hooks.ui.sheet, { merchant: m.reason, categoryId: m.categories[0]?.id ?? hooks.ui.sheet.categoryId, method, minor })
+  },
+  'history-refund': (s, el) => {
+    const m = history.model.byId.get(el.dataset.id)
+    const text = `${m.refundable / 100n},${String(m.refundable % 100n).padStart(2, '0')}`
+    hooks.ui.sheet = { kind: 'history-refund', id: m.id, text, reason: '', minor: m.refundable, valid: false, error: null, commandId: commandId('p03-refund') }
+  },
+  'history-refund-confirm': async s => {
+    validateRefund(s)
+    if (!s.valid || s.busy) return
+    const m = history.model.byId.get(s.id)
+    s.busy = true; await hooks.render()
+    try {
+      // A movement paid from an account goes back to that account; a card purchase follows the card's rules (engine).
+      const accountId = m.cardId ? undefined : m.money.find(a => a.minor < 0n)?.id
+      await refundMovement(m, { minor: s.minor, reason: s.reason.trim(), accountId }, s.commandId)
+      invalidateHistory()
+      hooks.ui.sheet = { kind: 'history-movement', id: m.id }
+    } finally { if (hooks.ui.sheet === s) s.busy = false }
+  },
+  'history-reverse': (s, el) => { hooks.ui.sheet = { kind: 'history-reverse', id: el.dataset.id, reason: 'Registrato per errore', commandId: commandId('p03-reverse') } },
+  'history-reverse-confirm': async s => {
+    if (!s.reason.trim() || s.busy) return
+    s.busy = true; await hooks.render()
+    try {
+      await reverseMovement(history.model.byId.get(s.id), s.reason.trim(), s.commandId)
+      invalidateHistory()
+      hooks.ui.sheet = { kind: 'history-movement', id: s.id }
+    } finally { if (hooks.ui.sheet === s) s.busy = false }
+  }
+}

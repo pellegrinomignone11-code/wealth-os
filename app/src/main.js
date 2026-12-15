@@ -9,13 +9,14 @@ import { differenceView, holdView, nav, placeholder, legacyView } from './ui/she
 import { escape, ICON_LARGE } from './ui/components.js'
 import { glyph } from './ui/glyphs.js'
 import { accountsIdle, mountAccounts } from './accounts/conti.js'
+import { drawHistory, drawHistorySheet, historyActions, historyIdle, installHistory, invalidateHistory } from './history/controller.js'
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
 // F002-3 / F004-1: the QA package's update script applies a new build only when nothing is in progress: no sheet of the
 // app open (Quick Entry, its confirmation, a Home sheet) and nothing in progress in Conti e Carte (form being filled,
 // confirmation, restore). Both announce wealth:idle when they become idle again.
-globalThis.wealthIdle = () => !ui.sheet && accountsIdle()
+globalThis.wealthIdle = () => !ui.sheet && accountsIdle() && (!__PHASE03__ || historyIdle())
 // Methods and categories come from the book (UF2): the cards and accounts of Conti e Carte, the ledger's categories.
 // Income: only accounts can receive it (no cards); its own categories.
 const book = () => data.choices()
@@ -56,7 +57,7 @@ let renders = 0
 async function render() {
   try { await draw() }
   catch (error) {
-    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : ui.tab)
+    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : ui.tab === 'movements' ? 'home' : ui.tab)
     console.error(error)
   }
 }
@@ -72,6 +73,8 @@ async function draw() {
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
+  // Phase 03 (M1 Smart Transaction History): its own sheets, in Phase 03 builds only.
+  if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = view; return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   await data.fresh()
@@ -92,6 +95,13 @@ async function draw() {
         ui.tab = next === 'wealth' ? 'wealth' : next === 'home' ? 'home' : 'more'
         render()
       } })
+    dispatchEvent(new Event('wealth:idle'))
+    return
+  }
+  if (__PHASE03__ && ui.tab === 'movements') {
+    const view = await drawHistory()
+    if (id !== renders) return
+    app.innerHTML = view + nav('home')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
@@ -172,6 +182,7 @@ app.addEventListener('click', async event => {
     if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; await render(); return }
     const action = actions[el.dataset.action]
     if (!action) return
+    if (__PHASE03__ && !el.dataset.action.startsWith('history-') && el.dataset.action !== 'movements') invalidateHistory() // a write elsewhere: reread
     await action(s, el)
     await render()
   } catch (error) {
@@ -208,7 +219,8 @@ const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 1
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
 // Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
-data.subscribe(() => { if (!ui.sheet && accountsIdle()) void render() })
+data.subscribe(() => { if (__PHASE03__) invalidateHistory(); if (!ui.sheet && accountsIdle() && (!__PHASE03__ || historyIdle())) void render() })
+if (__PHASE03__) { Object.assign(actions, historyActions); installHistory({ app, ui, render, openQuick, apply, methodsFor }) }
 
 app.innerHTML = bootScreen()
 data.boot(progress, {
