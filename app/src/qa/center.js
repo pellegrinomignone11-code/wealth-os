@@ -7,15 +7,18 @@
 // Physical checks are never simulated: they stay BLOCKED or NOT RUN with their reason.
 import { executeRun, exclusive, forgetDatabase, newRun, RUNNER_VERSION, SUITE_VERSION } from '../../../engine/accounts/qa/runner/runtime.js'
 import { suite } from '../../../engine/accounts/qa/runner/suites.js'
-import { ACCOUNT_VERSIONS } from '../../../engine/accounts/schema.js'
+import { ACCOUNT_STORES, ACCOUNT_VERSIONS } from '../../../engine/accounts/schema.js'
 import { PLAN_BACKUP_VERSION } from '../../../engine/application/plan.js'
-import { canonical, sha256 } from '../../../engine/application/canonical.js'
+import { canonical } from '../../../engine/application/canonical.js'
 import { createEngine } from '../../../engine/application/engine.js'
+import { decodeBackup } from '../../../engine/application/snapshot.js'
 import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
+import { memoryStore } from '../../../engine/persistence/memory.js'
+import { STORES as CORE_STORES } from '../../../engine/persistence/schema.js'
 import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
 
-import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the isolation fingerprint
+import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the certification snapshots (D57)
 const CENTER_VERSION = 1
 const all = ['quick', 'full', 'stress'], full = ['full', 'stress'], stress = ['stress']
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -118,37 +121,86 @@ async function compatibilityRow(q) {
   q.equal('Versione dell’archivio = versione della build', active.version, ACCOUNT_VERSIONS.database)
   return { database: active.version, build: ACCOUNT_VERSIONS.database, planBackup: PLAN_BACKUP_VERSION }
 }
-// Only booleans leave this function: no identifier or digest of the active book enters the report.
-async function fingerprint() {
+// ---------- Snapshot-based certification of the active book (D57, D58) ----------
+// Contract (D57). The isolation verdict covers exactly one certified interval, from the reference snapshot S0 (taken
+// before the first row) to the certification snapshot S1 (taken once every controlled activity and the cleanup have
+// settled). Each snapshot is ONE readonly IndexedDB transaction over every store of the active database: IndexedDB
+// serialises it with every readwrite transaction whose scope overlaps, so it shows the database exactly as it was at
+// one point of that order — its linearization point — identified by the control row (revision, generation) read in
+// the same transaction. A write committed after S1 is outside the interval: the report never claims anything about it.
+// Everything after the read works on a frozen in-memory copy: no further read of the live database can mix states.
+const SNAPSHOT_STORES = Object.keys({ ...CORE_STORES, ...ACCOUNT_STORES })
+const CONTROL_ID = 'active' // the engine's control row (engine/application/engine.js)
+async function snapshot() {
   const port = await openAccountsIndexedDB({ name: ACTIVE_DATABASE })
   try {
-    const probe = createEngine(port, { accountsEnabled: true })
-    const c = await probe.context()
-    return { revision: c.revision, generation: c.generation, book: c.activeBookId,
-      totals: c.activeBookId ? await sha256(canonical((await probe.query()).totals)) : null,
-      backup: c.activeBookId ? await sha256(await probe.exportBackup()) : null }
+    const rows = await port.transaction(SNAPSHOT_STORES, 'readonly', tx => Promise.all(SNAPSHOT_STORES.map(name => tx.list(name))))
+    const stores = Object.fromEntries(SNAPSHOT_STORES.map((name, i) => [name, rows[i]]))
+    const control = stores.control.find(row => row.id === CONTROL_ID) ?? null
+    return { stores, raw: canonical(stores), at: new Date().toISOString(),
+      point: { revision: control?.revision ?? null, generation: control?.generation ?? null }, book: control?.activeBookId ?? null }
   } finally { port.close() }
 }
+// D58 — integrity of a frozen snapshot: the engine replays it from an in-memory copy (memory port, engine unchanged).
+// The copy cannot change while it is checked, so a failure here is an established integrity error (REPLAY_MISMATCH and
+// the like), never a read instability. Returns null when sound, otherwise the error code. Only the code leaves.
+async function integrityOf(snap) {
+  if (!snap.book) return { error: null, log: [] }
+  const memory = memoryStore()
+  await memory.transaction(SNAPSHOT_STORES, 'readwrite', async tx => {
+    for (const name of SNAPSHOT_STORES) for (const row of snap.stores[name]) await tx.put(name, row)
+  })
+  try {
+    const engine = createEngine(memory, { accountsEnabled: true })
+    const { snapshot: book } = await decodeBackup(await engine.exportBackup())
+    return { error: null, log: book.log, lineage: book.lineageId }
+  } catch (error) { return { error: String(error?.code ?? 'INTEGRITY_ERROR') } }
+}
+// The isolation verdict of the certified interval [S0, S1]:
+// - NON VERIFICABILE: a snapshot could not be read (database unavailable, transaction aborted): nothing is established;
+// - FAIL: an established integrity error in S0 or S1 (D58), or any change other than the one below (D56): a first
+//   book created, the active book changed, a restore, rows rewritten;
+// - NON CONCLUSIVO: same book and generation, only valid commands appended, S1 sound — their origin is not proven (D56);
+// - PASS: S1 is identical to S0, every store, row by row.
+// Only statuses, the two revisions, the two times, booleans and counts enter the report: no identifier, digest or content.
+async function isolationOf(before, after) {
+  if (!before || !after) return { status: 'NON VERIFICABILE', reason: 'snapshot non disponibile', unchangedInInterval: null }
+  const certifiedInterval = { from: before.at, to: after.at, fromRevision: before.point.revision, toRevision: after.point.revision,
+    linearization: 'transazione readonly unica su tutti gli store' }
+  const [a, b] = [await integrityOf(before), await integrityOf(after)]
+  if (a.error || b.error) return { status: 'FAIL', certifiedInterval, unchangedInInterval: before.raw === after.raw, integrity: b.error ?? a.error }
+  if (before.raw === after.raw) return { status: 'PASS', certifiedInterval, unchangedInInterval: true }
+  const appended = before.book && before.book === after.book && before.point.generation === after.point.generation &&
+    a.lineage === b.lineage && a.log.length < b.log.length && a.log.every((entry, i) => canonical(entry) === canonical(b.log[i]))
+  if (appended) return { status: 'NON CONCLUSIVO', certifiedInterval, unchangedInInterval: false, appendedCommands: b.log.length - a.log.length, origin: 'NON DIMOSTRATA' }
+  return { status: 'FAIL', certifiedInterval, unchangedInInterval: false }
+}
 
-// ---------- Session: the authoritative verdict (006-A1, 006-A2) ----------
+// ---------- Session: the authoritative verdict (006-A1, 006-A2, 007-1, 007-2) ----------
 // A global error (`unhandledrejection`, or `error` from an exception in an asynchronous callback) carries no proof of
-// where it came from: a late timer of an earlier row, the app, a cleanup. So it is NEVER charged to the row that happens
-// to be running. It is recorded on the SESSION, with the phase and the row in progress only as context, and the
-// session's verdict — the only authoritative result of a run — can never be PASS while it holds an error.
-// A session goes running → draining → concluded. Draining: the runner has finished every row (each row's promise is
-// tracked, including work that ignores its timeout), the synthetic databases it created are verified deleted, and no
-// controlled activity is pending and no error has arrived for QUIET_MS. A session whose controlled activities are still
-// pending after DRAIN_MS is "unsettled" (FAIL), never concluded, until they settle. Errors that arrive after the
-// conclusion, before the next session, still belong to it (late) and turn its verdict to FAIL; starting a new session
-// seals the previous one, so nothing crosses from one session to the next. Outside sessions nothing is recorded.
+// where it came from. It is NEVER charged to a row. Rule (007-1), without inventing a provenance:
+// - if no other session ran on this page, only this session (or the app) can have produced it: it is an error of the
+//   session, which turns FAIL — during the run, while draining, or after the conclusion until another session starts;
+// - if an earlier session ran on this page, its uncontrolled work may still be running: the error is AMBIGUOUS. It is
+//   recorded with every possible session, belongs to none, and the current session can only be NON CONCLUSIVO.
+//   A certifiable session after an ambiguous error needs a fresh page (reload).
+// Controlled activities (rows, probes, cleanup) belong to the session that started them, by identifier; a new session
+// cannot start while the previous one still has any (no overlap).
+// A session goes running → draining → concluded. It concludes only when no controlled activity is pending and nothing
+// arrived for QUIET_MS; then, and only then, the active book is checked (007-2: no window after the check). A session
+// whose activities are still pending after DRAIN_MS is "unsettled" (FAIL) until they settle and it can conclude.
 const QUIET_MS = 400, DRAIN_MS = 15000, TIMEOUT_GRACE_MS = 3000
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const describe = value => String(value?.code ?? value?.message ?? value).slice(0, 200)
-const sessions = { current: null, installed: false, onChange: () => {} }
+const sessions = { current: null, started: [], installed: false, onChange: () => {} }
+// Dormant test hook (QA build only): lets the QA Center's own tests synchronise on the real phase of the session.
+const phase = (session, name) => { try { globalThis.WEALTH_QA_FAULT?.('SESSION', name, session.id) } catch { /* probe */ } }
 function observe(kind, message, event) {
   const target = sessions.current
-  if (!target || target.sealed) return
-  target.errors.push({ kind, message, at: new Date().toISOString(), phase: target.state === 'concluded' ? 'after-conclusion' : target.state, rowInProgress: target.row })
+  if (!target) return
+  const entry = { kind, message, at: new Date().toISOString(), phase: target.state === 'concluded' ? 'after-conclusion' : target.state, rowInProgress: target.row }
+  if (sessions.started.length === 1) target.errors.push(entry)
+  else target.ambiguous.push({ ...entry, possibleSessions: [...sessions.started] })
   target.lastEventAt = Date.now()
   event.preventDefault()
   sessions.onChange()
@@ -161,16 +213,32 @@ function installObservers() {
 }
 function openSession(profile) {
   installObservers()
-  if (sessions.current) sessions.current.sealed = true
+  const previous = sessions.current
+  if (previous?.pending.size) throw Object.assign(new Error('QA_PREVIOUS_SESSION_PENDING'), { code: 'QA_PREVIOUS_SESSION_PENDING' })
+  if (previous) previous.sealed = true
   const session = { id: crypto.randomUUID(), profile, state: 'running', startedAt: new Date().toISOString(), concludedAt: null,
-    errors: [], pending: new Map(), row: null, sealed: false, lastEventAt: Date.now() }
+    errors: [], ambiguous: [], pending: new Map(), row: null, sealed: false, lastEventAt: Date.now(), isolation: null, before: null }
+  sessions.started.push(session.id)
   sessions.current = session
   return session
 }
+// The conclusion: the final check of the active book happens here, after every controlled activity has settled.
+async function conclude(session) {
+  if (session.concluding) return
+  session.concluding = true
+  // D57 — the certification point: every controlled activity and the cleanup have settled.
+  phase(session, 'certifying')
+  session.isolation = await isolationOf(session.before, await snapshot().catch(() => null))
+  session.before = null
+  session.state = 'concluded'
+  session.concludedAt = new Date().toISOString()
+  phase(session, 'concluded')
+  sessions.onChange()
+}
 function track(session, label, promise) {
   const key = Symbol(label)
-  session.pending.set(key, label)
-  const done = () => { session.pending.delete(key); if (session.state === 'unsettled' && !session.pending.size) { session.state = 'concluded'; session.concludedAt = new Date().toISOString(); sessions.onChange() } }
+  session.pending.set(key, label + ' · ' + session.id.slice(0, 8))
+  const done = () => { session.pending.delete(key); if (session.state === 'unsettled' && !session.pending.size) conclude(session) }
   promise.then(done, done)
   return promise
 }
@@ -205,20 +273,20 @@ async function drain(session, owned) {
     else session.errors.push({ kind: 'cleanup', message: 'Database sintetico non eliminato: ' + name, at: new Date().toISOString(), phase: 'draining', rowInProgress: null })
   }
   session.lastEventAt = Math.max(session.lastEventAt, Date.now())
+  phase(session, 'draining')
   const limit = globalThis.WEALTH_QA_DRAIN_MS ?? DRAIN_MS // shorter only in the QA Center's own tests
   const deadline = Date.now() + limit
   while (Date.now() < deadline && (session.pending.size || Date.now() - session.lastEventAt < QUIET_MS)) await sleep(50)
   if (session.pending.size) {
     session.state = 'unsettled'
     session.errors.push({ kind: 'pending', message: `Attività ancora in corso dopo ${limit / 1000} s: ${[...session.pending.values()].join(', ')}`, at: new Date().toISOString(), phase: 'draining', rowInProgress: null })
-  } else {
-    session.state = 'concluded'
-    session.concludedAt = new Date().toISOString()
-  }
+    phase(session, 'unsettled')
+    sessions.onChange()
+  } else await conclude(session)
 }
 // The verdict: FAIL with any error of the session (whatever its phase), with any pending activity, with any FAILed row
 // or a changed active book; then BLOCKED if a selected row could not run; PASS only when everything is clean.
-function sessionVerdict(session, run, isolation) {
+function sessionVerdict(session, run, isolation = session?.isolation) {
   if (!session || !run) return { status: 'NOT RUN', reasons: [] }
   const applicable = run.tests.filter(t => t.status !== 'SKIP')
   const reasons = []
@@ -227,9 +295,15 @@ function sessionVerdict(session, run, isolation) {
   if (session.state === 'interrupted') reasons.push('sessione interrotta prima della chiusura')
   const failed = applicable.filter(t => t.status === 'FAIL').map(t => t.id)
   if (failed.length) reasons.push('prove FAIL: ' + failed.join(', '))
-  if (isolation?.status === 'FAIL') reasons.push('libro attivo modificato')
+  if (isolation?.status === 'FAIL') reasons.push(isolation.integrity ? `libro attivo non integro nell’intervallo certificato (${isolation.integrity})` : 'libro attivo modificato nell’intervallo certificato')
   if (reasons.length) return { status: 'FAIL', reasons }
   if (['running', 'draining'].includes(session.state)) return { status: 'IN CORSO', reasons: [] }
+  // 007: what cannot be attributed or verified is never a PASS, and never presented as a failure of the build.
+  const open = []
+  if (session.ambiguousErrors?.length) open.push(`${session.ambiguousErrors.length} errori globali di provenienza non dimostrabile (sessioni precedenti su questa pagina): ricarica la pagina per una sessione certificabile`)
+  if (isolation?.status === 'NON CONCLUSIVO') open.push('libro attivo modificato nell’intervallo certificato da comandi validi in coda, di provenienza non dimostrabile: isolamento non verificabile')
+  if (isolation?.status === 'NON VERIFICABILE') open.push('istantanea del libro attivo non disponibile: isolamento non verificabile')
+  if (open.length) return { status: 'NON CONCLUSIVO', reasons: open }
   const blocked = applicable.filter(t => ['BLOCKED', 'NOT RUN'].includes(t.status)).map(t => t.id)
   if (blocked.length || isolation?.status !== 'PASS') return { status: 'BLOCKED', reasons: blocked.length ? ['prove non eseguite: ' + blocked.join(', ')] : ['isolamento non verificato'] }
   return { status: 'PASS', reasons: [] }
@@ -238,7 +312,8 @@ function sessionVerdict(session, run, isolation) {
 // was still running or draining: it is "interrupted", FAIL).
 const liveSession = state => sessions.current && state.session?.id === sessions.current.id ? sessionRecord(sessions.current) : state.session ?? null
 const sessionRecord = session => session && ({ id: session.id, profile: session.profile, state: session.state, startedAt: session.startedAt,
-  concludedAt: session.concludedAt, errors: session.errors, pending: [...session.pending.values()] })
+  concludedAt: session.concludedAt, errors: session.errors, ambiguousErrors: session.ambiguous, pending: [...session.pending.values()],
+  isolation: session.isolation })
 
 function registry() {
   const native = suite({ info: ACCOUNT_VERSIONS }).filter(row => row.id !== 'A-J01') // A-J01 belongs to the Phase 02 shell
@@ -343,18 +418,18 @@ async function report(state, model) {
     persisted: await navigator.storage?.persisted?.().catch(() => null) ?? null,
     profile: run?.profile ?? null, startedAt: run?.startedAt ?? null, endedAt: run?.endedAt ?? null, durationMs: run?.durationMs ?? 0,
     summary: { PASS: count('PASS'), FAIL: count('FAIL'), BLOCKED: count('BLOCKED'), 'NOT RUN': count('NOT RUN'), SKIP: count('SKIP') },
-    isolation: state.isolation ?? { status: 'NOT RUN' },
+    isolation: liveSession(state)?.isolation ?? { status: ['running', 'draining', 'unsettled'].includes(liveSession(state)?.state) ? 'IN CORSO' : 'NOT RUN' },
     // 005-A: asynchronous errors that arrived during the run but outside any row (late callbacks): never silent.
     // 006: the authoritative result of the run. Rows say what each check found; the verdict also counts the errors of
     // the session that no row can be proven to have caused, pending activities and cleanup.
-    verdict: sessionVerdict(liveSession(state), state.run, state.isolation),
+    verdict: sessionVerdict(liveSession(state), state.run),
     session: liveSession(state),
     tests,
     checkpoints: CHECKPOINTS.map(({ id, title }) => ({ id, title, status: checkpoints[id]?.status === 'PASS' || checkpoints[id]?.status === 'FAIL' ? checkpoints[id].status : 'NOT RUN',
       prepared: Boolean(checkpoints[id]), note: checkpoints[id]?.note ?? null, evidence: checkpoints[id]?.evidence ?? null })),
     physical: PHYSICAL, productionBlocks: PRODUCTION_BLOCKS,
     limits: ['Le prove fisiche non sono simulate: restano BLOCKED o NOT RUN.', 'Il modello del telefono non è esposto da Safari: va indicato a mano.',
-      'Le suite usano database sintetici isolati; il libro attivo è verificato invariato con un’impronta locale, non esportata.']
+      'Le suite usano database sintetici isolati. L’isolamento del libro attivo vale solo per l’intervallo certificato tra due istantanee locali, non esportate (D57): nulla è attestato dopo il punto di certificazione.']
   }
 }
 async function exportReport(json) {
@@ -386,29 +461,29 @@ function mount(container, { close }) {
 
   async function start(profile) {
     if (running) return
+    let session
+    // 007-1 — no overlap: while the previous session has controlled activities pending, no new session starts.
+    try { session = openSession(profile) } catch (error) { message = 'Collaudo non avviato: la sessione precedente ha attività ancora in corso'; schedule(); return }
     const abort = new AbortController()
     running = abort
     message = ''
     state.run = newRun(rows, profile, profile === 'stress' ? { size: 1000, repetitions: 1 } : { size: 0, repetitions: 1 }) // K01: 1.000 eventi nello Stress
-    state.isolation = { status: 'NOT RUN' }
-    save()
-    const session = openSession(profile)
-    sessions.onChange = () => { state.session = sessionRecord(session); save() }
-    state.session = sessionRecord(session)
+    // The stored state mirrors the session (its isolation included) for tools reading it after a reload.
+    sessions.onChange = () => { state.session = sessionRecord(session); state.isolation = session.isolation ?? { status: 'IN CORSO' }; save() }
+    sessions.onChange()
     try {
       await exclusive(async () => {
-        const before = await fingerprint()
+        // 007-2 — the reference picture; the comparison happens at the conclusion of the session (see conclude).
+        session.before = await snapshot().catch(() => null)
         await executeRun({ run: state.run, registry: rows, save, owned: state.owned ??= [], signal: abort.signal,
           guard: () => { if ((navigator.serviceWorker?.controller ?? null) !== controller) throw new Error('QA_BUILD_CHANGED') } })
-        const after = await fingerprint()
-        state.isolation = { status: JSON.stringify(before) === JSON.stringify(after) ? 'PASS' : 'FAIL', activeBookUnchanged: JSON.stringify(before) === JSON.stringify(after) }
       })
       const build = state.run.tests.find(t => t.id === 'S01')?.result
       if (build) state.build = build
     } catch (error) { message = 'Collaudo non avviato: ' + (error.code ?? error.message) }
     finally {
       await drain(session, state.owned ??= []) // the session is concluded only when nothing controlled is pending
-      state.session = sessionRecord(session)
+      sessions.onChange()
     }
     running = null
     save()
@@ -435,8 +510,8 @@ function mount(container, { close }) {
         </div>
         ${running ? `<button class="text-button" data-qa="stop">Interrompi</button>` : ''}
         <p class="caption" role="status">${run ? `${done}/${applicable.length} · ${escape(counts)}${run.current ? ' · ' + escape(run.current + (run.step ? ': ' + run.step : '')) : ''} · ${Math.round((run.durationMs ?? 0) / 1000)} s` : 'Nessun collaudo eseguito.'}${message ? ' · ' + escape(message) : ''}</p>
-        <p class="caption">Isolamento del libro attivo: ${escape(state.isolation?.status ?? 'NOT RUN')}</p>
-        ${(() => { const v = sessionVerdict(liveSession(state), state.run, state.isolation); return v.status === 'NOT RUN' ? '' : `<p class="caption qa-verdict" data-verdict="${escape(v.status)}">Esito della sessione: ${escape(v.status)}${v.reasons.length ? ' · ' + escape(v.reasons.join(' · ')) : ''}</p>` })()}
+        <p class="caption">Isolamento del libro attivo: ${escape(liveSession(state)?.isolation?.status ?? (['running', 'draining', 'unsettled'].includes(liveSession(state)?.state) ? 'IN CORSO' : 'NOT RUN'))}${(i => i ? ` · intervallo certificato: revisione ${escape(String(i.fromRevision))} → ${escape(String(i.toRevision))}` : '')(liveSession(state)?.isolation?.certifiedInterval)}</p>
+        ${(() => { const v = sessionVerdict(liveSession(state), state.run); return v.status === 'NOT RUN' ? '' : `<p class="caption qa-verdict" data-verdict="${escape(v.status)}">Esito della sessione: ${escape(v.status)}${v.reasons.length ? ' · ' + escape(v.reasons.join(' · ')) : ''}</p>` })()}
         <div class="rows" role="list">${list.filter(t => t.status !== 'SKIP').map(t => row(t.status, `${t.id} · ${t.title}`, t.error ? (t.assertions?.filter(x => !x.pass).map(x => x.label).join(', ') || t.error) : (t.evidence?.tests ? `${t.evidence.tests.filter(x => x.status === 'PASS').length}/${t.evidence.tests.length} test` : ''))).join('')}</div>
       </section>
       <section class="block">
