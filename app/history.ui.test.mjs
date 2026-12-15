@@ -117,6 +117,7 @@ test('M1: Movimenti — ricerca, filtri, dettaglio, rimborso, annullamento, sele
   // Search: the field keeps focus while typing (the list redraws, the field does not).
   await page.locator('[data-field=history-query]').pressSequentially('esselunga')
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.field), 'history-query')
+  await page.waitForFunction(all => { const n = Number(document.querySelector('.history-count')?.textContent.match(/\d+/)?.[0]); return n > 0 && n < all }, all, { timeout: 10000 }).catch(() => {})
   const found = await count()
   assert.ok(found > 0 && found < all)
   for (const text of await page.locator('.history-row .row-text > span:first-child').allInnerTexts()) assert.match(text, /esselunga/i)
