@@ -45,16 +45,41 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
   }
   // 007: synchronised on the real phases of the session (dormant QA hook), never on guessed delays.
   const probe = (page, fault) => page.evaluate(source => { globalThis.PROBE = source ? (0, eval)('(' + source + ')') : null }, fault ? String(fault) : null)
-  const runQuick = async page => {
+  const startQuick = async page => {
     await page.evaluate(() => {
       globalThis.PHASES = []
       globalThis.WEALTH_QA_FAULT = (id, moment) => { if (id === 'SESSION') globalThis.PHASES.push(moment); return globalThis.PROBE?.(id, moment) }
     })
     await page.click('[data-qa=quick]')
+  }
+  const settledQuick = async page => {
     await page.waitForFunction(() => globalThis.PHASES.some(p => ['concluded', 'unsettled'].includes(p)) && !document.querySelector('[data-qa=quick]').disabled,
       null, { timeout: 300000, polling: 200 })
     return page.evaluate(() => window.WEALTH_QA_CENTER.report())
   }
+  const runQuick = async page => { await startQuick(page); return settledQuick(page) }
+  // The control row of the live active database, read directly (the revision is the engine's write counter).
+  const liveRevision = tab => tab.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('wealth-os-v5')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => { const db = open.result, get = db.transaction('control').objectStore('control').get('active')
+      get.onsuccess = () => { db.close(); resolve(get.result.revision) }; get.onerror = () => reject(get.error) }
+  }))
+  // A valid expense recorded through the app in another tab.
+  const spend = async tab => {
+    await tab.reload(); await tab.waitForSelector('.worth', { timeout: 60000 }) // back to Home, whatever was shown
+    await tab.click('[data-action=quick]'); await tab.click('[data-key="7"]'); await tab.click('[data-action=confirm]')
+    await tab.waitForSelector('.quick.done', { timeout: 1500 }).catch(async () => { await tab.click('[data-action=confirm]'); await tab.waitForSelector('.quick.done') })
+  }
+  // A synthetic projection altered by one cent directly in IndexedDB (fixture for an integrity error, 008-2).
+  const alterBalance = (tab, delta) => tab.evaluate(delta => new Promise((resolve, reject) => {
+    const open = indexedDB.open('wealth-os-v5')
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('balances', 'readwrite'), cursor = tx.objectStore('balances').openCursor()
+      cursor.onsuccess = () => { const c = cursor.result; if (c) c.update({ ...c.value, minor: String(BigInt(c.value.minor) + BigInt(delta)) }) }
+      tx.oncomplete = () => { db.close(); resolve() }; tx.onabort = () => reject(tx.error)
+    }
+  }), delta)
   const until = async (page, condition) => {
     for (;;) {
       const report = await page.evaluate(() => window.WEALTH_QA_CENTER.report())
@@ -89,7 +114,11 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     const cleanVerdict = report.verdict
     assert.equal(byId['N-D36'].evidence.tests.length, 7)
     assert.equal(byId['N-ACC'].status, 'SKIP', 'full-only suites are not run by Quick')
-    assert.deepEqual(report.isolation, { status: 'PASS', activeBookUnchanged: true })
+    assert.equal(report.isolation.status, 'PASS')
+    assert.equal(report.isolation.unchangedInInterval, true)
+    assert.equal(report.isolation.certifiedInterval.fromRevision, report.isolation.certifiedInterval.toRevision)
+    assert.ok(report.isolation.certifiedInterval.to >= report.isolation.certifiedInterval.from)
+    assert.equal('activeBookUnchanged' in report.isolation, false, 'D57: nothing is claimed beyond the certified interval')
     assert.equal(report.schema, 'wealth-os-qa-center-report-1')
     assert.equal(report.build.version, build.version)
     assert.equal(report.build.worker, build.version)
@@ -129,7 +158,7 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     // No row is charged: every row has exactly the status of the clean run.
     assert.deepEqual(faulty.tests.map(t => [t.id, t.status]), report.tests.map(t => [t.id, t.status]))
     assert.equal(first.session.state, 'concluded')
-    assert.deepEqual(first.isolation, { status: 'PASS', activeBookUnchanged: true })
+    assert.equal(first.isolation.status, 'PASS')
     assert.equal(first.verdict.status, 'FAIL')
     assert.ok(first.verdict.reasons[0].startsWith('5 errori inattesi'))
 
@@ -171,8 +200,56 @@ test('QA Center: Quick Test isolato, checkpoint di chiusura, offline e aggiornam
     await other.waitForSelector('.quick.done', { timeout: 1500 }).catch(async () => { await other.click('[data-action=confirm]'); await other.waitForSelector('.quick.done') })
     await page.evaluate(() => globalThis.release())
     const settled = await until(page, r => r.session.state === 'concluded')
-    assert.deepEqual(settled.isolation, { status: 'NON CONCLUSIVO', activeBookUnchanged: false, appendedCommands: 1, origin: 'NON DIMOSTRATA' })
+    assert.equal(settled.isolation.status, 'NON CONCLUSIVO')
+    assert.deepEqual([settled.isolation.unchangedInInterval, settled.isolation.appendedCommands, settled.isolation.origin], [false, 1, 'NON DIMOSTRATA'])
+    assert.equal(settled.isolation.certifiedInterval.toRevision, await liveRevision(other), 'the write is inside the interval')
     assert.equal(settled.verdict.status, 'FAIL', 'a session that could not conclude in time never becomes PASS')
+
+    // 008-1 / D57: the certification snapshot is one readonly transaction. Its result is delivered only after that
+    // transaction has completed, and another tab commits an expense in between. The write is after the linearization
+    // point: the verdict covers the interval up to the certified revision and says nothing about the later one.
+    page = await reopen(page)
+    await page.evaluate(() => {
+      let armed = false
+      globalThis.PROBE = (id, moment) => { if (id === 'SESSION' && moment === 'certifying') armed = true }
+      const native = IDBObjectStore.prototype.getAll
+      IDBObjectStore.prototype.getAll = function (...args) {
+        const request = native.apply(this, args)
+        if (armed && this.transaction.db.name === 'wealth-os-v5' && this.name === 'control') {
+          armed = false
+          const tx = this.transaction
+          Object.defineProperty(request, 'onsuccess', { configurable: true, set(callback) {
+            request.addEventListener('success', event => tx.addEventListener('complete', () => { globalThis.release = () => callback.call(request, event) }, { once: true }), { once: true })
+          } })
+        }
+        return request
+      }
+    })
+    await startQuick(page)
+    await page.waitForFunction(() => typeof globalThis.release === 'function', null, { timeout: 300000 })
+    const certified = await liveRevision(other)
+    await spend(other)
+    assert.equal(await liveRevision(other), certified + 1, 'committed after the certification transaction')
+    await page.evaluate(() => globalThis.release())
+    const boundary = await settledQuick(page)
+    assert.equal(boundary.isolation.status, 'PASS')
+    assert.equal(boundary.isolation.certifiedInterval.toRevision, certified, 'the verdict is bound to the certified revision')
+    assert.ok(await liveRevision(other) > boundary.isolation.certifiedInterval.toRevision, 'the later write lies outside the interval')
+
+    // 008-2 / D58: a projection altered by one cent inside the interval does not replay: an established integrity error,
+    // FAIL — not an unavailable read.
+    page = await reopen(page)
+    await probe(page, (id, moment) => id === 'N-REC' && moment === 'end' ? new Promise(resolve => { globalThis.release = resolve }) : undefined)
+    await startQuick(page)
+    await page.waitForFunction(() => typeof globalThis.release === 'function', null, { timeout: 300000 })
+    await alterBalance(other, 1)
+    await page.evaluate(() => globalThis.release())
+    const replay = await settledQuick(page)
+    assert.equal(replay.session.state, 'concluded')
+    assert.deepEqual([replay.isolation.status, replay.isolation.integrity, replay.isolation.unchangedInInterval], ['FAIL', 'REPLAY_MISMATCH', false])
+    assert.equal(replay.verdict.status, 'FAIL')
+    assert.ok(replay.verdict.reasons.some(reason => reason.includes('REPLAY_MISMATCH')))
+    await alterBalance(other, -1) // the fixture is undone: the clean session below starts from a sound book
     await other.close()
 
     // Separation: a clean session on a fresh page carries nothing from the previous ones and is certifiable again.

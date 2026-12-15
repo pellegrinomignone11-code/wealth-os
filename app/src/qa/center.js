@@ -7,16 +7,18 @@
 // Physical checks are never simulated: they stay BLOCKED or NOT RUN with their reason.
 import { executeRun, exclusive, forgetDatabase, newRun, RUNNER_VERSION, SUITE_VERSION } from '../../../engine/accounts/qa/runner/runtime.js'
 import { suite } from '../../../engine/accounts/qa/runner/suites.js'
-import { ACCOUNT_VERSIONS } from '../../../engine/accounts/schema.js'
+import { ACCOUNT_STORES, ACCOUNT_VERSIONS } from '../../../engine/accounts/schema.js'
 import { PLAN_BACKUP_VERSION } from '../../../engine/application/plan.js'
-import { canonical, sha256 } from '../../../engine/application/canonical.js'
+import { canonical } from '../../../engine/application/canonical.js'
 import { createEngine } from '../../../engine/application/engine.js'
 import { decodeBackup } from '../../../engine/application/snapshot.js'
 import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
+import { memoryStore } from '../../../engine/persistence/memory.js'
+import { STORES as CORE_STORES } from '../../../engine/persistence/schema.js'
 import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
 
-import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the isolation fingerprint
+import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the certification snapshots (D57)
 const CENTER_VERSION = 1
 const all = ['quick', 'full', 'stress'], full = ['full', 'stress'], stress = ['stress']
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -119,37 +121,59 @@ async function compatibilityRow(q) {
   q.equal('Versione dell’archivio = versione della build', active.version, ACCOUNT_VERSIONS.database)
   return { database: active.version, build: ACCOUNT_VERSIONS.database, planBackup: PLAN_BACKUP_VERSION }
 }
-// 007-2 — a consistent picture of the active book: context, backup, context again; equal contexts mean no write
-// committed in between (another tab may write at any time). The backup text stays in memory, never in the report.
-async function fingerprint() {
+// ---------- Snapshot-based certification of the active book (D57, D58) ----------
+// Contract (D57). The isolation verdict covers exactly one certified interval, from the reference snapshot S0 (taken
+// before the first row) to the certification snapshot S1 (taken once every controlled activity and the cleanup have
+// settled). Each snapshot is ONE readonly IndexedDB transaction over every store of the active database: IndexedDB
+// serialises it with every readwrite transaction whose scope overlaps, so it shows the database exactly as it was at
+// one point of that order — its linearization point — identified by the control row (revision, generation) read in
+// the same transaction. A write committed after S1 is outside the interval: the report never claims anything about it.
+// Everything after the read works on a frozen in-memory copy: no further read of the live database can mix states.
+const SNAPSHOT_STORES = Object.keys({ ...CORE_STORES, ...ACCOUNT_STORES })
+const CONTROL_ID = 'active' // the engine's control row (engine/application/engine.js)
+async function snapshot() {
   const port = await openAccountsIndexedDB({ name: ACTIVE_DATABASE })
   try {
-    const probe = createEngine(port, { accountsEnabled: true })
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const c = await probe.context()
-      const backup = c.activeBookId ? await probe.exportBackup() : null
-      if (canonical(await probe.context()) === canonical(c)) return { context: canonical(c), backup }
-    }
-    return null // the book kept changing while it was read
+    const rows = await port.transaction(SNAPSHOT_STORES, 'readonly', tx => Promise.all(SNAPSHOT_STORES.map(name => tx.list(name))))
+    const stores = Object.fromEntries(SNAPSHOT_STORES.map((name, i) => [name, rows[i]]))
+    const control = stores.control.find(row => row.id === CONTROL_ID) ?? null
+    return { stores, raw: canonical(stores), at: new Date().toISOString(),
+      point: { revision: control?.revision ?? null, generation: control?.generation ?? null }, book: control?.activeBookId ?? null }
   } finally { port.close() }
 }
-// Isolation, decided once the session has concluded (D56). PASS: the book is exactly as before. NON CONCLUSIVO: same book
-// and generation, only valid commands appended, and it still replays. Valid appended commands do not prove where they
-// came from, so no origin is attributed (EXTERNAL needs a proof of external origin, which the QA Center does not have).
-// FAIL: any other change — a first book created, the active book changed, a restore, a book that does not replay.
-// Only statuses, booleans and a count enter the report.
-async function isolationOf(before) {
-  const after = await fingerprint().catch(() => null)
-  if (!before || !after) return { status: 'NON VERIFICABILE', activeBookUnchanged: null }
-  if (before.context === after.context && before.backup === after.backup) return { status: 'PASS', activeBookUnchanged: true }
-  const [x, y] = [before.context, after.context].map(c => JSON.parse(c))
-  if (x.activeBookId === y.activeBookId && x.generation === y.generation) try {
-    const [a, b] = await Promise.all([before.backup, after.backup].map(raw => raw && decodeBackup(raw)))
-    const appended = a && b && a.snapshot.lineageId === b.snapshot.lineageId && a.snapshot.log.length <= b.snapshot.log.length &&
-      a.snapshot.log.every((entry, i) => canonical(entry) === canonical(b.snapshot.log[i]))
-    if (appended) return { status: 'NON CONCLUSIVO', activeBookUnchanged: false, appendedCommands: b.snapshot.log.length - a.snapshot.log.length, origin: 'NON DIMOSTRATA' }
-  } catch { /* an active book that does not replay is a FAIL below */ }
-  return { status: 'FAIL', activeBookUnchanged: false }
+// D58 — integrity of a frozen snapshot: the engine replays it from an in-memory copy (memory port, engine unchanged).
+// The copy cannot change while it is checked, so a failure here is an established integrity error (REPLAY_MISMATCH and
+// the like), never a read instability. Returns null when sound, otherwise the error code. Only the code leaves.
+async function integrityOf(snap) {
+  if (!snap.book) return { error: null, log: [] }
+  const memory = memoryStore()
+  await memory.transaction(SNAPSHOT_STORES, 'readwrite', async tx => {
+    for (const name of SNAPSHOT_STORES) for (const row of snap.stores[name]) await tx.put(name, row)
+  })
+  try {
+    const engine = createEngine(memory, { accountsEnabled: true })
+    const { snapshot: book } = await decodeBackup(await engine.exportBackup())
+    return { error: null, log: book.log, lineage: book.lineageId }
+  } catch (error) { return { error: String(error?.code ?? 'INTEGRITY_ERROR') } }
+}
+// The isolation verdict of the certified interval [S0, S1]:
+// - NON VERIFICABILE: a snapshot could not be read (database unavailable, transaction aborted): nothing is established;
+// - FAIL: an established integrity error in S0 or S1 (D58), or any change other than the one below (D56): a first
+//   book created, the active book changed, a restore, rows rewritten;
+// - NON CONCLUSIVO: same book and generation, only valid commands appended, S1 sound — their origin is not proven (D56);
+// - PASS: S1 is identical to S0, every store, row by row.
+// Only statuses, the two revisions, the two times, booleans and counts enter the report: no identifier, digest or content.
+async function isolationOf(before, after) {
+  if (!before || !after) return { status: 'NON VERIFICABILE', reason: 'snapshot non disponibile', unchangedInInterval: null }
+  const certifiedInterval = { from: before.at, to: after.at, fromRevision: before.point.revision, toRevision: after.point.revision,
+    linearization: 'transazione readonly unica su tutti gli store' }
+  const [a, b] = [await integrityOf(before), await integrityOf(after)]
+  if (a.error || b.error) return { status: 'FAIL', certifiedInterval, unchangedInInterval: before.raw === after.raw, integrity: b.error ?? a.error }
+  if (before.raw === after.raw) return { status: 'PASS', certifiedInterval, unchangedInInterval: true }
+  const appended = before.book && before.book === after.book && before.point.generation === after.point.generation &&
+    a.lineage === b.lineage && a.log.length < b.log.length && a.log.every((entry, i) => canonical(entry) === canonical(b.log[i]))
+  if (appended) return { status: 'NON CONCLUSIVO', certifiedInterval, unchangedInInterval: false, appendedCommands: b.log.length - a.log.length, origin: 'NON DIMOSTRATA' }
+  return { status: 'FAIL', certifiedInterval, unchangedInInterval: false }
 }
 
 // ---------- Session: the authoritative verdict (006-A1, 006-A2, 007-1, 007-2) ----------
@@ -202,7 +226,9 @@ function openSession(profile) {
 async function conclude(session) {
   if (session.concluding) return
   session.concluding = true
-  session.isolation = await isolationOf(session.before)
+  // D57 — the certification point: every controlled activity and the cleanup have settled.
+  phase(session, 'certifying')
+  session.isolation = await isolationOf(session.before, await snapshot().catch(() => null))
   session.before = null
   session.state = 'concluded'
   session.concludedAt = new Date().toISOString()
@@ -269,14 +295,14 @@ function sessionVerdict(session, run, isolation = session?.isolation) {
   if (session.state === 'interrupted') reasons.push('sessione interrotta prima della chiusura')
   const failed = applicable.filter(t => t.status === 'FAIL').map(t => t.id)
   if (failed.length) reasons.push('prove FAIL: ' + failed.join(', '))
-  if (isolation?.status === 'FAIL') reasons.push('libro attivo modificato')
+  if (isolation?.status === 'FAIL') reasons.push(isolation.integrity ? `libro attivo non integro nell’intervallo certificato (${isolation.integrity})` : 'libro attivo modificato nell’intervallo certificato')
   if (reasons.length) return { status: 'FAIL', reasons }
   if (['running', 'draining'].includes(session.state)) return { status: 'IN CORSO', reasons: [] }
   // 007: what cannot be attributed or verified is never a PASS, and never presented as a failure of the build.
   const open = []
   if (session.ambiguousErrors?.length) open.push(`${session.ambiguousErrors.length} errori globali di provenienza non dimostrabile (sessioni precedenti su questa pagina): ricarica la pagina per una sessione certificabile`)
-  if (isolation?.status === 'NON CONCLUSIVO') open.push('libro attivo modificato durante la sessione da comandi validi in coda, di provenienza non dimostrabile: isolamento non verificabile')
-  if (isolation?.status === 'NON VERIFICABILE') open.push('libro attivo non leggibile in modo coerente: isolamento non verificabile')
+  if (isolation?.status === 'NON CONCLUSIVO') open.push('libro attivo modificato nell’intervallo certificato da comandi validi in coda, di provenienza non dimostrabile: isolamento non verificabile')
+  if (isolation?.status === 'NON VERIFICABILE') open.push('istantanea del libro attivo non disponibile: isolamento non verificabile')
   if (open.length) return { status: 'NON CONCLUSIVO', reasons: open }
   const blocked = applicable.filter(t => ['BLOCKED', 'NOT RUN'].includes(t.status)).map(t => t.id)
   if (blocked.length || isolation?.status !== 'PASS') return { status: 'BLOCKED', reasons: blocked.length ? ['prove non eseguite: ' + blocked.join(', ')] : ['isolamento non verificato'] }
@@ -403,7 +429,7 @@ async function report(state, model) {
       prepared: Boolean(checkpoints[id]), note: checkpoints[id]?.note ?? null, evidence: checkpoints[id]?.evidence ?? null })),
     physical: PHYSICAL, productionBlocks: PRODUCTION_BLOCKS,
     limits: ['Le prove fisiche non sono simulate: restano BLOCKED o NOT RUN.', 'Il modello del telefono non è esposto da Safari: va indicato a mano.',
-      'Le suite usano database sintetici isolati; il libro attivo è verificato invariato con un’impronta locale, non esportata.']
+      'Le suite usano database sintetici isolati. L’isolamento del libro attivo vale solo per l’intervallo certificato tra due istantanee locali, non esportate (D57): nulla è attestato dopo il punto di certificazione.']
   }
 }
 async function exportReport(json) {
@@ -448,7 +474,7 @@ function mount(container, { close }) {
     try {
       await exclusive(async () => {
         // 007-2 — the reference picture; the comparison happens at the conclusion of the session (see conclude).
-        session.before = await fingerprint()
+        session.before = await snapshot().catch(() => null)
         await executeRun({ run: state.run, registry: rows, save, owned: state.owned ??= [], signal: abort.signal,
           guard: () => { if ((navigator.serviceWorker?.controller ?? null) !== controller) throw new Error('QA_BUILD_CHANGED') } })
       })
@@ -484,7 +510,7 @@ function mount(container, { close }) {
         </div>
         ${running ? `<button class="text-button" data-qa="stop">Interrompi</button>` : ''}
         <p class="caption" role="status">${run ? `${done}/${applicable.length} · ${escape(counts)}${run.current ? ' · ' + escape(run.current + (run.step ? ': ' + run.step : '')) : ''} · ${Math.round((run.durationMs ?? 0) / 1000)} s` : 'Nessun collaudo eseguito.'}${message ? ' · ' + escape(message) : ''}</p>
-        <p class="caption">Isolamento del libro attivo: ${escape(liveSession(state)?.isolation?.status ?? (['running', 'draining', 'unsettled'].includes(liveSession(state)?.state) ? 'IN CORSO' : 'NOT RUN'))}</p>
+        <p class="caption">Isolamento del libro attivo: ${escape(liveSession(state)?.isolation?.status ?? (['running', 'draining', 'unsettled'].includes(liveSession(state)?.state) ? 'IN CORSO' : 'NOT RUN'))}${(i => i ? ` · intervallo certificato: revisione ${escape(String(i.fromRevision))} → ${escape(String(i.toRevision))}` : '')(liveSession(state)?.isolation?.certifiedInterval)}</p>
         ${(() => { const v = sessionVerdict(liveSession(state), state.run); return v.status === 'NOT RUN' ? '' : `<p class="caption qa-verdict" data-verdict="${escape(v.status)}">Esito della sessione: ${escape(v.status)}${v.reasons.length ? ' · ' + escape(v.reasons.join(' · ')) : ''}</p>` })()}
         <div class="rows" role="list">${list.filter(t => t.status !== 'SKIP').map(t => row(t.status, `${t.id} · ${t.title}`, t.error ? (t.assertions?.filter(x => !x.pass).map(x => x.label).join(', ') || t.error) : (t.evidence?.tests ? `${t.evidence.tests.filter(x => x.status === 'PASS').length}/${t.evidence.tests.length} test` : ''))).join('')}</div>
       </section>
