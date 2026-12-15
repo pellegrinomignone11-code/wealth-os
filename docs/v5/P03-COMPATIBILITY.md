@@ -1,6 +1,6 @@
 # P03 — Strategia unificata di compatibilità (D66)
 
-Stato: **proposta per revisione Codex**. Vale per C1, C2 (compreso D65), D36 e F003-1. Nessuna modifica al motore prima della revisione indipendente di C1 e C2.
+Stato: **proposta per revisione Codex**. Vale per C1, C2 (compreso D65), D36, D71, D72 e F003-1. Nessuna modifica al motore prima della revisione indipendente di C1 e C2.
 
 ## 1. Situazione verificata nel codice
 
@@ -38,6 +38,8 @@ Conclusione, nel senso di D66: il fatto che il vecchio nucleo accetti eventi con
 | `c1-metadata` | C1 | Store `records`, comandi `meta.*`, I3 al ripristino | **sì** (nuovo store) | sì | nuovo |
 | `c2-split` | C2 | `split`, `allocation`, `confirmed` e `money.correct` nei comandi | no | sì (vocabolario dei comandi) | nuovo |
 | `d65-refund-reversal` | D65 | Storno di un rimborso; derivazione del claim | no | sì (claim e kernel) | nuovo |
+| `d71-period-adjustment` | D71 | Claim `historical-adjustment` (riferimento permanente, rettifiche distinte dai consumi) | no | sì (claim e metriche) | nuovo |
+| `d72-reclassification` | D72 | Evento `reclassification`, claim `reclassification` | no | sì (nuovo tipo di evento e kernel) | nuovo |
 | `f003-1` | F003-1 | Il rimedio non è ancora descritto nel repository. | da definire | da definire | da definire |
 
 F003-1 resta un blocco di produzione aperto. Questa strategia non ipotizza il suo rimedio. Se richiederà un cambio di formato, entrerà nel registro come capacità e con le stesse regole. Nessuna capacità di questa tabella va in produzione prima della chiusura di F003-1, della durabilità strict e della certificazione fisica.

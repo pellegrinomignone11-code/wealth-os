@@ -3,7 +3,7 @@
 import * as data from '../app/data.js'
 import { applyFilters, EMPTY_FILTERS, euroToMinor, monthSummary, toCsv } from './model.js'
 import { readHistory, refundMovement, reverseMovement } from './source.js'
-import { detailView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundView, resultsView, reverseView } from './view.js'
+import { detailView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
 import { plain } from '../ui/components.js'
 const isoToItalian = iso => iso ? iso.split('-').reverse().join('/') : ''
 
@@ -59,7 +59,7 @@ function syncRefund(s) {
   const box = hooks.app.querySelector('.history-refund-state')
   const button = hooks.app.querySelector('[data-action="history-refund-confirm"]')
   if (button) button.disabled = !s.valid || s.busy
-  if (box) box.textContent = s.text && s.error ? s.error : ''
+  if (box) box.textContent = refundState(s)
   const m = s.movement
   const amount = hooks.app.querySelector('.history-refund-amount'), after = hooks.app.querySelector('.history-refund-after')
   if (amount) amount.innerHTML = refundAmount(s.minor)
@@ -119,7 +119,17 @@ async function current() {
   return history.changes === changes ? h : null
 }
 // A write refused because the book changed: reread, which withdraws what belonged to the previous book.
-async function refused(error) {
+const CONDITIONS_CHANGED = 'Le condizioni sono cambiate: nulla è stato registrato. Controlla i nuovi importi e conferma di nuovo.'
+async function refused(error, s) {
+  // D68: same book, other conditions. The sheet shows the movement as it is now; a new confirmation is required.
+  if (error.code === 'CONDITIONS_CHANGED') {
+    invalidateHistory()
+    if (!error.movement) { hooks.ui.sheet = null; history.notice = CONDITIONS_CHANGED; return }
+    Object.assign(s, { movement: error.movement, conditions: CONDITIONS_CHANGED, commandId: commandId(s.kind === 'history-refund' ? 'p03-refund' : 'p03-reverse') })
+    if (s.kind === 'history-refund') validateRefund(s)
+    if (s.kind === 'history-reverse' && !error.movement.canReverse) s.blocked = true
+    return
+  }
   if (error.code !== 'BOOK_CHANGED') throw error
   invalidateHistory()
   await model()
@@ -244,7 +254,7 @@ export const historyActions = {
       await refundMovement(m, { minor: s.minor, reason: s.reason.trim(), accountId }, s.commandId, s.scope)
       invalidateHistory()
       hooks.ui.sheet = { kind: 'history-movement', id: m.id }
-    } catch (error) { await refused(error) } finally { if (hooks.ui.sheet === s) s.busy = false }
+    } catch (error) { await refused(error, s) } finally { if (hooks.ui.sheet === s) s.busy = false }
   },
   'history-reverse': async (s, el) => {
     const h = await current()
@@ -252,12 +262,12 @@ export const historyActions = {
     if (m) hooks.ui.sheet = { kind: 'history-reverse', id: m.id, movement: m, scope: h.scope, reason: 'Registrato per errore', commandId: commandId('p03-reverse') }
   },
   'history-reverse-confirm': async s => {
-    if (!s.reason.trim() || s.busy) return
+    if (!s.reason.trim() || s.busy || s.blocked) return
     s.busy = true; await hooks.render()
     try {
       await reverseMovement(s.movement, s.reason.trim(), s.commandId, s.scope)
       invalidateHistory()
       hooks.ui.sheet = { kind: 'history-movement', id: s.id }
-    } catch (error) { await refused(error) } finally { if (hooks.ui.sheet === s) s.busy = false }
+    } catch (error) { await refused(error, s) } finally { if (hooks.ui.sheet === s) s.busy = false }
   }
 }

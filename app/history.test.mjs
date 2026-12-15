@@ -66,7 +66,10 @@ test('M1: rimborsi totali, parziali e multipli entro il residuo; il rimborso non
   const original = h.movements.find(m => m.kind === 'cardPurchase' && m.spent >= 3000n && m.canRefund)
   const incomeBefore = monthSummary(h.movements, data.now().date.slice(0, 7), h.ledger).income
   await refundMovement(original, { minor: 1000n, reason: 'Reso parziale' }, 'p03-refund-1')
-  await refundMovement(original, { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2')
+  // D68: the snapshot confirmed before the first refund no longer holds: refused, nothing written, same command id reusable.
+  await assert.rejects(refundMovement(original, { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2'), { code: 'CONDITIONS_CHANGED' })
+  assert.equal((await readHistory()).byId.get(original.id).refunded, 1000n)
+  await refundMovement((await readHistory()).byId.get(original.id), { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2')
   h = await readHistory()
   let row = h.byId.get(original.id)
   assert.equal(row.status, 'partial'); assert.equal(row.refunded, 1500n); assert.equal(row.refundable, original.spent - 1500n)

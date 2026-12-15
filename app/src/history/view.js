@@ -131,6 +131,8 @@ export function detailView(m, h) {
     </div></div>`
 }
 
+// The status line of the refund sheet: a change of conditions (D68) first, then the error of what is being typed.
+export const refundState = s => [s.conditions, s.text && s.error ? s.error : ''].filter(Boolean).join(' ')
 export function refundView(m, s) {
   return `<div class="quick flow" role="dialog" aria-modal="true" aria-label="Rimborso">${head('Rimborso', 'history-back-detail')}
     <p class="label center">Importo del rimborso</p>
@@ -140,7 +142,7 @@ export function refundView(m, s) {
       <p class="line"><span class="label">Residuo dopo il rimborso</span><span class="caption-money history-refund-after">${s.minor !== null && !s.error ? plain(m.refundable - s.minor) : '—'}</span></p></div>
     <label class="history-field"><span class="label">Importo rimborsato</span><input data-field="history-refund-amount" inputmode="decimal" value="${escape(s.text)}" autocomplete="off"></label>
     <label class="history-field"><span class="label">Motivo</span><input data-field="history-refund-reason" value="${escape(s.reason)}" maxlength="120" autocomplete="off"></label>
-    <p class="flag history-refund-state" role="status">${s.text && s.error ? escape(s.error) : ''}</p>
+    <p class="flag history-refund-state" role="status">${escape(refundState(s))}</p>
     <button class="primary" data-action="history-refund-confirm" ${s.busy || !s.valid ? 'disabled' : ''}>${glyph('check', ICON)}<span>Registra il rimborso</span></button>
     <button class="text-button" data-action="history-back-detail">Non registrare</button></div>`
 }
@@ -150,7 +152,8 @@ export function reverseView(m, s) {
     <p class="entry">${amountOf(m)}</p>
     <p class="body-muted center">${escape(title(m))}. L’annullamento registra oggi un movimento opposto: l’originale resta nello storico, il saldo torna com’era.</p>
     <label class="history-field"><span class="label">Motivo</span><input data-field="history-reverse-reason" value="${escape(s.reason)}" maxlength="120" autocomplete="off"></label>
-    <button class="primary" data-action="history-reverse-confirm" ${s.busy || !s.reason.trim() ? 'disabled' : ''}>${glyph('check', ICON)}<span>Annulla il movimento</span></button>
+    <p class="flag history-refund-state" role="status">${s.conditions ? escape(s.conditions + (s.blocked ? ' Ora il movimento non si può annullare.' : '')) : ''}</p>
+    <button class="primary" data-action="history-reverse-confirm" ${s.busy || s.blocked || !s.reason.trim() ? 'disabled' : ''}>${glyph('check', ICON)}<span>Annulla il movimento</span></button>
     <button class="text-button" data-action="history-back-detail">Non annullare</button></div>`
 }
 

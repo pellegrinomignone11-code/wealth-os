@@ -36,6 +36,11 @@ Il pacchetto QA della Phase 03 è separato in tre punti:
 | D65 | C2-A approvato: storno di un rimborso registrato per errore. Ripristina esattamente le ripartizioni del rimborso, aggiorna in modo atomico claim e residui, impedisce gli storni duplicati, conserva la storia, rispetta periodi chiusi, carte chiuse e correzioni, ed è coerente tra replay, backup e ripristino. Nessun ricalcolo proporzionale. | `P03-C2-SPLIT-REFUND.md` § 6.2 e § 6.5. In revisione Codex. |
 | D66 | Obiettivo di C2-B approvato, numero di versione no. Serve una strategia coordinata per C1, C2, D36 e F003-1, senza riusare versioni esistenti per contratti incompatibili, che verifichi Ledger Archive, compatibilità dei comandi e non-downgrade del database. Un rollback non è sicuro solo perché il vecchio nucleo accetta eventi con più righe. | `P03-COMPATIBILITY.md`: registro delle capacità, numeri assegnati all'integrazione e mai riusati. In revisione Codex. |
 | D67 | C2-C approvato: split delle entrate fuori dal perimetro iniziale. Restano il limite di 10 categorie per split, la ripartizione proporzionale come predefinita e quella esplicita come alternativa. | `P03-C2-SPLIT-REFUND.md` § 2–3. |
+| D68 | Vincolo al contesto finanziario: un'operazione è registrata solo nel libro e nella generazione in cui è stata preparata, e solo alle condizioni economiche confermate. Un ritentativo automatico non cambia il significato finanziario. Il testo ufficiale di D68 non è pervenuto in questa sessione: la formulazione riprende i riferimenti del Product Owner del 15/12 alle 16:58 | M1: libro e generazione in `f5a7133`; condizioni economiche in questo checkpoint. C2 § 3 e D72 § 3 applicano la stessa regola |
+| D69 | Testo non pervenuto in questa sessione | Da registrare alla ricezione |
+| D70 | Testo non pervenuto in questa sessione | Da registrare alla ricezione |
+| D71 | Percorso A di D26 precisato: la rettifica ha la data effettiva della correzione, nel periodo corrente purché aperto, con riferimento permanente al periodo originale. Nessuna retrodatazione automatica al primo mese dopo l'ultima chiusura. Se la data corrente è in un periodo chiuso serve una decisione esplicita compatibile con le regole di chiusura. Le rettifiche storiche restano distinguibili dai consumi ordinari | `P03-C2-SPLIT-REFUND.md` § 6.5, § 6.7. Capacità `d71-period-adjustment` |
+| D72 | Progettazione approvata di un evento dedicato alla riclassificazione delle spese di periodi chiusi, senza obbligo di riapertura. Requisiti: rendiconto originale preservato, analisi aggiornate per categoria, patrimonio, liquidità, entrate e spese complessive invariati, nessun consumo nuovo nel periodo corrente, operazione atomica, idempotente e tracciabile, rispetto di split, rimborsi, budget, backup e replay. Rendiconto storico e analisi aggiornata distinti. La riapertura motivata resta un'alternativa | `P03-D72-RECLASSIFICATION.md`. Capacità `d72-reclassification`. Non implementato |
 
 ## Stato di M1 · Smart Transaction History
 
@@ -65,6 +70,8 @@ Hardening mirato (Consolidated Contract Review su `f1259a5`):
 - le date impossibili nei filtri sono rifiutate senza eccezioni.
 
 Riproduzione sulla baseline e prova sul candidato: `P03-C2-ALIGNMENT.md` § 1, test `history.context.test.mjs`.
+
+D68, condizioni economiche: un rimborso o un annullamento sono registrati solo se il movimento ha ancora lo stato, il residuo e i rimborsi visti alla conferma. Altrimenti non si scrive nulla e il foglio chiede una nuova conferma con i valori aggiornati. Dettagli in `P03-CHECKPOINT-CODEX.md` § 2.
 
 Restano in attesa:
 

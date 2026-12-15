@@ -68,9 +68,9 @@ allocation: { mode: 'proportional' }                                   // ripart
 
 L'evento `refund` ha la riga di destinazione (conto, oppure passività della carta) per A, poi una riga negativa per ogni categoria con parte > 0, nell'ordine delle categorie in O. Una categoria con parte 0 non produce righe (il nucleo rifiuta le righe a zero, `ZERO_POSTING`).
 
-**Conferma vincolata ai residui visti.** La ripartizione la calcola il motore con la stessa funzione pura usata dall'anteprima, ma registra solo ciò che la persona ha confermato. Il comando porta `confirmed: { residuals, parts }`, cioè il vettore dei residui mostrato nell'anteprima e le parti risultanti. Nella stessa transazione che legge il claim `refund-total`, il motore ricalcola residui e parti. Se differiscono da quelli confermati, rifiuta con `REFUND_RESIDUALS_CHANGED` e non scrive nulla; l'interfaccia mostra la nuova anteprima e chiede una nuova conferma.
+**Conferma vincolata ai residui visti (D68).** La ripartizione la calcola il motore con la stessa funzione pura usata dall'anteprima, ma registra solo ciò che la persona ha confermato. Il comando porta `confirmed: { residuals, parts }`, cioè il vettore dei residui mostrato nell'anteprima e le parti risultanti. Nella stessa transazione che legge il claim `refund-total`, il motore ricalcola residui e parti. Se differiscono da quelli confermati, rifiuta con `REFUND_RESIDUALS_CHANGED` e non scrive nulla; l'interfaccia mostra la nuova anteprima e chiede una nuova conferma.
 
-Vale anche per l'esplicito: le parti sono quelle scelte, ma se un residuo è cambiato la conferma va ripetuta. Questa regola rende innocuo il ritentativo automatico dopo `STALE_CONTEXT` dello strato app (`data.commit`): il ritentativo non può mai ricalcolare in silenzio una ripartizione su residui diversi.
+Vale anche per l'esplicito: le parti sono quelle scelte, ma se un residuo è cambiato la conferma va ripetuta. Questa regola rende innocuo il ritentativo automatico dopo `STALE_CONTEXT` dello strato app (`data.commit`): il ritentativo non può mai ricalcolare in silenzio una ripartizione su residui diversi. È lo stesso principio già implementato in M1 per rimborsi e annullamenti (D68, `P03-CHECKPOINT-CODEX.md` § 2).
 
 ## 4. Ripartizione proporzionale: resto maggiore deterministico
 
@@ -126,6 +126,7 @@ Invarianti nette con lo storno dei rimborsi (D65), per ogni originale O e catego
 - **N4** Ogni rimborso ha al massimo uno storno (claim `reversal`), e uno storno non si storna.
 - **N5** Il claim `refund-total` è uguale, categoria per categoria, alla ricostruzione N1 dagli eventi (kernel).
 - **N6** Un originale stornato non ha rimborsi netti e non ne riceve di nuovi (`INVALID_REFUND_ORIGINAL`).
+- **N7** Con le riclassificazioni D72, `o_i` è la parte **effettiva** della categoria: la parte originale più le riclassificazioni in entrata, meno quelle in uscita. Residui e tetti usano sempre `o_i` effettiva.
 
 ## 6. Comportamento nei casi richiesti da D61
 
@@ -179,34 +180,36 @@ Oggi il motore non archivia le categorie. C2 fissa la regola per quando l'archiv
 - lo storno di una spesa che tocca una categoria archiviata resta ammesso (`money.reverse` controlla lo stato solo dei conti con profilo, e le categorie non ne hanno);
 - l'interfaccia mostra la categoria archiviata con il suo nome e l'indicazione «archiviata».
 
-### 6.5 Periodi chiusi (coerenza con D26)
+### 6.5 Periodi chiusi (D26, precisato da D71 e D72)
 
-D26 (testo ufficiale in `P03-C2-ALIGNMENT.md` § 2) approva due percorsi:
+D26 (testo ufficiale in `P03-C2-ALIGNMENT.md` § 2) approva due percorsi: **A**, rettifica con riferimento al periodo originale; **B**, riapertura del periodo originale con ricalcolo e invalidazione a cascata. Nessuna modifica silenziosa. Le rettifiche storiche restano distinguibili dai consumi ordinari.
 
-- **A.** Rettifica nel **primo periodo aperto**, con il riferimento al periodo originale.
-- **B.** Riapertura del periodo originale, con ricalcolo e invalidazione a cascata delle chiusure successive.
+**D71** precisa il percorso A:
 
-Nessuna modifica silenziosa; le rettifiche riferite a periodi precedenti devono essere **distinguibili dai consumi ordinari** del periodo corrente. Il nucleo rifiuta ogni data fino all'ultimo mese chiuso compreso (`PERIOD_CLOSED`).
+- la rettifica ha la **data effettiva della correzione**, nel periodo corrente purché aperto;
+- conserva un **riferimento permanente** al periodo originale;
+- non viene mai retrodatata o spostata automaticamente; la lettura «primo mese dopo l'ultima chiusura» della stesura precedente è ritirata;
+- se la data corrente appartiene a un periodo chiuso, il motore non scrive (`ADJUSTMENT_PERIOD_CLOSED`) e l'interfaccia chiede una decisione esplicita, compatibile con le regole di chiusura: la riapertura motivata del periodo corrente, oppure rimandare la rettifica.
 
-Rettifica e fatto nuovo non sono la stessa cosa:
+**D72** aggiunge per le riclassificazioni un evento dedicato, senza riapertura (`P03-D72-RECLASSIFICATION.md`).
 
-- un **rimborso** è un fatto economico nuovo, con la sua data reale: appartiene al suo mese anche se la spesa è di un periodo chiuso, e non è una rettifica;
-- lo **storno di un rimborso** registrato per errore in un periodo chiuso è una rettifica, quindi segue il percorso A o B.
+Il **riferimento permanente** è il periodo dell'evento corretto (`originalId` → mese della sua data). La data di un evento registrato non cambia mai, quindi il riferimento non cambia. Il fatto che la rettifica sia **storica** si stabilisce alla registrazione: il periodo di riferimento era chiuso in quel momento. Il fatto è conservato nel claim `historical-adjustment` (evento → periodo di riferimento), che il kernel ricostruisce con il replay. Una riapertura successiva non trasforma una rettifica storica in un consumo ordinario.
 
-Le regole:
+Un **rimborso** invece è un fatto economico nuovo: ha la sua data reale, appartiene al suo mese anche se la spesa è di un periodo chiuso, e non è una rettifica.
 
-| Caso | Comportamento | Strada D26 |
+| Caso | Comportamento | Strada |
 |---|---|---|
 | Nuova spesa ripartita con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | — |
-| Rimborso di una spesa di un periodo chiuso | Ammesso con la sua data reale in un periodo aperto, non precedente alla spesa. Riduce le uscite del proprio mese; il mese chiuso non cambia | Nessuna: è un fatto nuovo. Il collegamento `originalId` resta, e l'interfaccia dice in quale mese vale il rimborso |
-| Rimborso con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | Riapertura motivata, se l'utente vuole proprio quella data |
-| Storno di un rimborso registrato in un periodo chiuso | Ammesso come rettifica con data nel primo periodo aperto, motivo obbligatorio e riferimento al mese del rimborso. Nelle metriche compare come «Rettifiche di periodi chiusi», separata dai consumi del mese | A |
-| Storno, con la data del rimborso, di un rimborso di un periodo chiuso | Solo dopo la riapertura motivata del mese | Riapertura |
-| Correzione con sostituzione di una spesa di un periodo chiuso | `CLOSED_ORIGINAL` | Riapertura |
-| Storno semplice di una spesa di un periodo chiuso, senza rimborsi netti | Ammesso come rettifica con data nel primo periodo aperto, distinta dai consumi del mese | A |
-| Riclassificazione (cambio dello split) di una spesa di un periodo chiuso | Solo dopo la riapertura motivata del mese. Una rettifica A che sposta importi tra categorie richiede un nuovo tipo di evento: decisione PO | B (A dopo decisione) |
+| Rimborso di una spesa di un periodo chiuso | Ammesso con la sua data reale in un periodo aperto, non precedente alla spesa. Riduce le uscite del proprio mese; il mese chiuso non cambia | Nessuna: fatto nuovo, con collegamento `originalId` |
+| Rimborso con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | B, se serve proprio quella data |
+| Storno di un rimborso registrato in un periodo chiuso | Rettifica alla data di oggi, nel periodo corrente aperto, con motivo obbligatorio e riferimento permanente al mese del rimborso. Compare in «Rettifiche di periodi chiusi», separata dai consumi del mese | A (D71) |
+| Storno semplice di una spesa di un periodo chiuso, senza rimborsi netti | Come sopra, con riferimento al mese della spesa | A (D71) |
+| Storno con la data originale, in un periodo chiuso | Solo dopo la riapertura motivata | B |
+| Correzione con sostituzione di una spesa di un periodo chiuso | `CLOSED_ORIGINAL` | B, oppure D72 se cambia solo la ripartizione per categoria |
+| Riclassificazione per categoria di una spesa di un periodo chiuso | Evento `reclassification` alla data di oggi: nessun consumo nuovo, rendiconto storico invariato | D72, oppure B |
+| La data di oggi appartiene a un periodo chiuso | `ADJUSTMENT_PERIOD_CLOSED`, nessuna scrittura, decisione esplicita | D71 |
 
-Nessun percorso C2 riscrive un evento già registrato o ricalcola un mese chiuso.
+Nessun percorso riscrive un evento già registrato o modifica il rendiconto di un mese chiuso.
 
 ### 6.6 Split su carta di credito
 
@@ -226,7 +229,8 @@ Una spesa ripartita è **un** movimento con n righe di categoria. Le regole valg
 | Per tag (C1) | I tag stanno sul movimento, non sulle parti: un tag conta l'effetto del movimento una volta sola. Un rimborso conta per i tag del suo originale (attraverso `originalId`) e non ha tag propri in v1, quindi il netto di un tag è spese meno rimborsi, senza doppioni |
 | Categoria × tag | Si usa la sola parte della categoria del movimento con quel tag. Con «tutti i tag» il risultato è uguale all'aggregato per categoria |
 | Conteggio dei movimenti | Una spesa ripartita conta 1, i filtri per categoria la trovano una volta sola |
-| Rettifiche di periodi chiusi (D26 A) | Sono escluse dai consumi del mese e mostrate a parte, con il mese di riferimento |
+| Rettifiche di periodi chiusi (D26 A, D71) | Escluse dai consumi del mese in cui sono registrate e mostrate a parte, con il periodo di riferimento (claim `historical-adjustment`) |
+| Riclassificazioni (D72) | Mai consumi: non cambiano le uscite di nessun mese. Il rendiconto storico le esclude, l'analisi aggiornata le applica al periodo di riferimento (`P03-D72-RECLASSIFICATION.md` § 4) |
 | CSV | Una riga per movimento, con l'elenco «categoria: importo» delle parti nella colonna Categoria. Gli importi numerici restano quelli del movimento, così la somma delle righe è uguale alle uscite |
 
 ## 7. Interfaccia (dopo l'approvazione, entro il design approvato)
@@ -255,6 +259,7 @@ La strategia è comune a C1, C2, D36 e F003-1, ed è in `P03-COMPATIBILITY.md`. 
 | `REFUND_ALLOCATION_INVALID` | Somma delle parti diversa dall'importo, parti duplicate o non positive |
 | `REFUND_RESIDUALS_CHANGED` | I residui o le parti ricalcolati differiscono da quelli confermati nell'anteprima (§ 3) |
 | `SPLIT_CORRECTION_INVALID` | La sostituzione non rispetta il validatore del § 6.3 |
+| `ADJUSTMENT_PERIOD_CLOSED` | Una rettifica D71 con la data di oggi in un periodo chiuso: serve una decisione esplicita |
 | `REFUND_EXCEEDS_ORIGINAL` | Già esistente: seconda difesa del nucleo, non deve mai scattare se lo strato comandi è corretto |
 
 I nuovi codici permettono all'interfaccia di spiegare quale limite è stato superato. La concorrenza è quella già in uso: la ripartizione e il claim sono nella stessa transazione, due rimborsi concorrenti sono serializzati e il secondo legge i residui aggiornati. Per i piani D36 vale `STALE_CONTEXT`.

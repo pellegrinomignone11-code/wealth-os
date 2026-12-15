@@ -46,10 +46,21 @@ function names(ledger, view) {
 }
 
 // Annulla: the engine's reversal (money.reverse), dated today, with the person's reason. The original stays.
-// Both operations are recorded only in the book (scope) where they were prepared: never carried to another book.
+// What a refund or a reversal means financially for the person who confirms it (D68): the movement's amounts,
+// accounts and categories, its status, what was refunded and what is still refundable.
+export const conditionsOf = m => JSON.stringify([m.status, m.refundable, m.refunded, m.reversedBy, m.moved, m.effect, m.cardId,
+  m.money, m.categories, m.refunds], (key, value) => typeof value === 'bigint' ? String(value) : value)
+// The check run before each write, on the state the write will apply to (data.commit): same conditions, or nothing.
+const unchanged = movement => async () => {
+  const now = (await readHistory()).byId.get(movement.id)
+  if (!now || conditionsOf(now) !== conditionsOf(movement))
+    throw Object.assign(new Error('Le condizioni sono cambiate'), { code: 'CONDITIONS_CHANGED', movement: now ?? null })
+}
+// Both operations are recorded only in the book (scope) where they were prepared, never carried to another book, and
+// only on the conditions the person confirmed.
 export async function reverseMovement(movement, reason, id, scope) {
   const today = data.now().date
-  return data.commit({ id, action: 'money.reverse', originalId: movement.id, date: today, reason }, scope)
+  return data.commit({ id, action: 'money.reverse', originalId: movement.id, date: today, reason }, scope, unchanged(movement))
 }
 
 // Rimborso: the engine's refund, linked to the original, on the original category (the expense it reduces). The engine
@@ -58,5 +69,5 @@ export async function refundMovement(movement, { minor, reason, accountId }, id,
   const today = data.now().date
   const category = movement.categories.find(c => c.minor < 0n)?.id
   return data.commit({ id, action: 'money.record', movement: { type: 'refund', date: today, minor: String(minor), originalId: movement.id,
-    categoryId: category, reason, ...(accountId ? { accountId } : {}) } }, scope)
+    categoryId: category, reason, ...(accountId ? { accountId } : {}) } }, scope, unchanged(movement))
 }

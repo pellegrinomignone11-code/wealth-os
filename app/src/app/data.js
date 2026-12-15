@@ -218,10 +218,14 @@ export async function reset(progress) {
 export const scopeOf = context => ({ activeBookId: context.activeBookId, generation: context.generation })
 export const sameScope = (a, b) => Boolean(a && b) && a.activeBookId === b.activeBookId && a.generation === b.generation
 export const currentScope = async () => scopeOf(await store.engine.context())
-export async function commit(command, scope = null) {
+// `confirmed` (D68) checks, on the state of `context`, that the economic conditions the person confirmed still hold; it
+// throws (CONDITIONS_CHANGED) otherwise. The engine accepts the write only at that same revision, so a commit landing in
+// between fails with STALE_CONTEXT and the check runs again: a retry resends the same command, never a different meaning.
+export async function commit(command, scope = null, confirmed = null) {
   for (let attempt = 0; ; attempt++) {
     const context = await store.engine.context()
     if (scope && !sameScope(scope, context)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+    if (confirmed) await confirmed(context)
     try { return await store.engine.dispatch(command, context) }
     catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }
   }

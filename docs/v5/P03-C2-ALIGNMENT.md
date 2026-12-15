@@ -67,7 +67,9 @@ Precisazioni del Product Owner che accompagnano D65–D67: coerenza di rimborsi 
 | Storno dei rimborsi e invarianti netti | Regole D65 presenti, ma senza invarianti formali | **In parte già risolto documentalmente**; invarianti N1–N6 aggiunti qui. **Da implementare dopo autorizzazione**: nucleo (`correct` sui rimborsi, `ORIGINAL_HAS_REFUNDS` netto) e kernel (N5) | C2 § 5, § 6.2 |
 | Compatibilità coordinata C1/C2/D36/Archive | Strategia D66 completa | **Già risolto documentalmente** in `9bd3a08`; qui si aggiungono solo i campi nuovi di C2 alla capacità `c2-split`. **Blocco di produzione**: la barriera del database, il non-downgrade e la matrice di ripristino vanno implementati e certificati prima della produzione, insieme a F003-1, alla durabilità strict e alla certificazione fisica | `P03-COMPATIBILITY.md` § 3, § 5 |
 
-## 4. Domande aperte
+## 4. Domande chiuse
 
-1. D26 A: «primo periodo aperto» è il mese successivo all'ultima chiusura (lettura letterale, adottata), oppure il mese corrente quando i mesi intermedi sono aperti?
-2. D26 A per le riclassificazioni di periodi chiusi: introdurre un evento di riclassificazione (decisione PO), oppure ammettere solo la strada B?
+1. «Primo periodo aperto»: risolta da **D71**. La rettifica ha la data effettiva, nel periodo corrente; la lettura letterale proposta qui è ritirata.
+2. Riclassificazione di periodi chiusi: risolta da **D72**, con un evento dedicato senza riapertura (`P03-D72-RECLASSIFICATION.md`).
+
+Stato successivo: `P03-CHECKPOINT-CODEX.md`.
