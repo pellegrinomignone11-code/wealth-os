@@ -58,6 +58,14 @@ M1: direzione grafica definitiva approvata, senza ulteriori revisioni estetiche 
 - nel rimborso, importo del rimborso, residuo rimborsabile e residuo dopo il rimborso sono righe distinte;
 - il riepilogo mensile indica la qualità come la Home: «Incompleto · importo di differenze da classificare» per qualsiasi mese, con la stessa regola di `monthFigures`.
 
+Hardening mirato (Consolidated Contract Review su `f1259a5`):
+
+- ogni operazione di Movimenti è vincolata al libro e alla generazione in cui è stata preparata, comprese Ripeti, selezione, esportazione e conferme in sospeso;
+- dopo un ripristino o un cambio di libro, quello che apparteneva al libro precedente viene ritirato, mai trasferito;
+- le date impossibili nei filtri sono rifiutate senza eccezioni.
+
+Riproduzione sulla baseline e prova sul candidato: `P03-C2-ALIGNMENT.md` § 1, test `history.context.test.mjs`.
+
 Restano in attesa:
 
 | Funzione | In attesa di |

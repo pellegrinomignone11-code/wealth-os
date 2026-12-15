@@ -104,6 +104,11 @@ test('M1: Movimenti — ricerca, filtri, dettaglio, rimborso, annullamento, sele
     await page.waitForFunction(n => Number(document.querySelector('.history-count')?.textContent.match(/\d+/)?.[0]) === n, n, { timeout: 10000 }).catch(() => {})
     assert.equal(await count(), n, message)
   }
+  // The count on Applica is recomputed asynchronously after each change of the draft: read it once it is stable.
+  const announcedCount = async () => {
+    const read = async () => (await page.locator('[data-action=history-filters-apply]').innerText()).match(/\d+/)[0]
+    for (let last = null; ;) { await page.waitForTimeout(150); const now = await read(); if (now === last) return Number(now); last = now }
+  }
   const all = await count()
   assert.ok(all > 10)
   const snap = async name => { if (shots) writeFileSync(join(shots, name + '.png'), await page.screenshot()) }
@@ -121,7 +126,7 @@ test('M1: Movimenti — ricerca, filtri, dettaglio, rimborso, annullamento, sele
   await page.click('[data-action=history-filters]')
   await page.click('[data-action=history-toggle][data-key=types][data-value=expense]')
   await page.locator('[data-field=history-min]').fill('30')
-  const announced = Number((await page.locator('[data-action=history-filters-apply]').innerText()).match(/\d+/)[0])
+  const announced = await announcedCount()
   await page.click('[data-action=history-filters-apply]')
   await expectCount(announced)
   for (const text of await page.locator('.history-row .row-trailing').allInnerTexts()) assert.ok(Number(text.replace(/[^\d,]/g, '').replace(',', '.')) >= 30, text)
@@ -138,7 +143,7 @@ test('M1: Movimenti — ricerca, filtri, dettaglio, rimborso, annullamento, sele
   assert.equal(await page.locator('[data-field=history-to]').getAttribute('aria-invalid'), 'true', 'not a calendar date')
   await page.locator('[data-field=history-to]').fill('8/12/2026')
   await snap('r2-filters')
-  const ranged = Number((await page.locator('[data-action=history-filters-apply]').innerText()).match(/\d+/)[0])
+  const ranged = await announcedCount()
   await page.click('[data-action=history-filters-apply]')
   await expectCount(ranged)
   assert.match(await page.locator('.history-chips').innerText(), /5 dic → 8 dic/)

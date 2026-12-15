@@ -41,6 +41,7 @@ export function movementsView(h, st) {
   return `<main class="home history">${head('Movimenti', 'history-back', st.selection
       ? `<button class="text-button history-head-action" data-action="history-select">Fine</button>`
       : `<button class="text-button history-head-action" data-action="history-select" aria-label="Seleziona più movimenti per esportarli">Seleziona</button>`)}
+    ${st.notice ? `<p class="flag history-notice" role="status">${escape(st.notice)}</p>` : ''}
     ${st.custom ? `<section class="history-month"><p class="label">Periodo personalizzato</p></section>` : `<section class="history-month">
       <div class="history-month-nav">
         <button class="icon-button" data-action="history-month" data-id="-1" aria-label="Mese precedente">${glyph('chevron', ICON, 'flip')}</button>
@@ -222,6 +223,7 @@ export const HISTORY_CSS = `
 .history-field input[aria-invalid=true] { border-color: var(--warn, #D6B07A); }
 .history-head-action { min-height: var(--target); padding: 0 var(--s2); color: var(--gold); font-size: var(--t-label); font-weight: 600; justify-self: end; }
 .history-quality { margin-top: var(--s2); }
+.history-notice { display: block; margin: 0 0 var(--s4); }
 .caption-money { color: var(--muted); font-weight: 300; white-space: nowrap; }
 .history-filters > .label { margin-top: var(--s2); }
 .history-filters .history-toggles { margin-top: 0; }

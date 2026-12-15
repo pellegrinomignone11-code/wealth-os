@@ -1,6 +1,6 @@
 # P03-C2 — Intelligent Split & Refund (contratto per revisione mirata)
 
-Stato: **proposta per revisione Codex**, aggiornata con D65–D67. Nessuna modifica ai contratti del motore prima della revisione indipendente di C1 e C2.
+Stato: **proposta per revisione Codex**, aggiornata con D65–D67 e con l'allineamento ai finding della revisione consolidata (`P03-C2-ALIGNMENT.md`). Nessuna modifica ai contratti del motore prima della revisione indipendente di C1 e C2.
 
 Ambito: una spesa ripartita su più categorie (split); i rimborsi di una spesa, ripartiti in proporzione sui residui oppure attribuiti esplicitamente a una o più categorie; lo storno di un rimborso registrato per errore (D65). Fuori ambito: split delle entrate (D67), split dei trasferimenti, ricorrenze (C3).
 
@@ -68,7 +68,9 @@ allocation: { mode: 'proportional' }                                   // ripart
 
 L'evento `refund` ha la riga di destinazione (conto, oppure passività della carta) per A, poi una riga negativa per ogni categoria con parte > 0, nell'ordine delle categorie in O. Una categoria con parte 0 non produce righe (il nucleo rifiuta le righe a zero, `ZERO_POSTING`).
 
-**La ripartizione la calcola il motore**, dentro la stessa transazione che legge il claim `refund-total`. Il client non invia le parti calcolate: l'anteprima nell'interfaccia usa la stessa funzione pura e lo stesso stato, e il contesto atteso del D36 (`STALE_CONTEXT`) rifiuta un'anteprima diventata vecchia.
+**Conferma vincolata ai residui visti.** La ripartizione la calcola il motore con la stessa funzione pura usata dall'anteprima, ma registra solo ciò che la persona ha confermato. Il comando porta `confirmed: { residuals, parts }`, cioè il vettore dei residui mostrato nell'anteprima e le parti risultanti. Nella stessa transazione che legge il claim `refund-total`, il motore ricalcola residui e parti. Se differiscono da quelli confermati, rifiuta con `REFUND_RESIDUALS_CHANGED` e non scrive nulla; l'interfaccia mostra la nuova anteprima e chiede una nuova conferma.
+
+Vale anche per l'esplicito: le parti sono quelle scelte, ma se un residuo è cambiato la conferma va ripetuta. Questa regola rende innocuo il ritentativo automatico dopo `STALE_CONTEXT` dello strato app (`data.commit`): il ritentativo non può mai ricalcolare in silenzio una ripartizione su residui diversi.
 
 ## 4. Ripartizione proporzionale: resto maggiore deterministico
 
@@ -116,6 +118,15 @@ Esempi verificati (centesimi):
 - **S6** Il claim `refund-total` di O è sempre uguale alla ricostruzione dagli eventi `refund` di O (il kernel lo verifica).
 - **S7** Nessuna riga a zero; nessun evento con più di 1000 righe (con 10 parti il limite è lontano).
 
+Invarianti nette con lo storno dei rimborsi (D65), per ogni originale O e categoria i:
+
+- **N1** `netto_i = Σ rimborsi_i − Σ rimborsi_i stornati`, e `0 ≤ netto_i ≤ o_i`.
+- **N2** Il residuo è `r_i = o_i − netto_i`. Uno storno di rimborso aumenta `r_i` esattamente delle righe di quel rimborso.
+- **N3** `ORIGINAL_HAS_REFUNDS` se e solo se esiste un `netto_i > 0`.
+- **N4** Ogni rimborso ha al massimo uno storno (claim `reversal`), e uno storno non si storna.
+- **N5** Il claim `refund-total` è uguale, categoria per categoria, alla ricostruzione N1 dagli eventi (kernel).
+- **N6** Un originale stornato non ha rimborsi netti e non ne riceve di nuovi (`INVALID_REFUND_ORIGINAL`).
+
 ## 6. Comportamento nei casi richiesti da D61
 
 ### 6.1 Rimborsi multipli
@@ -147,9 +158,17 @@ Il rimborsato e il residuo per categoria compaiono nel dettaglio M1, che oggi mo
 - **Periodi chiusi.** Vedi § 6.5.
 - **Kernel, replay, backup.** Il kernel calcola `refund-total` come somma dei rimborsi meno i loro storni (F-4 in `P03-COMPATIBILITY.md`). Replay, backup e ripristino ricostruiscono lo stesso claim, e i test lo verificano in ogni combinazione del § 10.
 
-### 6.3 Correzioni
+### 6.3 Correzioni: validatore della sostituzione
 
-Correggere la ripartizione di una spesa senza rimborsi è un piano D36 di due passi: `money.reverse` dell'originale, poi `money.record` con il nuovo `split`. Entrambi i passi stanno nel limite di 16 passi; l'anteprima mostra prima e dopo per categoria. Con C1 approvato, si aggiunge il record `correction` già definito in quel contratto. Se la spesa ha rimborsi, la correzione viene rifiutata con `ORIGINAL_HAS_REFUNDS` e l'interfaccia lo spiega.
+Una correzione dello split è una **correzione con sostituzione** del nucleo (`correct` con `replacement`), in un solo comando atomico. Non è uno storno con data di oggi seguito da una nuova spesa: così il periodo non contiene mai insieme l'originale e la sostituzione prima dello storno (ACCOUNTING.md, correzioni). Lo strato comandi espone `money.correct { originalId, movement, reason }`, dove `movement` usa le stesse regole di `money.record` (§ 2). Il validatore della sostituzione richiede:
+
+1. L'originale è `expense` o `cardPurchase`, non stornato, con netto rimborsato nullo (N3), e non legato a riconciliazioni o pre-autorizzazioni (`CORRECTION_REQUIRES_DOMAIN_WORKFLOW`).
+2. La sostituzione ha lo stesso tipo dell'evento, la stessa fonte di pagamento (conto, o carta con lo stesso contratto) e lo stesso totale. Cambia solo la ripartizione, cioè categorie e parti, oppure la descrizione. Un cambio di importo, data o fonte non è una correzione dello split: è uno storno seguito da un nuovo movimento.
+3. Lo storno ha la data dell'originale (`REPLACEMENT_REVERSAL_DATE`), e anche la sostituzione ha quella data.
+4. L'originale appartiene a un periodo aperto. Altrimenti si applica `CLOSED_ORIGINAL` e le strade di D26 (§ 6.5).
+5. Il claim `card-event` della sostituzione replica quello dell'originale, così liquidità e carta restano invariate. Gli eventi `refund` e `refund-total` non sono coinvolti, perché il netto è nullo.
+
+L'anteprima mostra prima e dopo per categoria. Con C1 approvato si aggiunge il record `correction`. Se la spesa ha rimborsi netti, la correzione viene rifiutata con `ORIGINAL_HAS_REFUNDS` e l'interfaccia lo spiega.
 
 ### 6.4 Categorie archiviate
 
@@ -162,17 +181,30 @@ Oggi il motore non archivia le categorie. C2 fissa la regola per quando l'archiv
 
 ### 6.5 Periodi chiusi (coerenza con D26)
 
-D26: un periodo chiuso non si modifica mai in silenzio. Le strade ammesse sono due: una riapertura motivata, con nuova chiusura dei mesi successivi interessati, oppure una scrittura esplicita nel periodo corrente, con la base storica documentata. Il nucleo rifiuta ogni data fino all'ultimo mese chiuso compreso (`PERIOD_CLOSED`), non solo le date dei mesi chiusi. C2 e D65 seguono le stesse regole:
+D26 (testo ufficiale in `P03-C2-ALIGNMENT.md` § 2) approva due percorsi:
+
+- **A.** Rettifica nel **primo periodo aperto**, con il riferimento al periodo originale.
+- **B.** Riapertura del periodo originale, con ricalcolo e invalidazione a cascata delle chiusure successive.
+
+Nessuna modifica silenziosa; le rettifiche riferite a periodi precedenti devono essere **distinguibili dai consumi ordinari** del periodo corrente. Il nucleo rifiuta ogni data fino all'ultimo mese chiuso compreso (`PERIOD_CLOSED`).
+
+Rettifica e fatto nuovo non sono la stessa cosa:
+
+- un **rimborso** è un fatto economico nuovo, con la sua data reale: appartiene al suo mese anche se la spesa è di un periodo chiuso, e non è una rettifica;
+- lo **storno di un rimborso** registrato per errore in un periodo chiuso è una rettifica, quindi segue il percorso A o B.
+
+Le regole:
 
 | Caso | Comportamento | Strada D26 |
 |---|---|---|
 | Nuova spesa ripartita con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | — |
-| Rimborso di una spesa di un periodo chiuso | Ammesso con data in un periodo aperto e non precedente alla spesa. Riduce le uscite del proprio mese; il mese chiuso non cambia | Scrittura esplicita nel periodo corrente. Il collegamento `originalId` documenta la base storica, e l'interfaccia dice in quale mese vale il rimborso e che il mese della spesa resta invariato |
+| Rimborso di una spesa di un periodo chiuso | Ammesso con la sua data reale in un periodo aperto, non precedente alla spesa. Riduce le uscite del proprio mese; il mese chiuso non cambia | Nessuna: è un fatto nuovo. Il collegamento `originalId` resta, e l'interfaccia dice in quale mese vale il rimborso |
 | Rimborso con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | Riapertura motivata, se l'utente vuole proprio quella data |
-| Storno di un rimborso registrato in un periodo chiuso | Ammesso come storno semplice con data in un periodo aperto e motivo obbligatorio. Ripristina i residui dalla data dello storno | Scrittura esplicita nel periodo corrente |
+| Storno di un rimborso registrato in un periodo chiuso | Ammesso come rettifica con data nel primo periodo aperto, motivo obbligatorio e riferimento al mese del rimborso. Nelle metriche compare come «Rettifiche di periodi chiusi», separata dai consumi del mese | A |
 | Storno, con la data del rimborso, di un rimborso di un periodo chiuso | Solo dopo la riapertura motivata del mese | Riapertura |
 | Correzione con sostituzione di una spesa di un periodo chiuso | `CLOSED_ORIGINAL` | Riapertura |
-| Storno semplice di una spesa di un periodo chiuso, senza rimborsi attivi | Ammesso con data in un periodo aperto | Scrittura esplicita nel periodo corrente |
+| Storno semplice di una spesa di un periodo chiuso, senza rimborsi netti | Ammesso come rettifica con data nel primo periodo aperto, distinta dai consumi del mese | A |
+| Riclassificazione (cambio dello split) di una spesa di un periodo chiuso | Solo dopo la riapertura motivata del mese. Una rettifica A che sposta importi tra categorie richiede un nuovo tipo di evento: decisione PO | B (A dopo decisione) |
 
 Nessun percorso C2 riscrive un evento già registrato o ricalcola un mese chiuso.
 
@@ -182,6 +214,20 @@ Nessun percorso C2 riscrive un evento già registrato o ricalcola un mese chiuso
 - Il rimborso va per impostazione alla passività della carta, cioè riduce il debito, ed è ripartito come in § 3. La destinazione diversa richiede un motivo (`REFUND_DESTINATION`), come oggi.
 - Il saldo della carta, il pagamento dell'estratto conto (`cardSettlement`), la liquidità prudenziale e le riconciliazioni non cambiano: vedono solo la riga della passività.
 - Una carta chiusa può ancora ricevere rimborsi sulla passività, come oggi.
+
+### 6.7 Aggregazioni senza doppio conteggio
+
+Una spesa ripartita è **un** movimento con n righe di categoria. Le regole valgono per M1, la Home, le metriche e l'esportazione:
+
+| Aggregato | Regola |
+|---|---|
+| Uscite del mese | Somma delle righe di categoria, mai il totale e le parti insieme. È uguale a `monthMetrics` (verificato oggi per ogni mese in `history.test`) |
+| Per categoria | Ogni categoria somma solo la propria parte. I rimborsi riducono la categoria delle proprie righe, gli storni annullano esattamente ciò che stornano. Σ delle categorie = uscite del mese |
+| Per tag (C1) | I tag stanno sul movimento, non sulle parti: un tag conta l'effetto del movimento una volta sola. Un rimborso conta per i tag del suo originale (attraverso `originalId`) e non ha tag propri in v1, quindi il netto di un tag è spese meno rimborsi, senza doppioni |
+| Categoria × tag | Si usa la sola parte della categoria del movimento con quel tag. Con «tutti i tag» il risultato è uguale all'aggregato per categoria |
+| Conteggio dei movimenti | Una spesa ripartita conta 1, i filtri per categoria la trovano una volta sola |
+| Rettifiche di periodi chiusi (D26 A) | Sono escluse dai consumi del mese e mostrate a parte, con il mese di riferimento |
+| CSV | Una riga per movimento, con l'elenco «categoria: importo» delle parti nella colonna Categoria. Gli importi numerici restano quelli del movimento, così la somma delle righe è uguale alle uscite |
 
 ## 7. Interfaccia (dopo l'approvazione, entro il design approvato)
 
@@ -207,6 +253,8 @@ La strategia è comune a C1, C2, D36 e F003-1, ed è in `P03-COMPATIBILITY.md`. 
 | `REFUND_EXCEEDS_CATEGORY` | Parte esplicita oltre il residuo della sua categoria |
 | `REFUND_CATEGORY_NOT_IN_ORIGINAL` | Categoria esplicita assente nell'originale |
 | `REFUND_ALLOCATION_INVALID` | Somma delle parti diversa dall'importo, parti duplicate o non positive |
+| `REFUND_RESIDUALS_CHANGED` | I residui o le parti ricalcolati differiscono da quelli confermati nell'anteprima (§ 3) |
+| `SPLIT_CORRECTION_INVALID` | La sostituzione non rispetta il validatore del § 6.3 |
 | `REFUND_EXCEEDS_ORIGINAL` | Già esistente: seconda difesa del nucleo, non deve mai scattare se lo strato comandi è corretto |
 
 I nuovi codici permettono all'interfaccia di spiegare quale limite è stato superato. La concorrenza è quella già in uso: la ripartizione e il claim sono nella stessa transazione, due rimborsi concorrenti sono serializzati e il secondo legge i residui aggiornati. Per i piani D36 vale `STALE_CONTEXT`.
@@ -216,11 +264,12 @@ I nuovi codici permettono all'interfaccia di spiegare quale limite è stato supe
 1. Funzione pura: tutti i vettori con 1–4 parti, residui 0–30 e A da 1 a R (P1–P6); 10.000 casi casuali con residui fino a 10¹² centesimi; gli esempi del § 4.
 2. Comando split: casi validi e ciascun errore del § 9; ordine delle righe; carta, hold, eccedenza.
 3. Rimborsi multipli: la sequenza del § 6.1, con claim e saldi verificati dopo ogni passo, più la ricostruzione del kernel (S6).
-4. Storni e correzioni (§ 6.2–6.3): storno di un rimborso con ripristino esatto delle parti dopo altri rimborsi, secondo storno rifiutato, originale di nuovo stornabile dopo lo storno di tutti i rimborsi, carta chiusa, rimborso riconciliato, piano D36 storno più nuovo rimborso e `STALE_CONTEXT`.
-5. Periodi chiusi: ogni riga della tabella del § 6.5. Categorie archiviate (§ 6.4), quando l'archiviazione esisterà.
-6. Carta di credito (§ 6.6): saldo della passività, liquidità, settlement invariati.
-7. Replay, backup e ripristino con spese ripartite e storni di rimborsi; matrice di compatibilità di `P03-COMPATIBILITY.md` § 7; equivalenza tra M1, Home e ledger per ogni mese.
-8. Regressione: corpus `compat`, candidate, Foundation e QA Center invariati sulla build normale.
+4. Conferma vincolata (§ 3): un rimborso in un'altra scheda fra l'anteprima e la conferma deve dare `REFUND_RESIDUALS_CHANGED`, nessuna scrittura e nessun ricalcolo silenzioso anche con il ritentativo di `data.commit`. Validatore della sostituzione (§ 6.3): ogni regola deve avere un caso positivo e uno negativo. Aggregazioni (§ 6.7): somma per categoria uguale alle uscite del mese, categoria × tag e CSV.
+5. Storni e correzioni (§ 6.2–6.3): storno di un rimborso con ripristino esatto delle parti dopo altri rimborsi, secondo storno rifiutato, originale di nuovo stornabile dopo lo storno di tutti i rimborsi, carta chiusa, rimborso riconciliato, piano D36 storno più nuovo rimborso e `STALE_CONTEXT`.
+6. Periodi chiusi: ogni riga della tabella del § 6.5. Categorie archiviate (§ 6.4), quando l'archiviazione esisterà.
+7. Carta di credito (§ 6.6): saldo della passività, liquidità, settlement invariati.
+8. Replay, backup e ripristino con spese ripartite e storni di rimborsi; matrice di compatibilità di `P03-COMPATIBILITY.md` § 7; equivalenza tra M1, Home e ledger per ogni mese.
+9. Regressione: corpus `compat`, candidate, Foundation e QA Center invariati sulla build normale.
 
 ## 11. Decisioni e domande
 

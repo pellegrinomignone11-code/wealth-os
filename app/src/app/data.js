@@ -211,9 +211,18 @@ export async function reset(progress) {
 
 // One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
 // the engine either records it once or returns the stored result. Any other error, QUOTA included, reaches the UI.
-export async function commit(command) {
+// Phase 03: an operation prepared on one book carries its `scope` (book and activation generation) and is recorded only
+// there. The retry after STALE_CONTEXT happens only while that same book is active; after a restore or a change of book
+// it stops with BOOK_CHANGED and nothing is written. The engine's CAS binds each dispatch to the context it was given,
+// so a change between the check and the dispatch is refused by the engine and reaches the check again.
+export const scopeOf = context => ({ activeBookId: context.activeBookId, generation: context.generation })
+export const sameScope = (a, b) => Boolean(a && b) && a.activeBookId === b.activeBookId && a.generation === b.generation
+export const currentScope = async () => scopeOf(await store.engine.context())
+export async function commit(command, scope = null) {
   for (let attempt = 0; ; attempt++) {
-    try { return await store.engine.dispatch(command, await store.engine.context()) }
+    const context = await store.engine.context()
+    if (scope && !sameScope(scope, context)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+    try { return await store.engine.dispatch(command, context) }
     catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }
   }
 }
@@ -275,11 +284,11 @@ export function quickContext(kind = 'expense') {
 export const duplicateOf = (draft, kind = 'expense') => duplicateRisk(live(kind), draft, now())
 // One command id per sheet: a second tap returns the stored result instead of a second movement.
 // Returned only after the IndexedDB transaction completed: a storage error never shows "Registrata".
-export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt }) {
+export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt, scope = null }) {
   const target = store.choices.methods[method]
   if (!target) throw Object.assign(new Error('Metodo non disponibile'), { code: 'METHOD_NOT_AVAILABLE' })
   const result = await commit({ id, action: 'money.record', movement: { type: kind, date, categoryId, minor, reason: merchant,
-    ...(target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }) } })
+    ...(target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }) } }, scope)
   if (!result.retry) store.timings.push(Math.round(performance.now() - openedAt))
   await settled()
   const item = store.index.find(i => i.id === id)

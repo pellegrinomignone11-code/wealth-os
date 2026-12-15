@@ -8,7 +8,7 @@ import { plain } from '../ui/components.js'
 const isoToItalian = iso => iso ? iso.split('-').reverse().join('/') : ''
 
 const PAGE = 200
-const fresh = () => ({ filters: { ...EMPTY_FILTERS }, month: null, selection: null, limit: PAGE, model: null })
+const fresh = () => ({ filters: { ...EMPTY_FILTERS }, month: null, selection: null, limit: PAGE, model: null, scope: null, notice: null, changes: 0 })
 export const history = fresh()
 let hooks = null
 
@@ -26,6 +26,8 @@ export function installHistory(h) {
   })
   for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'scroll']) h.app.addEventListener(type, () => clearTimeout(timer), true)
   h.app.addEventListener('click', event => { if (swallow) { swallow = false; event.stopImmediatePropagation(); event.preventDefault() } }, true)
+  // The notice of a change of book is shown once: the next Movimenti action clears it (capture: before the action runs).
+  h.app.addEventListener('click', event => { if (event.target.closest?.('[data-action^="history-"], [data-action=movements]')) history.notice = null }, true)
   h.app.addEventListener('input', event => {
     const field = event.target.dataset?.field
     if (!field?.startsWith('history-')) return
@@ -58,17 +60,22 @@ function syncRefund(s) {
   const button = hooks.app.querySelector('[data-action="history-refund-confirm"]')
   if (button) button.disabled = !s.valid || s.busy
   if (box) box.textContent = s.text && s.error ? s.error : ''
-  const m = history.model?.byId.get(s.id)
+  const m = s.movement
   const amount = hooks.app.querySelector('.history-refund-amount'), after = hooks.app.querySelector('.history-refund-after')
   if (amount) amount.innerHTML = refundAmount(s.minor)
   if (after && m) after.textContent = s.minor !== null && !s.error ? plain(m.refundable - s.minor) : '—'
 }
 // gg/mm/aaaa → aaaa-mm-gg (a real calendar date), otherwise null.
+// Pure integer check, no Date object: an impossible date (99/99/2026, 31/04, 29/02 of a common year, year 0000)
+// is refused without any exception.
 export function italianDate(text) {
   const match = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text ?? '')
   if (!match) return null
-  const iso = `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`
-  return new Date(iso + 'T12:00:00Z').toISOString().slice(0, 10) === iso ? iso : null
+  const [day, month, year] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  if (year < 1 || !days || day < 1 || day > days) return null
+  return `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`
 }
 function syncDate(input, value) { input.setAttribute('aria-invalid', String(Boolean(value) && !italianDate(value))) }
 async function syncFilterCount(s) {
@@ -80,11 +87,44 @@ async function syncFilterCount(s) {
 // Idle for the QA package's update script: an open selection is a choice in progress.
 export const historyIdle = () => !history.selection
 
+// Every view and operation of Movimenti belongs to one financial context: the active book and its activation generation
+// (`scope`). A read that started before an invalidation is discarded, never shown. When the active book is no longer
+// the one on screen (a restore or a change of book, in this tab or another), everything bound to the previous book is
+// withdrawn: the open sheet with any pending refund or reversal, the selection, the filters. Nothing moves to the new book.
+let epoch = 0
 async function model() {
-  if (!history.model) history.model = await readHistory()
-  return history.model
+  for (;;) {
+    if (history.model) {
+      if (data.sameScope(history.model.scope, await data.currentScope())) return history.model
+      history.model = null
+    }
+    const mine = epoch
+    const h = await readHistory()
+    if (mine !== epoch) continue
+    if (history.scope && !data.sameScope(history.scope, h.scope)) bookChanged()
+    history.scope = h.scope
+    history.model = h
+  }
 }
-export function invalidateHistory() { history.model = null }
+export function invalidateHistory() { history.model = null; epoch++ }
+const BOOK_CHANGED = 'Il libro attivo è cambiato: Movimenti mostra il libro attivo. Le operazioni preparate prima non sono state registrate.'
+function bookChanged() {
+  Object.assign(history, { filters: { ...EMPTY_FILTERS }, month: null, selection: null, limit: PAGE, notice: BOOK_CHANGED, changes: history.changes + 1 })
+  if (hooks.ui.sheet?.kind?.startsWith('history-')) hooks.ui.sheet = null
+}
+// The book of the view the person acted on, or null when it is no longer active (the action then does nothing).
+async function current() {
+  const changes = history.changes
+  const h = await model()
+  return history.changes === changes ? h : null
+}
+// A write refused because the book changed: reread, which withdraws what belonged to the previous book.
+async function refused(error) {
+  if (error.code !== 'BOOK_CHANGED') throw error
+  invalidateHistory()
+  await model()
+  if (hooks.ui.sheet?.kind?.startsWith('history-')) bookChanged()
+}
 
 function results(h, filters = history.filters) {
   const custom = Boolean(filters.from || filters.to)
@@ -101,6 +141,7 @@ export async function drawHistory() {
 }
 export async function drawHistorySheet(s) {
   const h = await model()
+  if (hooks.ui.sheet !== s) return drawHistory() // withdrawn: it belonged to the previous book
   const m = s.id ? h.byId.get(s.id) : null
   if (s.kind === 'history-movement') return detailView(m, h)
   if (s.kind === 'history-refund') return refundView(m, s)
@@ -114,7 +155,7 @@ export async function drawHistorySheet(s) {
 
 function validateRefund(s) {
   const minor = euroToMinor(s.text)
-  const m = history.model?.byId.get(s.id)
+  const m = s.movement
   s.minor = minor
   s.error = minor === null ? 'Scrivi un importo, per esempio 12,50.' : minor <= 0n ? 'L’importo deve essere maggiore di zero.'
     : m && minor > m.refundable ? 'Supera il residuo rimborsabile.' : null
@@ -165,48 +206,58 @@ export const historyActions = {
     else f[key] = f[key].filter(v => v !== el.dataset.value)
   },
   'history-reset': () => { history.filters = { ...EMPTY_FILTERS }; history.limit = PAGE },
-  'history-export': async () => { const h = await model(); csvDownload(results(h), h) },
+  'history-export': async () => { const h = await current(); if (h) csvDownload(results(h), h) },
   'history-export-selected': async () => {
-    const h = await model()
+    const h = await current()
+    if (!h || !history.selection) return
     csvDownload(h.movements.filter(m => history.selection.has(m.id)), h)
     history.selection = null
   },
   // Ripeti: Quick Entry opens with the movement's data, still a draft: nothing is recorded without the person's confirmation.
   'history-repeat': async (s, el) => {
-    const m = (await model()).byId.get(el.dataset.id)
+    const h = await current()
+    const m = h?.byId.get(el.dataset.id)
+    if (!m) return
     const mode = m.type === 'income' ? 'income' : 'expense'
     hooks.openQuick(mode)
     const methods = hooks.methodsFor(mode).ids
     const method = [m.cardId, ...m.money.map(a => a.id)].find(id => id && methods.includes(id)) ?? hooks.ui.sheet.method
     const minor = String(m.effect < 0n ? -m.effect : m.effect)
     hooks.apply(hooks.ui.sheet, { merchant: m.reason, categoryId: m.categories[0]?.id ?? hooks.ui.sheet.categoryId, method, minor })
+    hooks.ui.sheet.scope = h.scope // the draft is recorded only in this book (data.commit)
   },
-  'history-refund': (s, el) => {
-    const m = history.model.byId.get(el.dataset.id)
+  'history-refund': async (s, el) => {
+    const h = await current()
+    const m = h?.byId.get(el.dataset.id)
+    if (!m) return
     const text = `${m.refundable / 100n},${String(m.refundable % 100n).padStart(2, '0')}`
-    hooks.ui.sheet = { kind: 'history-refund', id: m.id, text, reason: '', minor: m.refundable, valid: false, error: null, commandId: commandId('p03-refund') }
+    hooks.ui.sheet = { kind: 'history-refund', id: m.id, movement: m, scope: h.scope, text, reason: '', minor: m.refundable, valid: false, error: null, commandId: commandId('p03-refund') }
   },
   'history-refund-confirm': async s => {
     validateRefund(s)
     if (!s.valid || s.busy) return
-    const m = history.model.byId.get(s.id)
+    const m = s.movement
     s.busy = true; await hooks.render()
     try {
       // A movement paid from an account goes back to that account; a card purchase follows the card's rules (engine).
       const accountId = m.cardId ? undefined : m.money.find(a => a.minor < 0n)?.id
-      await refundMovement(m, { minor: s.minor, reason: s.reason.trim(), accountId }, s.commandId)
+      await refundMovement(m, { minor: s.minor, reason: s.reason.trim(), accountId }, s.commandId, s.scope)
       invalidateHistory()
       hooks.ui.sheet = { kind: 'history-movement', id: m.id }
-    } finally { if (hooks.ui.sheet === s) s.busy = false }
+    } catch (error) { await refused(error) } finally { if (hooks.ui.sheet === s) s.busy = false }
   },
-  'history-reverse': (s, el) => { hooks.ui.sheet = { kind: 'history-reverse', id: el.dataset.id, reason: 'Registrato per errore', commandId: commandId('p03-reverse') } },
+  'history-reverse': async (s, el) => {
+    const h = await current()
+    const m = h?.byId.get(el.dataset.id)
+    if (m) hooks.ui.sheet = { kind: 'history-reverse', id: m.id, movement: m, scope: h.scope, reason: 'Registrato per errore', commandId: commandId('p03-reverse') }
+  },
   'history-reverse-confirm': async s => {
     if (!s.reason.trim() || s.busy) return
     s.busy = true; await hooks.render()
     try {
-      await reverseMovement(history.model.byId.get(s.id), s.reason.trim(), s.commandId)
+      await reverseMovement(s.movement, s.reason.trim(), s.commandId, s.scope)
       invalidateHistory()
       hooks.ui.sheet = { kind: 'history-movement', id: s.id }
-    } finally { if (hooks.ui.sheet === s) s.busy = false }
+    } catch (error) { await refused(error) } finally { if (hooks.ui.sheet === s) s.busy = false }
   }
 }

@@ -138,7 +138,7 @@ async function confirm(s) {
   if (s.warning && performance.now() - s.warning.at < 600) return // a double tap is not a second decision
   s.busy = true; await render()
   const result = await data.recordMovement({ kind: s.mode, id: s.id, merchant: s.merchant.trim(), minor: s.minor, categoryId: s.categoryId,
-    method: s.method, date: s.date, openedAt: s.openedAt })
+    method: s.method, date: s.date, openedAt: s.openedAt, scope: __PHASE03__ ? s.scope : null }) // Ripeti: only in its own book
   ui.sheet = { kind: 'done', ...result }
 }
 
@@ -207,7 +207,8 @@ const MESSAGES = {
   STORAGE_DENIED: 'L’archivio del dispositivo non è accessibile. Nulla è stato salvato.',
   CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
-  RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.'
+  RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.',
+  ...(__PHASE03__ ? { BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato. Nulla è stato salvato.' } : {})
 }
 function toast(code) {
   const box = document.createElement('p'); box.className = 'toast'; box.setAttribute('role', 'alert')

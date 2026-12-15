@@ -36,7 +36,7 @@ Conclusione, nel senso di D66: il fatto che il vecchio nucleo accetti eventi con
 |---|---|---|---|---|---|
 | `d36-plans` | D36 | Marcatori di piano nel registro | — | — | **3** (esistente, invariato) |
 | `c1-metadata` | C1 | Store `records`, comandi `meta.*`, I3 al ripristino | **sì** (nuovo store) | sì | nuovo |
-| `c2-split` | C2 | `split` e `allocation` nei comandi | no | sì (vocabolario dei comandi) | nuovo |
+| `c2-split` | C2 | `split`, `allocation`, `confirmed` e `money.correct` nei comandi | no | sì (vocabolario dei comandi) | nuovo |
 | `d65-refund-reversal` | D65 | Storno di un rimborso; derivazione del claim | no | sì (claim e kernel) | nuovo |
 | `f003-1` | F003-1 | Il rimedio non è ancora descritto nel repository. | da definire | da definire | da definire |
 
@@ -69,7 +69,7 @@ F003-1 resta un blocco di produzione aperto. Questa strategia non ipotizza il su
 - Il corpus sintetico (D20) aggiunge backup 1, 2 e 3 prodotti dalla build attuale. Ogni build P03 li deve ripristinare con saldi, claim e checksum identici.
 - I comandi con i soli campi precedenti mantengono la semantica precedente; per esempio, `refund` con `categoryId` resta il percorso a una categoria.
 - I campi nuovi (`split`, `allocation`) e lo storno di un rimborso sono ammessi solo da build che conoscono la capacità. Una build precedente li rifiuta in fase di ripristino, prima di scrivere, grazie all'involucro 4.
-- Il ripristino di un involucro 4 da parte della build corrente riesegue i comandi P03 con le regole della loro capacità. I test di replay verificano che gli eventi ricostruiti siano identici, byte per byte, a quelli dell'esportazione.
+- Il ripristino di un involucro 4 da parte della build corrente riesegue i comandi P03 con le regole della loro capacità. Un comando con `confirmed` (C2 § 3) si riesegue sullo stesso stato, quindi dà le stesse parti. Una differenza in fase di ripristino è un errore d'integrità, non un `REFUND_RESIDUALS_CHANGED`. I test di replay verificano che gli eventi ricostruiti siano identici, byte per byte, a quelli dell'esportazione.
 
 ## 6. Rollback
 
