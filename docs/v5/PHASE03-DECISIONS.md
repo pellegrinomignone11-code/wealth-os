@@ -29,10 +29,13 @@ Il pacchetto QA della Phase 03 è separato in tre punti:
 |---|---|---|
 | D59 | C1 approvato: nuovo store `records` nello stesso database IndexedDB. I metadati sono autorevoli, versionati e tracciabili; entrano in backup, ripristino, verifiche d'integrità e migrazioni. | Contratto dettagliato in `P03-C1-METADATA.md`, in revisione mirata prima dell'implementazione. Comportamento definito per storno, correzione, sostituzione e ripristino. Nessuna riscrittura silenziosa della storia. |
 | D60 | Esercente dedicato nei metadati; la descrizione originale resta intatta. Normalizzazione e alias locali, modificabili e tracciabili. | `P03-C1-METADATA.md` § Esercenti. |
-| D61 | C2 approvato. Rimborsi sia per categorie esplicite sia proporzionali. La parte proporzionale si calcola sui residui rimborsabili delle singole parti, in centesimi esatti, con *largest remainder* e criterio deterministico. Il residuo complessivo e quello di ogni categoria non si superano. | Contratto redatto: `P03-C2-SPLIT-REFUND.md`, in revisione Codex, con tre decisioni PO (C2-A storno di un rimborso, C2-B versione del backup, C2-C split delle entrate). Casi da coprire: rimborsi multipli, storni, correzioni, categorie archiviate, periodi chiusi, split su carta di credito. |
+| D61 | C2 approvato. Rimborsi sia per categorie esplicite sia proporzionali. La parte proporzionale si calcola sui residui rimborsabili delle singole parti, in centesimi esatti, con *largest remainder* e criterio deterministico. Il residuo complessivo e quello di ogni categoria non si superano. | Contratto `P03-C2-SPLIT-REFUND.md` aggiornato con D65–D67, in revisione Codex. Casi da coprire: rimborsi multipli, storni, correzioni, categorie archiviate, periodi chiusi, split su carta di credito. |
 | D62 | Approvato l'obiettivo di C3: operazioni massive atomiche, idempotenti e tracciabili. Il limite di 2.000 comandi è un candidato tecnico; l'obiettivo di 1.000 righe resta. | Contratto da definire prima dell'implementazione: concorrenza, quota, rollback, identità del lotto, replay, backup e prestazioni. Claude Code entra a contratto approvato. Le parti di M1 che non dipendono da C3 procedono. |
 | D63 | Accessi progressivi dalla Home a Movimenti, Financial Radar e Spending Intelligence. Composizione libera, purché restino gerarchia, tipografia, leggibilità, carattere premium e informazioni principali. | Screenshot reali prima e dopo. Il test visivo distingue la modifica autorizzata (build `--phase03`) dalle regressioni (build approvata, ancora identica al pixel). Conti, Quick Entry e navigazione restano invariati. |
 | D64 | Avvio immediato della Phase 03 su `claude/phase03`. | Baseline verificata (sopra). PR #22 non integrata. Funzioni isolate in QA con database e origine separati. |
+| D65 | C2-A approvato: storno di un rimborso registrato per errore. Ripristina esattamente le ripartizioni del rimborso, aggiorna in modo atomico claim e residui, impedisce gli storni duplicati, conserva la storia, rispetta periodi chiusi, carte chiuse e correzioni, ed è coerente tra replay, backup e ripristino. Nessun ricalcolo proporzionale. | `P03-C2-SPLIT-REFUND.md` § 6.2 e § 6.5. In revisione Codex. |
+| D66 | Obiettivo di C2-B approvato, numero di versione no. Serve una strategia coordinata per C1, C2, D36 e F003-1, senza riusare versioni esistenti per contratti incompatibili, che verifichi Ledger Archive, compatibilità dei comandi e non-downgrade del database. Un rollback non è sicuro solo perché il vecchio nucleo accetta eventi con più righe. | `P03-COMPATIBILITY.md`: registro delle capacità, numeri assegnati all'integrazione e mai riusati. In revisione Codex. |
+| D67 | C2-C approvato: split delle entrate fuori dal perimetro iniziale. Restano il limite di 10 categorie per split, la ripartizione proporzionale come predefinita e quella esplicita come alternativa. | `P03-C2-SPLIT-REFUND.md` § 2–3. |
 
 ## Stato di M1 · Smart Transaction History
 
@@ -47,7 +50,7 @@ La prima versione utilizzabile copre le funzioni che usano solo i contratti esis
 - Rimborso, con il tetto del motore;
 - selezione multipla ed esportazione CSV con neutralizzazione delle formule.
 
-M1 è approvata per direzione estetica e funzionale, in attesa della verifica tecnica indipendente. Le rifiniture richieste sono applicate senza cambiare l'impostazione grafica:
+M1: direzione grafica definitiva approvata, senza ulteriori revisioni estetiche in questa fase; resta la verifica tecnica indipendente. Le rifiniture richieste sono applicate senza cambiare l'impostazione grafica:
 
 - date dei filtri in formato italiano (gg/mm/aaaa, con verifica della data di calendario) e chip del periodo in italiano;
 - segnaposto «Cerca movimenti»;

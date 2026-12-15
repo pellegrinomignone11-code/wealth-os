@@ -1,8 +1,8 @@
 # P03-C2 — Intelligent Split & Refund (contratto per revisione mirata)
 
-Stato: **proposta per revisione Codex**. D61 è approvata. Nessuna implementazione nel motore prima della revisione e dell'autorizzazione del Product Owner sui punti segnati **[PO]**.
+Stato: **proposta per revisione Codex**, aggiornata con D65–D67. Nessuna modifica ai contratti del motore prima della revisione indipendente di C1 e C2.
 
-Ambito: una spesa ripartita su più categorie (split); i rimborsi di una spesa, attribuiti esplicitamente a una o più categorie oppure ripartiti in proporzione sui residui. Fuori ambito in v1: split delle entrate, split dei trasferimenti, ricorrenze (C3).
+Ambito: una spesa ripartita su più categorie (split); i rimborsi di una spesa, ripartiti in proporzione sui residui oppure attribuiti esplicitamente a una o più categorie; lo storno di un rimborso registrato per errore (D65). Fuori ambito: split delle entrate (D67), split dei trasferimenti, ricorrenze (C3).
 
 ## 1. Cosa esiste già
 
@@ -16,7 +16,7 @@ Il nucleo del libro supporta già quasi tutto ciò che C2 richiede. C2 aggiunge 
 | Verifica del claim | Il kernel ricalcola i rimborsi dagli eventi e li confronta con il claim | `compat/kernel.js` |
 | Comando `money.record` | **Limite**: crea solo spese e rimborsi su una sola categoria (`categoryId`) | `accounts/commands.js` 244–312 |
 
-Quindi C2 modifica soltanto lo strato comandi (`accounts/commands.js`), aggiunge una funzione pura di ripartizione e le relative interfacce. Il formato degli eventi, i claim, gli store e la versione del database restano gli stessi (vedi § 8 per il backup).
+C2 modifica quindi lo strato comandi (`accounts/commands.js`) e aggiunge una funzione pura di ripartizione. D65 tocca anche il nucleo (`journal.js`, regola `correct`) e il kernel (§ 6.2). Il formato degli eventi non cambia. Il formato del libro e dei backup cambia comunque, perché cambiano i comandi e le regole: vedi § 8 e `P03-COMPATIBILITY.md` (D66).
 
 ## 2. Modello: la spesa ripartita
 
@@ -30,7 +30,7 @@ movement: { type: 'expense', date, minor: '10000', reason, accountId | cardId, h
 Regole del comando (errore `SPLIT_INVALID` salvo dove indicato):
 
 - `split` e `categoryId` si escludono a vicenda.
-- Da 2 a 10 parti. Una sola parte va scritta con `categoryId`.
+- Da 2 a 10 parti: il limite iniziale di 10 categorie resta fisso. Una sola parte va scritta con `categoryId`.
 - Ogni `minor` è un intero positivo in centesimi (BigInt, mai virgola mobile). La somma delle parti è uguale a `minor`, al centesimo.
 - Le categorie sono distinte e di classe `expense`.
 - Una categoria archiviata non può ricevere una nuova parte → `SPLIT_CATEGORY_NOT_AVAILABLE` (vedi § 6.4).
@@ -53,7 +53,7 @@ Notazione per un movimento originale O:
 - `r_i = o_i − f_i` = **residuo rimborsabile della categoria**;
 - `R = Σ r_i` = **residuo rimborsabile totale**.
 
-Il comando `refund` riceve un nuovo campo `allocation`:
+Il comando `refund` riceve un nuovo campo `allocation`. La ripartizione proporzionale è l'opzione predefinita, sia nel comando (se `allocation` manca su un originale ripartito) sia nell'interfaccia; quella esplicita è l'alternativa.
 
 ```
 allocation: { mode: 'explicit', parts: [ { categoryId, minor }, … ] }   // attribuzione esplicita
@@ -64,7 +64,7 @@ allocation: { mode: 'proportional' }                                   // ripart
 
 **Proporzionale.** `minor = A`, con `0 < A ≤ R` (altrimenti `REFUND_EXCEEDS_RESIDUAL`). Le parti si calcolano con il metodo del resto maggiore (§ 4).
 
-**Compatibilità.** Il comando attuale con `categoryId` resta valido ed equivale a un esplicito con una sola parte. Su un originale con una sola categoria, esplicito e proporzionale danno lo stesso evento.
+**Compatibilità.** Il comando attuale con `categoryId` resta valido, con la semantica attuale, ed equivale a un esplicito con una sola parte. Su un originale ripartito, senza `allocation` né `categoryId`, si applica la proporzionale. Su un originale con una sola categoria, esplicito e proporzionale danno lo stesso evento.
 
 L'evento `refund` ha la riga di destinazione (conto, oppure passività della carta) per A, poi una riga negativa per ogni categoria con parte > 0, nell'ordine delle categorie in O. Una categoria con parte 0 non produce righe (il nucleo rifiuta le righe a zero, `ZERO_POSTING`).
 
@@ -78,9 +78,10 @@ Funzione pura `allocateRefund(A, residuals)`. `residuals` è l'elenco `[{categor
 R   = Σ r_i                         // 0 < A ≤ R
 q_i = floor(A · r_i / R)            // quota di base
 e_i = (A · r_i) mod R               // resto, confrontabile tra le parti perché il divisore è comune
-k   = A − Σ q_i                     // centesimi da assegnare, 0 ≤ k < numero di parti con e_i > 0
-ordina le parti per: e_i decrescente, poi r_i decrescente, poi posizione in O crescente
-aggiungi 1 centesimo alle prime k parti
+k   = A − Σ q_i                     // centesimi da assegnare
+se k = 0: fine (caso in cui tutti i resti sono nulli: le quote di base sono già esatte)
+altrimenti: ordina le parti per e_i decrescente, poi r_i decrescente, poi posizione in O crescente,
+            e aggiungi 1 centesimo alle prime k parti
 ```
 
 Proprietà (da verificare con test esaustivi e casuali, § 10):
@@ -88,7 +89,9 @@ Proprietà (da verificare con test esaustivi e casuali, § 10):
 - P1 — `Σ parti = A` esattamente.
 - P2 — `parte_i ≤ r_i`: poiché `A ≤ R`, si ha `A·r_i/R ≤ r_i`, e l'arrotondamento per eccesso di un valore ≤ intero resta ≤ quell'intero.
 - P3 — `|parte_i − A·r_i/R| < 1` centesimo.
-- P4 — Una categoria con `r_i = 0` riceve 0: il suo resto è 0 e non entra mai tra le prime k (k è minore del numero di resti positivi).
+- P4 — Una categoria con `r_i = 0` riceve 0: il suo resto è 0 e non entra mai tra le prime k.
+
+Perché il conteggio funziona: `Σ e_i = k · R` e ogni `e_i < R`. Se esiste almeno un resto positivo, allora `k` è minore del numero di parti con `e_i > 0`, quindi i centesimi vanno solo a parti con resto positivo. Se tutti i resti sono nulli, allora `k = 0` e nessuna parte riceve centesimi aggiuntivi. Esempio: residui 5000 / 3000, A = 4000, quote 2500 / 1500.
 - P5 — Determinismo: il risultato dipende solo da A, dai residui e dalla loro posizione in O. Non dipende da id casuali, orologio, ordine di inserimento o lingua.
 - P6 — Con `A = R` ogni parte è uguale al suo residuo: il rimborso totale azzera tutte le categorie.
 
@@ -96,7 +99,8 @@ Esempi verificati (centesimi):
 
 | Caso | Residui | A | Parti | Motivo |
 |---|---|---|---|---|
-| Resto | 7000 / 3000 | 1001 | 701 / 300 | resti 7000000 e 3000000: il centesimo va alla prima parte |
+| Resto | 7000 / 3000 | 1001 | 701 / 300 | R = 10000; 1001·7000 = 7007000, resto 7000; 1001·3000 = 3003000, resto 3000: il centesimo va alla prima parte |
+| Resti tutti nulli | 5000 / 3000 | 4000 | 2500 / 1500 | k = 0: nessun centesimo da assegnare |
 | Parità di resto | 3000 / 3000 / 3000 | 100 | 34 / 33 / 33 | resti e residui uguali: decide la posizione in O |
 | Resto maggiore | 3333 / 3333 / 3334 | 10 | 3 / 3 / 4 | la terza parte ha il resto più alto |
 | Residuo a zero | 6299 / 0 | 5000 | 5000 / 0 | la seconda categoria non riceve nulla e non ha riga |
@@ -125,11 +129,23 @@ Ogni rimborso legge i residui aggiornati dal claim. Sequenza su una spesa di 100
 
 Il rimborsato e il residuo per categoria compaiono nel dettaglio M1, che oggi mostra già `categories[]` e `refundable`.
 
-### 6.2 Storni
+### 6.2 Storni e storno di un rimborso (D65)
 
-- Lo storno di una spesa ripartita senza rimborsi produce l'evento opposto con tutte le righe; resta tracciato nella storia come in M1.
-- Una spesa con rimborsi **non** si storna (`ORIGINAL_HAS_REFUNDS`), come oggi.
-- Un rimborso **non** si storna (il nucleo esclude `refund` da `correct`), come oggi. Oggi quindi un rimborso registrato per errore non si può annullare. Vedi la decisione **[PO] C2-A** al § 11.
+- Lo storno di una spesa ripartita senza rimborsi attivi produce l'evento opposto con tutte le righe, ed è tracciato nella storia come in M1.
+- Una spesa con rimborsi attivi non si storna (`ORIGINAL_HAS_REFUNDS`).
+
+**Storno di un rimborso registrato per errore** (`money.reverse` su un evento `refund`):
+
+- **Ripartizioni esatte.** L'evento di storno è l'opposto riga per riga del rimborso: stesse categorie, stessi importi, stessa destinazione. Non si ricalcola nessuna proporzione, anche se nel frattempo i residui sono cambiati.
+- **Atomicità.** Nella stessa transazione: evento di storno, claim `reversal` sul rimborso e claim `refund-total` dell'originale diminuito delle righe del rimborso. I residui per categoria tornano quelli di prima del rimborso, al centesimo.
+- **Nessun duplicato.** Un secondo storno dello stesso rimborso dà `ALREADY_REVERSED`. Uno storno non si storna, come oggi.
+- **Storia conservata.** Il rimborso resta nel giornale, segnato come stornato, con il collegamento allo storno; niente si cancella. Il motivo è obbligatorio.
+- **Senza sostituzione.** Un rimborso non si sostituisce. Per correggerlo si usa un piano D36 di due passi: storno del rimborso, poi nuovo rimborso. Il secondo passo legge i residui già ripristinati.
+- **Originale.** Dopo lo storno di tutti i rimborsi, l'originale torna stornabile. `ORIGINAL_HAS_REFUNDS` scatta quando almeno un totale del claim è positivo, non per la sola presenza del claim (cambio nel nucleo, `journal.js`).
+- **Carte chiuse.** Lo storno di un rimborso accreditato a una carta chiusa riaprirebbe un debito su un contratto chiuso, quindi è rifiutato (`CARD_NOT_AVAILABLE`). Su un conto chiuso vale il controllo attuale (`ACCOUNT_NOT_AVAILABLE`).
+- **Rimborsi riconciliati.** Uno storno su un rimborso legato a una riconciliazione richiede il flusso di riconciliazione (`CORRECTION_REQUIRES_DOMAIN_WORKFLOW`), come per gli altri movimenti.
+- **Periodi chiusi.** Vedi § 6.5.
+- **Kernel, replay, backup.** Il kernel calcola `refund-total` come somma dei rimborsi meno i loro storni (F-4 in `P03-COMPATIBILITY.md`). Replay, backup e ripristino ricostruiscono lo stesso claim, e i test lo verificano in ogni combinazione del § 10.
 
 ### 6.3 Correzioni
 
@@ -144,12 +160,21 @@ Oggi il motore non archivia le categorie. C2 fissa la regola per quando l'archiv
 - lo storno di una spesa che tocca una categoria archiviata resta ammesso (`money.reverse` controlla lo stato solo dei conti con profilo, e le categorie non ne hanno);
 - l'interfaccia mostra la categoria archiviata con il suo nome e l'indicazione «archiviata».
 
-### 6.5 Periodi chiusi
+### 6.5 Periodi chiusi (coerenza con D26)
 
-- Una spesa ripartita non si registra in un mese chiuso (`PERIOD_CLOSED`, già applicato dal nucleo).
-- Un rimborso di una spesa di un mese chiuso è ammesso con data in un mese aperto. Il rimborso appartiene al proprio mese e riduce le uscite di quel mese, non di quello chiuso.
-- Un rimborso non può avere data precedente alla spesa (`INVALID_REFUND_ORIGINAL`) né cadere in un mese chiuso.
-- La correzione con sostituzione di una spesa di un mese chiuso è rifiutata (`CLOSED_ORIGINAL`). Lo storno semplice, con data in un mese aperto, resta possibile.
+D26: un periodo chiuso non si modifica mai in silenzio. Le strade ammesse sono due: una riapertura motivata, con nuova chiusura dei mesi successivi interessati, oppure una scrittura esplicita nel periodo corrente, con la base storica documentata. Il nucleo rifiuta ogni data fino all'ultimo mese chiuso compreso (`PERIOD_CLOSED`), non solo le date dei mesi chiusi. C2 e D65 seguono le stesse regole:
+
+| Caso | Comportamento | Strada D26 |
+|---|---|---|
+| Nuova spesa ripartita con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | — |
+| Rimborso di una spesa di un periodo chiuso | Ammesso con data in un periodo aperto e non precedente alla spesa. Riduce le uscite del proprio mese; il mese chiuso non cambia | Scrittura esplicita nel periodo corrente. Il collegamento `originalId` documenta la base storica, e l'interfaccia dice in quale mese vale il rimborso e che il mese della spesa resta invariato |
+| Rimborso con data fino all'ultimo mese chiuso | `PERIOD_CLOSED` | Riapertura motivata, se l'utente vuole proprio quella data |
+| Storno di un rimborso registrato in un periodo chiuso | Ammesso come storno semplice con data in un periodo aperto e motivo obbligatorio. Ripristina i residui dalla data dello storno | Scrittura esplicita nel periodo corrente |
+| Storno, con la data del rimborso, di un rimborso di un periodo chiuso | Solo dopo la riapertura motivata del mese | Riapertura |
+| Correzione con sostituzione di una spesa di un periodo chiuso | `CLOSED_ORIGINAL` | Riapertura |
+| Storno semplice di una spesa di un periodo chiuso, senza rimborsi attivi | Ammesso con data in un periodo aperto | Scrittura esplicita nel periodo corrente |
+
+Nessun percorso C2 riscrive un evento già registrato o ricalcola un mese chiuso.
 
 ### 6.6 Split su carta di credito
 
@@ -161,15 +186,16 @@ Oggi il motore non archivia le categorie. C2 fissa la regola per quando l'archiv
 ## 7. Interfaccia (dopo l'approvazione, entro il design approvato)
 
 - Registra movimento: azione «Dividi» sotto la categoria, con righe categoria + importo e il residuo da assegnare sempre visibile. Il pulsante resta disattivato finché il residuo non è zero.
-- Rimborso (M1): «In proporzione» come scelta predefinita, oppure «Per categoria». Per ogni categoria la riga mostra residuo e parte calcolata. L'importo del rimborso e il residuo dopo il rimborso restano distinti, come nella rifinitura M1 attuale.
+- Rimborso (M1): «In proporzione» come scelta predefinita, oppure «Per categoria». Lo storno di un rimborso si avvia dal dettaglio del rimborso, con motivo obbligatorio e anteprima dei residui ripristinati. Per ogni categoria la riga mostra residuo e parte calcolata. L'importo del rimborso e il residuo dopo il rimborso restano distinti, come nella rifinitura M1 attuale.
 - Movimenti: una spesa ripartita mostra «Diviso · n categorie», mentre il dettaglio elenca le parti. I filtri per categoria trovano la spesa se una qualsiasi parte corrisponde (già così in M1).
 
-## 8. Replay, backup, migrazioni
+## 8. Replay, backup, migrazioni (D66)
 
-- **Eventi e claim**: formato invariato. Il replay ricostruisce gli stessi saldi e lo stesso `refund-total`.
-- **Database**: nessuna migrazione e nessun nuovo store; la versione resta 2.
-- **Backup**: struttura invariata, ma il registro dei comandi può contenere i campi nuovi `split` e `allocation`. Una versione precedente leggerebbe gli eventi, ma un controllo stretto dei comandi li rifiuterebbe. La proposta è di portare `ACCOUNT_VERSIONS.backup` a 3 solo quando il libro contiene almeno un comando C2, così una versione precedente rifiuta il backup con un messaggio chiaro invece di leggerlo a metà. È una modifica al formato dei backup: **[PO] C2-B**.
-- **Rollback**: se C2 venisse ritirato, i libri con spese ripartite resterebbero leggibili, perché gli eventi a più righe sono già validi per il nucleo. Non si potrebbero più creare spese ripartite né rimborsi espliciti multi-categoria.
+La strategia è comune a C1, C2, D36 e F003-1, ed è in `P03-COMPATIBILITY.md`. Per C2:
+
+- **Capacità.** C2 dichiara `c2-split`, D65 dichiara `d65-refund-reversal`. I numeri di versione si assegnano nel registro all'integrazione autorizzata e non si riusano: la proposta "backup 3" della prima stesura è ritirata, perché 3 è già il backup dei piani D36.
+- **Eventi e claim.** Il formato è invariato. Cambia la derivazione di `refund-total`, che ora sottrae gli storni dei rimborsi, nel nucleo e nel kernel.
+- **Rollback.** Non è sicuro solo perché il vecchio nucleo accetta eventi con più righe. Una build precedente non saprebbe rieseguire i comandi `split` e `allocation` dal backup, e ricostruirebbe un `refund-total` diverso dopo uno storno di rimborso, scambiando un libro sano per un libro corrotto. Per questo una build precedente deve fermarsi con un rifiuto chiaro (database e involucro, in `P03-COMPATIBILITY.md` § 4 e § 6).
 
 ## 9. Errori e concorrenza
 
@@ -190,23 +216,24 @@ I nuovi codici permettono all'interfaccia di spiegare quale limite è stato supe
 1. Funzione pura: tutti i vettori con 1–4 parti, residui 0–30 e A da 1 a R (P1–P6); 10.000 casi casuali con residui fino a 10¹² centesimi; gli esempi del § 4.
 2. Comando split: casi validi e ciascun errore del § 9; ordine delle righe; carta, hold, eccedenza.
 3. Rimborsi multipli: la sequenza del § 6.1, con claim e saldi verificati dopo ogni passo, più la ricostruzione del kernel (S6).
-4. Storni e correzioni (§ 6.2–6.3), compreso il piano D36 di due passi e `STALE_CONTEXT`.
-5. Periodi chiusi (§ 6.5) e categorie archiviate (§ 6.4, quando l'archiviazione esisterà).
+4. Storni e correzioni (§ 6.2–6.3): storno di un rimborso con ripristino esatto delle parti dopo altri rimborsi, secondo storno rifiutato, originale di nuovo stornabile dopo lo storno di tutti i rimborsi, carta chiusa, rimborso riconciliato, piano D36 storno più nuovo rimborso e `STALE_CONTEXT`.
+5. Periodi chiusi: ogni riga della tabella del § 6.5. Categorie archiviate (§ 6.4), quando l'archiviazione esisterà.
 6. Carta di credito (§ 6.6): saldo della passività, liquidità, settlement invariati.
-7. Replay, backup e ripristino con spese ripartite; equivalenza tra M1, Home e ledger per ogni mese.
+7. Replay, backup e ripristino con spese ripartite e storni di rimborsi; matrice di compatibilità di `P03-COMPATIBILITY.md` § 7; equivalenza tra M1, Home e ledger per ogni mese.
 8. Regressione: corpus `compat`, candidate, Foundation e QA Center invariati sulla build normale.
 
 ## 11. Decisioni e domande
 
-**[PO] C2-A — Storno di un rimborso.** Oggi un rimborso non si può stornare. Si propone di permetterlo: lo storno toglie il rimborso dal claim e ripristina i residui delle sue categorie. Togliere da un totale non può mai superare un tetto, quindi è sicuro, ma cambia la semantica contabile del nucleo (`journal.js`, regola `correct`). Senza questa decisione C2 mantiene il comportamento attuale.
+Decisioni del Product Owner, registrate in `PHASE03-DECISIONS.md`:
 
-**[PO] C2-B — Versione del backup** (§ 8).
-
-**[PO] C2-C — Split delle entrate.** È fuori ambito in v1; si propone di valutarlo dopo C3.
+- **D65.** C2-A approvato: storno di un rimborso (§ 6.2), senza ricalcolo proporzionale.
+- **D66.** Obiettivo di C2-B approvato; il numero proposto no. Strategia unificata in `P03-COMPATIBILITY.md`.
+- **D67.** C2-C approvato: lo split delle entrate resta fuori dal perimetro iniziale.
 
 Domande per Codex:
 
 1. Ripartizione nello strato comandi, con il nucleo che resta un controllo indipendente: confermate questa separazione, o il tetto per categoria va reso esplicito anche nel kernel di compatibilità?
 2. Criterio di parità: resto, poi residuo, poi posizione in O. È sufficiente e stabile, considerando che la posizione è quella delle righe già registrate nell'evento originale?
 3. Nuovi codici di errore oppure solo `REFUND_EXCEEDS_ORIGINAL` con un dettaglio?
-4. Backup 3 condizionato alla presenza di comandi C2, oppure sempre dalla versione che introduce C2?
+4. D65: `ORIGINAL_HAS_REFUNDS` sul totale netto positivo, con il claim che conserva le categorie a zero. È preferibile così, oppure il claim deve rimuovere le categorie azzerate?
+5. D65: il rifiuto dello storno di un rimborso su una carta chiusa è il comportamento corretto, oppure serve un flusso dedicato?

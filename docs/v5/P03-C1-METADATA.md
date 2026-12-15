@@ -95,6 +95,8 @@ Si cerca prima un alias `exact`, poi il `prefix` più lungo; a parità di lunghe
 
 ## 7. Replay, migrazioni, compatibilità
 
+> D66: i numeri di versione di questo documento (database 3, backup v4) sono provvisori. C1 dichiara la capacità `c1-metadata` e i numeri si assegnano nel registro di `P03-COMPATIBILITY.md` all'integrazione autorizzata. Le regole di C1 non cambiano.
+
 - **Replay.** Il ledger non è toccato: il replay dà lo stesso risultato con o senza metadati. Lo stato di `records` si ricostruisce dall'audit (I3).
 - **Migrazione v2 → v3.** `onupgradeneeded` crea solo lo store, senza riscrivere dati, in modo idempotente.
 - **Non-downgrade.** Una build v2 che trova un database v3 si ferma (S02).
