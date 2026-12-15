@@ -68,7 +68,7 @@ allocation: { mode: 'proportional' }                                   // ripart
 
 L'evento `refund` ha la riga di destinazione (conto, oppure passività della carta) per A, poi una riga negativa per ogni categoria con parte > 0, nell'ordine delle categorie in O. Una categoria con parte 0 non produce righe (il nucleo rifiuta le righe a zero, `ZERO_POSTING`).
 
-**Conferma vincolata ai residui visti (D68).** La ripartizione la calcola il motore con la stessa funzione pura usata dall'anteprima, ma registra solo ciò che la persona ha confermato. Il comando porta `confirmed: { residuals, parts }`, cioè il vettore dei residui mostrato nell'anteprima e le parti risultanti. Nella stessa transazione che legge il claim `refund-total`, il motore ricalcola residui e parti. Se differiscono da quelli confermati, rifiuta con `REFUND_RESIDUALS_CHANGED` e non scrive nulla; l'interfaccia mostra la nuova anteprima e chiede una nuova conferma.
+**Conferma vincolata ai residui visti (D68).** La ripartizione la calcola il motore con la stessa funzione pura usata dall'anteprima, ma registra solo ciò che la persona ha confermato. Il comando porta `confirmed: { residuals, parts, version }`: il vettore dei residui mostrato nell'anteprima, le parti risultanti e la versione della ripartizione effettiva (claim `reclassification` di D72, 0 se assente). Un rimborso o una riclassificazione concorrenti cambiano almeno uno dei tre. Nella stessa transazione che legge il claim `refund-total`, il motore ricalcola residui e parti. Se differiscono da quelli confermati, rifiuta con `REFUND_RESIDUALS_CHANGED` e non scrive nulla; l'interfaccia mostra la nuova anteprima e chiede una nuova conferma.
 
 Vale anche per l'esplicito: le parti sono quelle scelte, ma se un residuo è cambiato la conferma va ripetuta. Questa regola rende innocuo il ritentativo automatico dopo `STALE_CONTEXT` dello strato app (`data.commit`): il ritentativo non può mai ricalcolare in silenzio una ripartizione su residui diversi. È lo stesso principio già implementato in M1 per rimborsi e annullamenti (D68, `P03-CHECKPOINT-CODEX.md` § 2).
 
@@ -168,6 +168,13 @@ Una correzione dello split è una **correzione con sostituzione** del nucleo (`c
 3. Lo storno ha la data dell'originale (`REPLACEMENT_REVERSAL_DATE`), e anche la sostituzione ha quella data.
 4. L'originale appartiene a un periodo aperto. Altrimenti si applica `CLOSED_ORIGINAL` e le strade di D26 (§ 6.5).
 5. Il claim `card-event` della sostituzione replica quello dell'originale, così liquidità e carta restano invariate. Gli eventi `refund` e `refund-total` non sono coinvolti, perché il netto è nullo.
+
+**D70 — la sostituzione è un'operazione specifica del motore.**
+
+- `money.correct` è un'azione propria: non è una sequenza di comandi generici. Il nucleo la esegue come `correct` con `replacement` in una sola transazione e scrive il claim `replacement` (originale → sostituzione). Il kernel lo ricostruisce durante il replay e lo confronta con gli eventi.
+- Il validatore (regole 1–5) è eseguito dal motore, non dall'interfaccia. Vale in un comando singolo e in ogni passo di un piano D36, perché i piani eseguono ogni passo con le stesse regole del comando singolo.
+- Una sequenza generica (`money.reverse`, poi `money.record`), in un piano o in comandi separati, non è mai una sostituzione. Lo storno di un evento di un periodo chiuso è una rettifica storica D71 datata oggi, e il nuovo movimento è un consumo del periodo corrente. Nessuna data fino all'ultimo mese chiuso è accettata (`PERIOD_CLOSED`). Il rendiconto chiuso non cambia e ogni effetto è visibile e distinto: non c'è un aggiramento silenzioso.
+- Un originale con riclassificazioni D72 non si sostituisce (`ORIGINAL_HAS_RECLASSIFICATIONS`) finché le riclassificazioni non sono stornate.
 
 L'anteprima mostra prima e dopo per categoria. Con C1 approvato si aggiunge il record `correction`. Se la spesa ha rimborsi netti, la correzione viene rifiutata con `ORIGINAL_HAS_REFUNDS` e l'interfaccia lo spiega.
 
