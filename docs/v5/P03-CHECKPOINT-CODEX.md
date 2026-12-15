@@ -1,7 +1,6 @@
 # P03 — Checkpoint documentale per Codex
 
-Punto d'ingresso unico per la verifica indipendente. Ramo `claude/phase03`, Draft PR #23. Base: `aadef47`, approvato dal Product Owner per la revisione indipendente; vincolo D68 sulle condizioni economiche in M1. Questo aggiornamento registra i testi definitivi D68–D70 e le precisazioni D72, senza codice nuovo. Nessuna implementazione di C1, C2 o D72; nessuna modifica estetica.
-
+Punto d'ingresso per la verifica indipendente. Ramo `claude/phase03`, Draft PR #23. Base di questo intervento: `e0e3c83`. Il candidato aggiunge la protezione temporanea M1 autorizzata dal Product Owner e consolida la matrice sui finding originali di `f1259a5`. C1, C2 e D72 restano contratti; nessuna modifica al design.
 ## 1. Cosa rivedere
 
 | Documento | Stato | Contenuto |
@@ -48,7 +47,7 @@ Lettura del codice esistente, non verifiche nuove. M1 e la Home coincidono mese 
 | D69 · parti di uno split, tag multipli | Split e tag non esistono ancora; regole in C2 § 6.7 e D72 § 4 | Da implementare dopo autorizzazione (C1, C2) |
 | D69 · rimborsi e storni | Il rimborso riduce la categoria delle sue righe; lo storno neutralizza l'originale | Conforme |
 | D69 · trasferimenti e regolazioni tecniche | Effetto economico nullo per trasferimenti e saldo carta; le correzioni del saldo seguono la Home (differenze non classificate a parte) | Conforme |
-| D69 · rettifiche storiche distinte | **Non conforme.** In M1, «Annulla» su un movimento di un periodo chiuso registra oggi uno storno, che Home e M1 contano come consumo negativo del mese corrente | **Blocco di produzione** finché D71 (claim `historical-adjustment` e metriche separate) non è implementato. Misura provvisoria possibile, da autorizzare: in M1 «Annulla» non disponibile per i movimenti fino all'ultimo mese chiuso |
+| D69 · rettifiche storiche distinte | **Mitigato in M1.** «Annulla» è visibile ma disabilitato sui movimenti altrimenti annullabili datati fino all’ultimo mese chiuso compreso | Protezione temporanea e applicativa (§ 6). D71 (claim `historical-adjustment` e metriche separate) resta futuro |
 | D70 · sostituzioni riconosciute dal motore | Il nucleo ha `correct` con `replacement` (atomico, `CLOSED_ORIGINAL`), ma lo strato conti non lo espone. M1 non sostituisce | Conforme oggi; `money.correct` e il claim `replacement` in C2 § 6.3 |
 | D70 · nessun aggiramento con comandi generici o piani D36 | Ogni passo di un piano applica le regole del comando singolo. Nessuna data fino all'ultimo mese chiuso è accettata. Uno storno con la data di oggi non modifica il periodo chiuso, ma oggi non è distinto (riga D69 sopra) | Nessuna modifica silenziosa della storia chiusa; la distinzione segue il blocco D69 |
 
@@ -65,24 +64,23 @@ Lettura del codice esistente, non verifiche nuove. M1 e la Home coincidono mese 
 
 ## 5. Corrispondenza dei finding C2-01–C2-07
 
-Il rapporto Consolidated Contract Review **non è pervenuto** né con il messaggio del 15/12 alle 16:58 né con quello delle 17:40. In entrambi i casi l'allegato non è arrivato in questa sessione, e il rapporto non è nel repository né sulla PR. La corrispondenza puntuale non si può completare senza inventare il contenuto dei finding. Resta valida la classificazione per tema di `P03-C2-ALIGNMENT.md` § 3, aggiornata con D68, D71 e D72:
+Fonte: *Phase-03-Consolidated-Contract-Review.md*, candidato originale `f1259a5d6c8dd54377d234a1e9122d22bc8fb9f3`, trascrizione fornita dal Product Owner. La revisione qui sotto riguarda i contratti aggiornati e il solo hardening M1 del candidato.
 
-| Tema | Classificazione | Riferimento |
+| Finding originale | Correzione documentale / decisione | Implementazione e verifica indipendente |
 |---|---|---|
-| Validatore delle sostituzioni e periodi chiusi | Corretto nel contratto; D71 e D72 recepiti | C2 § 6.3, § 6.5; D72 |
-| Aggregazioni senza doppio conteggio | Corretto nel contratto, con le riclassificazioni; implementazione dopo autorizzazione | C2 § 6.7; D72 § 4 |
-| Conferma dopo variazione dei residui | Corretto nel contratto; principio già implementato in M1 (D68) | C2 § 3; § 2 qui sopra |
-| Storno dei rimborsi e invarianti netti | Corretto nel contratto (N1–N7); nucleo e kernel dopo autorizzazione | C2 § 5, § 6.2 |
-| Compatibilità C1/C2/D36/Archive | Già risolto documentalmente; registro esteso a D71 e D72. Blocco di produzione finché non è implementato e certificato | `P03-COMPATIBILITY.md` |
+| C2-01 · P1 | C2 § 6.3–6.5 recepisce D70 e D71: `money.correct`, guardia `CLOSED_ORIGINAL`, stessa data, stesso tipo e claim di sostituzione; distingue D26 e D72. **Allineamento parziale C1:** § 5 descrive ancora il piano generico `money.reverse` + `money.record`. Prima di C1 va sostituito con il passo tipizzato (più passi metadati) e la stessa guardia. | Validatore condiviso, replay e test anti-aggiramento restano futuri. La protezione M1 è stata provata al cutoff e quando la chiusura arriva fra controllo e dispatch; copre il percorso M1, non il motore generico o i piani D36. |
+| C2-02 · P1 | **Corretto nel contratto:** C2 § 8 e `P03-COMPATIBILITY.md`, D66, ritirano l’uso di backup 3 per C2. Distinguono capability, Ledger Archive, schema, downgrade e rollback. | Versioni da assegnare al momento autorizzato; barriere DB e Archive, decoder e matrice reale C1/C2/D36/D71/D72 ancora da implementare e provare. Nessuna attestazione di rollback del formato futuro. F003-1 aperto. |
+| C2-03 · P1 | **Recepito nel contratto:** D65, C2 § 5 (N1–N7), § 6.2 e § 6.5 definiscono inverso esatto, claim netto, unicità, atomica, periodi e destinazioni. D71 separa le rettifiche storiche. | Nucleo, kernel, replay, idempotenza e prove native su retry, concorrenza, capienza e carte chiuse restano futuri. Il divieto contrattuale su carta chiusa va esercitato anche con credito residuo; nessun percorso alternativo introdotto. |
+| C2-04 · P2 | **Corretto nel contratto:** D68 e C2 § 3, § 9 legano la conferma ai residui e alle parti; un cambiamento richiede riconferma, senza ricalcolo silenzioso. | M1 ha già scope/CAS e confronto delle condizioni, coperti da `history.context.test`. Per C2 verificare ancora su connessioni indipendenti forme esplicite/proporzionali, retry identico e collisione payload. |
+| C2-05 · P2 | **Parziale:** D67 e C2 § 4 correggono k=0 con tutti i resti nulli, resti 7000/3000 nell’esempio, BigInt e parità deterministica. | La verifica matematica indipendente precedente resta valida. Esplicitare che con residui 1/1/3 un rimborso di 2 dà 1/0/1, mentre due da 1 danno insieme 0/0/2. Implementazione e test della funzione effettiva restano futuri. |
+| C2-06 · P2 | **Parziale:** C2 § 2 e § 6.2–6.6 definiscono capienza, rimborsi su categorie archiviate, carta chiusa e destinazione, e la guardia su hold/riconciliazioni. § 6.6 dice ancora che le proiezioni vedono solo la passività. D65 richiede anche invarianti su claim e disponibilità. | Prima di C2, rendere espliciti il divieto di riaprire hold automaticamente e il perimetro di claim, matching e disponibilità; verificare settlement prima/dopo, capienza, credito positivo e fixture con categorie archiviate quando supportate. Non verificato sul codice futuro. |
+| C2-07 · P2 | **Parziale:** D69, C2 § 6.7 e D72 § 4 distinguono righe, parti, aggregati e periodi. C2 esclude tag propri del rimborso in v1, mentre C1 § 5 permette un record proprio senza chiarire se i tag siano vietati. | Prima dell’implementazione allineare C1/C2 sullo schema dei tag: in ogni caso filtro/etichetta del rimborso senza seconda sottrazione, una riga per evento, proiezione categoria×tag per singola parte e unione deduplicata. Prove sulle nuove aggregazioni dopo autorizzazione. |
 
-Quando il rapporto sarà disponibile, ogni finding riceverà una riga con: ID, sezione corretta, classificazione (già risolto / da correggere nel contratto / da implementare dopo autorizzazione / blocco di produzione).
+## 6. Protezione temporanea M1 e verifiche
 
-## 6. Verifiche
-
-Verifiche di `aadef47`, consolidate e non ripetute (aggiornamento solo documentale), tutte in locale su Chromium headless:
-
-- PASS: `history`, `history.ui`, `history.context` (4 scenari), `design`, `visual`, `candidate`, `bundle`, `unified`, `experience`, `conti`, `qa-package`, `qa-center`;
-- CI 26/26 su `aadef47`; la CI di questo aggiornamento è riportata sulla PR #23;
-- iPhone: **NOT RUN**.
+- Per un movimento ordinariamente annullabile fino all’ultimo mese chiuso compreso, «Annulla il movimento» resta visibile e disabilitato. Il messaggio è «Questo movimento appartiene a un periodo chiuso.»
+- Il percorso applicativo rilegge l’originale e il cutoff. `data.commit` aggancia il controllo alla revisione inviata al motore: una chiusura concorrente fa fallire il CAS e il nuovo controllo blocca il retry. Le conferme pendenti vengono bloccate e un cambio di libro ritira il foglio. La misura è temporanea fino a D71.
+- Il rimborso commerciale conserva il preesistente controllo D68 e le regole del motore. Nessuna modifica a C1, C2, D72 o al disegno delle schermate.
+- Test mirati: periodi precedenti, cutoff incluso, periodo aperto, chiusura fra controllo e dispatch, conferma bloccata e rimborso legittimo di spesa di periodo chiuso. Foundation completa e prove fisiche non rieseguite.
 
 Restano requisiti di produzione F003-1, la durabilità strict e la certificazione fisica.

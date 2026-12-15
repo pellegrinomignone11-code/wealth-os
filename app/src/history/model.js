@@ -7,6 +7,8 @@
 // reversal the exact opposite of its original. So the month's totals are the ledger's own totals, and a reversed
 // movement and its reversal add up to zero: nothing is counted twice and nothing is hidden.
 
+export const CLOSED_MOVEMENT_MESSAGE = 'Questo movimento appartiene a un periodo chiuso.'
+
 const ECONOMIC = new Set(['income', 'expense'])
 export const KIND_LABEL = {
   expense: 'Spesa', cardPurchase: 'Spesa con carta', income: 'Entrata', transfer: 'Trasferimento', refund: 'Rimborso',

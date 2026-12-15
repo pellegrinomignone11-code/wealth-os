@@ -3,7 +3,7 @@
 // formats. The few styles of their own live in HISTORY_CSS, injected only when the history is used (Phase 03 builds).
 import { escape, ICON, ICON_LARGE, listRow, money, plain } from '../ui/components.js'
 import { CATEGORY_GLYPH, glyph } from '../ui/glyphs.js'
-import { activeFilterCount, groupByDay, KIND_LABEL, STATUS_LABEL, TYPE_LABEL } from './model.js'
+import { activeFilterCount, CLOSED_MOVEMENT_MESSAGE, groupByDay, KIND_LABEL, STATUS_LABEL, TYPE_LABEL } from './model.js'
 
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
 const SHORT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
@@ -111,7 +111,7 @@ export function detailView(m, h) {
     ...m.refunds.map(id => h.byId.get(id)).filter(Boolean).map(r => [`Rimborso ${plain(r.effect)}`, moment(r.createdAt)]),
     ...(m.reversedBy ? [['Annullato', moment(h.byId.get(m.reversedBy)?.createdAt)]] : []),
     ...(m.originalId ? [[m.kind === 'reversal' ? 'Annulla un movimento' : 'Collegato a un movimento', '']] : [])]
-  const why = !m.canReverse && !['reversal', 'refund', 'adjustment'].includes(m.kind) && !m.reversedBy
+  const why = m.canReverse && m.closedPeriod ? CLOSED_MOVEMENT_MESSAGE : !m.canReverse && !['reversal', 'refund', 'adjustment'].includes(m.kind) && !m.reversedBy
     ? 'Con rimborsi collegati il movimento non si annulla: si annullano prima i rimborsi.' : ''
   return `<div class="quick flow history-detail" role="dialog" aria-modal="true" aria-label="Movimento">${head('Movimento', 'close')}
     <p class="entry">${amountOf(m)}</p>
@@ -126,7 +126,7 @@ export function detailView(m, h) {
     <div class="history-actions">
       ${m.canRepeat ? `<button class="primary" data-action="history-repeat" data-id="${escape(m.id)}">${glyph('repeat', ICON)}<span>Ripeti</span></button>` : ''}
       ${m.canRefund ? `<button class="secondary" data-action="history-refund" data-id="${escape(m.id)}">Registra un rimborso</button>` : ''}
-      ${m.canReverse ? `<button class="text-button" data-action="history-reverse" data-id="${escape(m.id)}">Annulla il movimento</button>` : ''}
+      ${m.canReverse ? `<button class="text-button" data-action="history-reverse" data-id="${escape(m.id)}" ${m.closedPeriod ? 'disabled' : ''}>Annulla il movimento</button>` : ''}
       ${why ? `<p class="caption center">${escape(why)}</p>` : ''}
     </div></div>`
 }
@@ -152,7 +152,7 @@ export function reverseView(m, s) {
     <p class="entry">${amountOf(m)}</p>
     <p class="body-muted center">${escape(title(m))}. L’annullamento registra oggi un movimento opposto: l’originale resta nello storico, il saldo torna com’era.</p>
     <label class="history-field"><span class="label">Motivo</span><input data-field="history-reverse-reason" value="${escape(s.reason)}" maxlength="120" autocomplete="off"></label>
-    <p class="flag history-refund-state" role="status">${s.conditions ? escape(s.conditions + (s.blocked ? ' Ora il movimento non si può annullare.' : '')) : ''}</p>
+    <p class="flag history-refund-state" role="status">${s.conditions ? escape(s.conditions + (s.blocked && s.conditions !== CLOSED_MOVEMENT_MESSAGE ? ' Ora il movimento non si può annullare.' : '')) : ''}</p>
     <button class="primary" data-action="history-reverse-confirm" ${s.busy || s.blocked || !s.reason.trim() ? 'disabled' : ''}>${glyph('check', ICON)}<span>Annulla il movimento</span></button>
     <button class="text-button" data-action="history-back-detail">Non annullare</button></div>`
 }

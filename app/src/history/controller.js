@@ -1,7 +1,7 @@
 // Phase 03 · M1 Smart Transaction History — state and actions, wired into the app by main.js in Phase 03 builds only.
 // Writes only through existing engine contracts (money.reverse, refund); every other interaction is read-only.
 import * as data from '../app/data.js'
-import { applyFilters, EMPTY_FILTERS, euroToMinor, monthSummary, toCsv } from './model.js'
+import { applyFilters, CLOSED_MOVEMENT_MESSAGE, EMPTY_FILTERS, euroToMinor, monthSummary, toCsv } from './model.js'
 import { readHistory, refundMovement, reverseMovement } from './source.js'
 import { detailView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
 import { plain } from '../ui/components.js'
@@ -38,7 +38,7 @@ export function installHistory(h) {
     if (s?.kind === 'history-refund' && field === 'history-refund-amount') { s.text = value; validateRefund(s); syncRefund(s); return }
     if (s?.kind === 'history-refund' && field === 'history-refund-reason') { s.reason = value; validateRefund(s); syncRefund(s); return }
     if (s?.kind === 'history-reverse' && field === 'history-reverse-reason') {
-      s.reason = value; const button = h.app.querySelector('[data-action="history-reverse-confirm"]'); if (button) button.disabled = !value.trim() || s.busy; return
+      s.reason = value; const button = h.app.querySelector('[data-action="history-reverse-confirm"]'); if (button) button.disabled = !value.trim() || s.busy || s.blocked; return
     }
     if (s?.kind === 'history-filters') {
       const key = { 'history-from': 'from', 'history-to': 'to', 'history-merchant': 'merchant', 'history-min': 'min', 'history-max': 'max' }[field]
@@ -121,6 +121,11 @@ async function current() {
 // A write refused because the book changed: reread, which withdraws what belonged to the previous book.
 const CONDITIONS_CHANGED = 'Le condizioni sono cambiate: nulla è stato registrato. Controlla i nuovi importi e conferma di nuovo.'
 async function refused(error, s) {
+  if (s.kind === 'history-reverse' && error.code === 'CLOSED_ORIGINAL') {
+    invalidateHistory()
+    Object.assign(s, { blocked: true, conditions: CLOSED_MOVEMENT_MESSAGE })
+    return
+  }
   // D68: same book, other conditions. The sheet shows the movement as it is now; a new confirmation is required.
   if (error.code === 'CONDITIONS_CHANGED') {
     invalidateHistory()
@@ -155,7 +160,10 @@ export async function drawHistorySheet(s) {
   const m = s.id ? h.byId.get(s.id) : null
   if (s.kind === 'history-movement') return detailView(m, h)
   if (s.kind === 'history-refund') return refundView(m, s)
-  if (s.kind === 'history-reverse') return reverseView(m, s)
+  if (s.kind === 'history-reverse') {
+    if (m?.closedPeriod) Object.assign(s, { blocked: true, conditions: CLOSED_MOVEMENT_MESSAGE })
+    return reverseView(m, s)
+  }
   if (s.kind === 'history-filters') {
     const categories = [...data.choices().expenseCategories, ...data.choices().incomeCategories]
     return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories, s.dateText)
@@ -259,11 +267,12 @@ export const historyActions = {
   'history-reverse': async (s, el) => {
     const h = await current()
     const m = h?.byId.get(el.dataset.id)
-    if (m) hooks.ui.sheet = { kind: 'history-reverse', id: m.id, movement: m, scope: h.scope, reason: 'Registrato per errore', commandId: commandId('p03-reverse') }
+    if (m?.canReverse && !m.closedPeriod) hooks.ui.sheet = { kind: 'history-reverse', id: m.id, movement: m, scope: h.scope, reason: 'Registrato per errore', commandId: commandId('p03-reverse') }
   },
   'history-reverse-confirm': async s => {
     if (!s.reason.trim() || s.busy || s.blocked) return
     s.busy = true; await hooks.render()
+    if (s.blocked || hooks.ui.sheet !== s) { s.busy = false; return }
     try {
       await reverseMovement(s.movement, s.reason.trim(), s.commandId, s.scope)
       invalidateHistory()

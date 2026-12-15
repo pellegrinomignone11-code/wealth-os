@@ -105,3 +105,55 @@ test('M1: CSV dei movimenti con formule neutralizzate', async () => {
   assert.match(lines[0], /^Data;Tipo;Descrizione;Categoria;Conto;Carta;Effetto economico;Importo spostato;Stato;Id$/)
   for (const line of lines.slice(1)) assert.match(line.split(';')[6], /^-?\d+,\d{2}$/, 'amounts stay numeric')
 })
+
+test('M1 temporaneo: la chiusura durante la conferma blocca Annulla, ma non il rimborso', async () => {
+  const { detailView, reverseView } = await import('./src/history/view.js')
+  const engine = data.store.engine
+  const h = await readHistory()
+  const currentMonth = h.today.slice(0, 7)
+  const priorMonth = data.shiftDate(currentMonth + '-01', -1).slice(0, 7)
+  const pending = h.movements.find(m => m.kind === 'expense' && m.canReverse && m.date.startsWith(priorMonth))
+  const older = h.movements.find(m => m.kind === 'expense' && m.canReverse && m.date.slice(0, 7) < priorMonth)
+  const open = h.movements.find(m => m.kind === 'expense' && m.canReverse && m.date.startsWith(currentMonth))
+  assert.ok(pending && older && open, 'fixture: current, cutoff and earlier months')
+  assert.doesNotMatch(detailView(pending, h), /data-action="history-reverse"[^>]*disabled/)
+  const dispatch = engine.dispatch.bind(engine)
+  let attempts = 0
+  let closedRevision
+  engine.dispatch = async (command, expected, token) => {
+    if (command.id === 'p03-pending-close') {
+      attempts++
+      if (attempts === 1) {
+        await dispatch({ id: 'p03-close-for-reverse', action: 'close', month: priorMonth, anomalies: [], reason: '' }, expected)
+        closedRevision = (await engine.context()).revision
+      }
+    }
+    return dispatch(command, expected, token)
+  }
+  try {
+    await assert.rejects(reverseMovement(pending, 'Errore sintetico', 'p03-pending-close', h.scope), {
+      code: 'CLOSED_ORIGINAL', message: 'Questo movimento appartiene a un periodo chiuso.'
+    })
+  } finally { engine.dispatch = dispatch }
+  assert.equal(attempts, 1, 'CAS rejects dispatch; the fresh check stops the retry')
+  assert.equal((await engine.context()).revision, closedRevision, 'only the concurrent close was written')
+  const closed = await readHistory()
+  for (const movement of [pending, older]) {
+    const row = closed.byId.get(movement.id)
+    assert.equal(row.closedPeriod, true)
+    assert.match(detailView(row, closed), /data-action="history-reverse"[^>]*disabled/)
+    assert.match(detailView(row, closed), /Questo movimento appartiene a un periodo chiuso\./)
+    await assert.rejects(reverseMovement(row, 'Errore sintetico', 'p03-closed-' + movement.id, closed.scope), { code: 'CLOSED_ORIGINAL' })
+  }
+  assert.match(reverseView(closed.byId.get(pending.id), {
+    reason: 'Errore sintetico', blocked: true, conditions: 'Questo movimento appartiene a un periodo chiuso.'
+  }), /data-action="history-reverse-confirm" disabled/)
+  assert.equal((await engine.context()).revision, closedRevision)
+  assert.equal(closed.byId.has('p03-pending-close'), false)
+  const cash = pending.money.find(a => a.minor < 0n)?.id
+  await refundMovement(closed.byId.get(pending.id), { minor: 1n, reason: 'Reso sintetico', accountId: cash }, 'p03-refund-closed', closed.scope)
+  await reverseMovement(closed.byId.get(open.id), 'Errore sintetico', 'p03-reverse-open', closed.scope)
+  const final = await readHistory()
+  assert.equal(final.byId.get('p03-refund-closed').kind, 'refund')
+  assert.equal(final.byId.get('p03-reverse-open').kind, 'reversal')
+})
