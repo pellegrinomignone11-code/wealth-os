@@ -134,7 +134,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs engine/accounts/qa/d36-native.test.mjs engine/accounts/qa/f004-2-native.test.mjs
+      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs engine/accounts/qa/d36-native.test.mjs engine/accounts/qa/f004-2-native.test.mjs engine/phase03/qa/native.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - if: ${{ always() }}
