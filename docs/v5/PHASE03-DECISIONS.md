@@ -96,6 +96,10 @@ Le attività P03-T1–T4 vanno completate prima della chiusura di Phase 03. Dett
 
 Implementati nel candidato integrato (capacità `m3-radar` e `c3-import`), solo nella build Phase 03 QA. Contratti, matrice dei requisiti, test, benchmark e finding: `P03-M3-M4.md`. Non certificati: attendono il gate indipendente.
 
+## Direttiva — Signature Editorial (Product Owner, 16/12/2026)
+
+Approvata la direzione estetica «Signature Editorial» come evoluzione del Design System per le schermate secondarie: Financial Radar, Calendario, Abbonamenti, Ricorrenze, Smart Import, Movimenti e dettagli. Home, Conti e Quick Entry restano invariati. Si integra nel prossimo ciclo insieme a M5 e alle attività P03-T1–T4, con Feature-First e Autonomous Development Protocol; nessun ciclo solo grafico; screenshot delle schermate implementate. Regole: `DESIGN-SYSTEM.md` § 13.
+
 ## Direttiva permanente — Feature-First Development Protocol (Product Owner, 16/12/2026)
 
 La priorità attuale di Wealth OS è la completezza funzionale dell'intero prodotto, con buone prestazioni, alta qualità tecnica e la massima integrità finanziaria. L'eccellenza prestazionale e il perfezionamento commerciale sono oggetto di una fase dedicata, successiva al completamento funzionale.
