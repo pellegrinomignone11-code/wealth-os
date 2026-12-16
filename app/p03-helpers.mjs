@@ -13,7 +13,7 @@ const types = { '.html': 'text/html', '.woff2': 'font/woff2', '.webp': 'image/we
 export async function harness(prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   execFileSync(process.execPath, [join(here, 'build.mjs'), dir, '--qa', '--phase03'], { stdio: 'ignore' })
-  const server = createServer((req, res) => { const p = new URL(req.url, 'http://x').pathname
+  const server = createServer((req, res) => { const p = new URL(req.url, 'http://127.0.0.1/').pathname
     try { res.writeHead(200, { 'content-type': types[extname(p) || '.html'] ?? 'application/octet-stream' }); res.end(readFileSync(join(dir, p === '/' ? 'index.html' : p))) }
     catch { res.writeHead(404); res.end() } })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
