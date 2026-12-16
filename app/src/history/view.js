@@ -90,7 +90,8 @@ export function resultsView(h, st) {
       <div class="rows">${d.items.map(m => movementRow(m, h.names, st.selection)).join('')}</div></section>`).join('')
       : `<section class="block empty-state">${glyph('calendar', ICON_LARGE, 'accent')}<p>Nessun movimento</p><p class="caption">${count || st.filters.query ? 'Nessun risultato con questi criteri.' : 'Nessun movimento in questo mese.'}</p></section>`}
     ${filtered.length > shown.length ? `<button class="secondary history-more" data-action="history-more">Mostra altri ${Math.min(200, filtered.length - shown.length)}</button>` : ''}
-    ${filtered.length && !st.selection ? `<button class="text-button history-export" data-action="history-export">Esporta i ${filtered.length} risultati in CSV</button>` : ''}`
+    ${filtered.length && !st.selection ? `<button class="text-button history-export" data-action="history-export">Esporta i ${filtered.length} risultati in CSV</button>` : ''}
+    ${st.selection ? '' : `<button class="text-button history-export" data-action="import">Importa movimenti da CSV</button>`}`
 }
 
 // Detail: figures as rows (label · value), linked movements, the change history, then the actions.

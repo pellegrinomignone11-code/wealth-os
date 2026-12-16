@@ -174,3 +174,76 @@ test('P03-N3: abort e quota a ogni scrittura di ogni comando Phase 03 — nessun
     assert.equal(result.outcomes.filter(o => o.retry !== undefined).length, 4)
   } finally { await context.close() }
 })
+
+// M4 · C3 on native IndexedDB: 1.000 rows in ONE transaction; abort and quota injected at sampled writes across the whole
+// batch (first, early, middle, last); two connections importing the same file at once; controlled undo of 1.000 rows.
+test('P03-N4: importazione C3 di 1.000 righe — atomica sotto abort/quota, concorrenza tra due connessioni, annullamento', { timeout: 600000 }, async () => {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async () => {
+      const { qa } = window
+      const hex = i => i.toString(16).padStart(40, '0')
+      const batch = (id, from, count) => qa.command(id, 'import.batch', {
+        batch: { target: { accountId: 'bank' }, profileId: null, label: 'Estratto sintetico', namespace: 'csv', counts: { rows: count, duplicates: 0, errors: 0, skipped: 0 } },
+        rows: Array.from({ length: count }, (_, ref) => ({ ref, op: 'create', source: { key: 'id:' + hex(from + ref) },
+          movement: { type: 'expense', date: qa.date, minor: String(100 + ((from + ref) % 900)), accountId: 'bank', categoryId: 'food', reason: 'Spesa sintetica ' + (from + ref) } })) })
+      const prepare = async name => { await qa.drop(name); const port = await qa.openPhase03IndexedDB({ name }, qa.PHASE03); const e = qa.p03(port); await qa.seed(e); await qa.categories(e); return { port, e } }
+      // Count the writes of one 1.000-row import.
+      const probe = await prepare('p03-c3-probe')
+      let total = 0
+      const counting = { ...probe.port, transaction: (s, m, a) => probe.port.transaction(s, m, tx => a({ ...tx, put: (...x) => { total++; return tx.put(...x) }, add: (...x) => { total++; return tx.add(...x) } })) }
+      const t0 = performance.now()
+      await qa.p03(counting).dispatch(batch('probe', 0, 1000), await probe.e.context())
+      const commitMs = performance.now() - t0
+      probe.port.close()
+      // Faults at sampled writes: nothing partial, the right error, then the same command commits once.
+      const { port, e } = await prepare('p03-c3-faults')
+      const command = batch('imp-1', 0, 1000)
+      const points = [1, 2, 3, 50, Math.floor(total / 2), total - 1, total]
+      const faults = []
+      for (const [i, n] of points.entries()) {
+        const kind = i % 2 ? 'AbortError' : 'QuotaExceededError'
+        const before = { context: await e.context(), backup: await e.exportBackup() }
+        let writes = 0, fired = false
+        const faulty = { ...port, transaction: (stores, mode, action) => port.transaction(stores, mode, tx => action({ ...tx,
+          put: async (...x) => { await tx.put(...x); if (++writes === n) { fired = true; throw new DOMException('Synthetic ' + kind, kind) } },
+          add: async (...x) => { await tx.add(...x); if (++writes === n) { fired = true; throw new DOMException('Synthetic ' + kind, kind) } } })) }
+        let code = 'OK'
+        try { await qa.p03(faulty).dispatch(command, await e.context()) } catch (error) { code = error.code }
+        const now = { context: await e.context(), backup: await e.exportBackup() }
+        faults.push({ n, kind, fired, code, unchanged: now.backup === before.backup && JSON.stringify(now.context) === JSON.stringify(before.context) })
+      }
+      const committed = await e.dispatch(command, await e.context())
+      const revision = (await e.context()).revision
+      const retry = await e.dispatch(command, await e.context())
+      const retried = retry.retry === true && (await e.context()).revision === revision
+      // Two connections, same file (same source keys), different command ids, same confirmed context: exactly one wins.
+      const other = qa.p03(await qa.openPhase03IndexedDB({ name: 'p03-c3-faults' }, qa.PHASE03))
+      const ctx = await e.context()
+      const race = await Promise.allSettled([e.dispatch(batch('race-a', 5000, 1000), ctx), other.dispatch(batch('race-b', 5000, 1000), ctx)])
+      const raceOutcome = race.map(s => s.status === 'fulfilled' ? 'OK' : s.reason.code).sort().join('+')
+      // Undo of 1.000 rows: reversal entries in one command, figures back, replay verified.
+      const beforeUndo = await e.query()
+      const u0 = performance.now()
+      await e.dispatch(qa.command('undo-1', 'import.undo', { batchId: 'imp-1', reason: 'File sbagliato' }), await e.context())
+      const undoMs = performance.now() - u0
+      const afterUndo = await e.query()
+      const verified = await qa.p03(await qa.openPhase03IndexedDB({ name: 'p03-c3-faults' }, qa.PHASE03)).verify()
+      return { total, commitMs, undoMs, faults, created: committed.created, retry: retried,
+        raceOutcome, undone: BigInt(beforeUndo.totals.expenses) - BigInt(afterUndo.totals.expenses), events: verified.events }
+    })
+    assert.ok(result.total > 3000, 'one import writes every row in the same transaction: ' + result.total)
+    for (const f of result.faults) {
+      assert.ok(f.fired, JSON.stringify(f))
+      assert.ok(f.unchanged, 'partial state after ' + JSON.stringify(f))
+      assert.equal(f.code, f.kind === 'QuotaExceededError' ? 'QUOTA' : 'ABORTED', JSON.stringify(f))
+    }
+    assert.equal(result.created, 1000)
+    assert.equal(result.retry, true, 'lost outcome: stored receipt, no second write')
+    assert.equal(result.raceOutcome, 'OK+STALE_CONTEXT')
+    assert.equal(result.undone, BigInt(Array.from({ length: 1000 }, (_, i) => 100 + (i % 900)).reduce((s, x) => s + x, 0)))
+    console.log(JSON.stringify({ c3: { writes: result.total, commitMs: Math.round(result.commitMs), undoMs: Math.round(result.undoMs), events: result.events } }))
+  } finally { await context.close() }
+})

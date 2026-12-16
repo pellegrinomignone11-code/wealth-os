@@ -164,6 +164,16 @@ export async function sourceKey(row, ordinal, digest) {
 // sources: Set of source keys already imported (claims); planned: calendar items not confirmed.
 export function classify(rows, { existing, target, sources, planned = [], ownAccounts = [], rules = [], merchants = [], historyCategory }) {
   const used = new Set()
+  // Movements indexed by day: each row looks at the 7 days around it, not the whole history (EB-09: O(rows × history)
+  // made 1.000 rows against 10.000 movements take 8,8 s). Same candidates, same order as a scan of `existing`.
+  const byDay = new Map()
+  existing.forEach((m, index) => { if (!byDay.has(m.date)) byDay.set(m.date, []); byDay.get(m.date).push([index, m]) })
+  const near = date => {
+    if (!date) return []
+    const list = []
+    for (let d = -3; d <= 3; d++) for (const entry of byDay.get(shift(date, d)) ?? []) list.push(entry)
+    return list.sort((a, b) => a[0] - b[0]).map(entry => entry[1])
+  }
   return rows.map(row => {
     const reasons = []
     let status = 'new', candidates = []
@@ -174,7 +184,8 @@ export function classify(rows, { existing, target, sources, planned = [], ownAcc
     }
     const account = target.accountId ?? target.liability
     // Existing movements of the same account, same amount and direction, ±3 days, not already associated.
-    const same = existing.filter(m => !m.reversedBy && !used.has(m.id) && !m.imported &&
+    const around = near(row.date)
+    const same = around.filter(m => !m.reversedBy && !used.has(m.id) && !m.imported &&
       m.money.concat(m.cardId ? [{ id: target.liability, minor: 0n }] : []).some(a => a.id === account || (target.cardId && m.cardId === target.cardId)) &&
       Math.abs(dayDiff(m.date, row.date)) <= 3 && signedOn(m, account, target) === row.minor)
     if (same.length) {
@@ -189,7 +200,7 @@ export function classify(rows, { existing, target, sources, planned = [], ownAcc
     if (occurrence && status === 'new') { status = 'recurrence'; reasons.push(`Previsto da «${occurrence.label}» il ${occurrence.date}`); candidates = [{ type: 'occurrence', ...occurrence }] }
     // Possible own transfer: an opposite movement on another own account, same amount, ±3 days.
     if (status === 'new' && !target.cardId) {
-      const mirror = existing.filter(m => m.type !== 'transfer' && m.money.some(a => a.id !== account && ownAccounts.includes(a.id) && a.minor === -row.minor) &&
+      const mirror = around.filter(m => m.type !== 'transfer' && m.money.some(a => a.id !== account && ownAccounts.includes(a.id) && a.minor === -row.minor) &&
         Math.abs(dayDiff(m.date, row.date)) <= 3)
       if (mirror.length) { status = 'transfer'; reasons.push(mirror.length === 1 ? `Possibile giroconto con «${mirror[0].reason}» (${mirror[0].date})` : 'Più giroconti possibili: scegli'); candidates = mirror.map(m => ({ type: 'transfer', id: m.id, date: m.date, label: m.reason })) }
     }
@@ -197,6 +208,7 @@ export function classify(rows, { existing, target, sources, planned = [], ownAcc
     return { ...row, status, reasons, candidates, categoryId: categoryId?.id ?? null, categoryReason: categoryId?.reason ?? null }
   })
 }
+const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10)
 const within = (a, b) => { const x = a < 0n ? -a : a, y = b < 0n ? -b : b; return (a < 0n) === (b < 0n) && (x > y ? x - y : y - x) * 10n <= x }
 function signedOn(m, account, target) {
   if (target.cardId) return m.effect
@@ -220,7 +232,7 @@ export function summary(rows) {
     if (r.status === 'duplicate') { s.duplicates++; continue }
     if (r.status === 'possible-duplicate') s.possible++
     if (r.status === 'transfer') s.transfers++
-    if (!r.categoryId && r.decision === 'create' && r.status !== 'transfer') s.review++
+    if (r.decision === 'review' || (!r.categoryId && r.decision === 'create' && r.status !== 'transfer')) s.review++
     if (r.decision === 'create') { s.created++; if (r.status !== 'transfer') { if (r.minor > 0n) s.income += r.minor; else s.expenses -= r.minor } }
     if (r.decision === 'link') s.linked++
   }

@@ -34,6 +34,9 @@ Corretto subito, secondo il principio 3: il controllo D68 rileggeva l'intero lib
 | EB-06 | Aperto · media | L'esportazione passa dalla verifica completa | 3,1 s a 10.000, 17,5 s a 50.000 | idem | Riuso della verifica recente con la stessa revisione; worker | EB-05 |
 | EB-07 | Aperto · bassa | Il planner Phase 03 pianifica due volte split, rimborsi ripartiti e correzioni (prova + scrittura) | Piega: ≈ 52 µs per comando (2,6 s su 50.000 in Node) | `p03-bench-memory.json` | Pianificazione in un passo per le forme Phase 03, mantenendo il nucleo come controllo indipendente | Planner Phase 03 (stabilizzare dopo M3/M4) |
 | EB-08 | Aperto · bassa (solo test) | L'adattatore in memoria di Node scandisce lo store a ogni controllo di unicità e copia le mappe a ogni transazione | Ripristino in Node quadratico (18,6 s a 10.000); nessun impatto sul prodotto | idem | Indici in memoria per le chiavi uniche | Infrastruttura di test |
+| EB-09 | **Risolto** (Phase 03, M4) | La classificazione dell'importazione confrontava ogni riga con l'intera cronologia | 1.000 righe: 8,8 s a 10.000 e 48 s a 50.000 movimenti, anteprima inutilizzabile | `p03-m3m4-bench.json` | Indice per giorno, ±3 giorni attorno alla riga: 0,24 s e 1,85 s (caso peggiore denso) | — |
+| EB-10 | Aperto · media | L'import C3 scrive 1.000 righe in una transazione (≈ 4.000 scritture) | 1,97 s in Chromium headless; tempo su iPhone non misurato | `p03-m3m4-bench.json` | Misura su iPhone; se oltre la soglia D15, staging a tranche con candidato inattivo fino all'attivazione atomica | Certificazione fisica; decisione PO se serve staging |
+| EB-11 | Aperto · bassa | Suggerimenti del Radar e classificazione dell'import leggono la cronologia completa (stessa causa di EB-02) | 0,4 s a 10.000, 2,3 s a 50.000, solo su richiesta esplicita | § 1 | Lettura per finestra di date (EB-02) | EB-02 |
 
 ## 3. Regole del registro
 

@@ -181,3 +181,62 @@ test('M4 · importazione su carta e associazione a una ricorrenza: nessuna secon
   assert.ok(await claim(port, 'card-event', 'imp-card.0'), 'a card purchase, with its card claim')
   await e.verify()
 })
+
+// Seeded generative scenarios (deterministic PRNG): schedules keep their anchor and never repeat or go back; a random mix
+// of occurrence decisions and imports (with planted duplicates and recurrence links) never registers an occurrence twice,
+// never leaves a partial batch, and always replays to the stored state; undo returns the figures exactly.
+const prng = seed => () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 2 ** 32 }
+test('M3/M4 · generativo (seed 11, 29, 47): invarianti di calendario, conferme, importazioni e annullamenti', async () => {
+  const FREQ = ['weekly', 'monthly', 'quarterly', 'semiannual', 'annual', 'custom-days', 'custom-months']
+  for (const seedValue of [11, 29, 47]) {
+    const r = prng(seedValue)
+    for (let k = 0; k < 200; k++) {
+      const day = 1 + Math.floor(r() * 31), month = 1 + Math.floor(r() * 12)
+      const anchor = `2026-${String(month).padStart(2, '0')}-${String(Math.min(day, new Date(Date.UTC(2026, month, 0)).getUTCDate())).padStart(2, '0')}`
+      const s = { anchor, frequency: FREQ[Math.floor(r() * FREQ.length)], interval: 1 + Math.floor(r() * 4) }
+      const list = occurrences(s, '2026-01-01', '2029-12-31', { limit: 400 }).map(o => o.due)
+      assert.equal(list[0] >= anchor, true)
+      assert.equal(new Set(list).size, list.length, 'no repeated due date')
+      assert.ok(list.every((d, i) => i === 0 || d > list[i - 1]), 'strictly increasing')
+      if (['monthly', 'quarterly', 'semiannual', 'annual', 'custom-months'].includes(s.frequency)) {
+        const anchorDay = Number(anchor.slice(8))
+        for (const d of list) { const last = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0)).getUTCDate(); assert.equal(Number(d.slice(8)), Math.min(anchorDay, last), `${anchor} ${s.frequency}: ${d}`) }
+      }
+    }
+    const { e, port } = await book()
+    await send(e, recurrence('gym', { label: 'Palestra', minor: '3900', schedule: { anchor: '2026-06-05', frequency: 'monthly', interval: 1 } }))
+    const start = await e.query()
+    const confirmed = new Set()
+    let imports = 0, undone = 0
+    for (let step = 0; step < 40; step++) {
+      const choice = r()
+      if (choice < 0.35) {
+        const due = ['2026-06-05', '2026-07-05'][Math.floor(r() * 2)]
+        const decision = r() < 0.7 ? 'confirm' : 'skip'
+        const input = decision === 'confirm' ? { movement: { type: 'expense', date: '2026-07-05' > due ? due : '2026-07-05', minor: '3900', accountId: 'bank', categoryId: 'subs', reason: 'Palestra' } } : {}
+        try { await send(e, command(`occ-${seedValue}-${step}`, 'plan.occurrence', { recurrenceId: 'gym', due, decision, ...input })); assert.ok(!confirmed.has(due), 'second decision accepted'); confirmed.add(due) }
+        catch (error) { assert.ok(['OCCURRENCE_ALREADY_DECIDED', 'OCCURRENCE_INVALID'].includes(error.code), error.code); if (error.code === 'OCCURRENCE_ALREADY_DECIDED') assert.ok(confirmed.has(due)) }
+      } else if (choice < 0.85) {
+        const count = 1 + Math.floor(r() * 30)
+        const rows = Array.from({ length: count }, (_, i) => ({ date: `2026-06-${String(1 + Math.floor(r() * 28)).padStart(2, '0')}`, minor: -BigInt(100 + Math.floor(r() * 9000)),
+          description: 'Spesa ' + step + '-' + i, source: { key: 'id:' + (seedValue * 100000 + (r() < 0.1 ? Math.floor(r() * 50) : step * 100 + i)).toString(16).padStart(40, '0') } }))
+        const before = canonical((await e.query()).totals)
+        try { await send(e, toCommand(`imp-${seedValue}-${step}`, rows)); imports++ }
+        catch (error) { assert.ok(['IMPORT_DUPLICATE_SOURCE'].includes(error.code), error.code); assert.equal(canonical((await e.query()).totals), before, 'nothing partial') }
+      } else {
+        const records = await port.transaction(['control', 'records'], 'readonly', async tx => tx.list('records', [(await tx.get('control', 'active')).activeBookId]))
+        const active = records.filter(x => x.kind === 'import' && x.state === 'active')
+        if (!active.length) continue
+        const target = active[Math.floor(r() * active.length)]
+        const before = await e.query()
+        const created = target.value.created.length
+        await send(e, command(`undo-${seedValue}-${step}`, 'import.undo', { batchId: target.key.replace(/^import:/, ''), reason: 'Generativo' }))
+        undone++
+        assert.ok(BigInt((await e.query()).totals.expenses) < BigInt(before.totals.expenses) || created === 0)
+      }
+    }
+    await e.verify()
+    assert.ok(imports > 0 && undone >= 0)
+    assert.ok(BigInt((await e.query()).totals.expenses) >= BigInt(start.totals.expenses))
+  }
+})

@@ -51,7 +51,8 @@ export function placeholder(tab, timings) {
     <section class="block empty-state">${glyph('wealth', ICON_LARGE, 'accent')}<p>Investimenti, immobili e mutui</p>
     <p class="caption">Arrivano con la Phase 05. Il patrimonio netto è già in Home.</p></section></main>`
   // Altro: rows like Home's, the measures in one quiet caption at the end.
-  const rows = [listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
+  const rows = [...(typeof __PHASE03__ !== 'undefined' && __PHASE03__ ? [listRow({ icon: 'repeat', label: 'Importa movimenti', detail: 'Da un estratto conto CSV, con anteprima e annullamento', action: 'import' })] : []),
+    listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
     ...(__QA_BUILD__ ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
     ...(globalThis.WEALTH_QA_CENTER ? [listRow({ icon: 'check', label: 'QA Center', detail: 'Test automatici e checkpoint', action: 'qa-center' })] : [])]
   const measure = `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.`

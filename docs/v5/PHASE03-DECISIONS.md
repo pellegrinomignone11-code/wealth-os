@@ -75,14 +75,26 @@ D68, condizioni economiche: un rimborso o un annullamento sono registrati solo s
 
 Implementazione integrata M1 + M2 (mandato del 16/12 e `Phase-03-Consolidated-Engineering-Gate.md`): C1, C2, D65, D70, D71 e D72 sono implementati, con la compatibilità D66, la proiezione condivisa D69 e la rimozione della protezione temporanea M1 dopo i test D71. Consegna, evidenze e finding residui: `P03-DELIVERY-M1-M2.md`. Il candidato non è certificato e attende il gate indipendente.
 
-Restano in attesa:
+**Gate M1+M2 (Codex, 16/12/2026): GO funzionale sul candidato `334a9b6`.** Dopo il gate: EB-01 risolto e direttiva Feature-First (`e15c54e`).
 
-| Funzione | In attesa di |
+Stato delle funzioni precedenti (aggiornato con M3/M4):
+
+| Funzione | Stato |
 |---|---|
-| Note e tag | C1 |
-| Modifica tracciata, cioè storno più sostituzione | Collegamento in C1 |
-| Ricategorizzazione multipla | C1, poi C3 oltre i piani da 16 passi |
-| Split e rimborsi per categoria | C2 (contratto in revisione) |
+| Note e tag (C1) | Completa nell'app |
+| Split, rimborsi per categoria, storno del rimborso (C2, D65) | Completa nell'app |
+| Rettifica D71 e riclassificazione D72 | Complete |
+| Modifica tracciata (storno più sostituzione, D70) | Completa |
+| Gestione esercenti | Solo motore · attività P03-T1 |
+| Categorie personalizzate | Non disponibile · attività P03-T2 |
+| Archiviazione delle categorie | Solo motore · attività P03-T3 |
+| Ricategorizzazione multipla dei movimenti registrati | Non disponibile · attività P03-T4 |
+
+Le attività P03-T1–T4 vanno completate prima della chiusura di Phase 03. Dettagli in `P03-M3-M4.md` § 5.
+
+## Stato di M3 · Financial Radar e M4 · Smart Import
+
+Implementati nel candidato integrato (capacità `m3-radar` e `c3-import`), solo nella build Phase 03 QA. Contratti, matrice dei requisiti, test, benchmark e finding: `P03-M3-M4.md`. Non certificati: attendono il gate indipendente.
 
 ## Direttiva permanente — Feature-First Development Protocol (Product Owner, 16/12/2026)
 

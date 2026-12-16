@@ -10,7 +10,7 @@ const shortDate = iso => new Date(iso).toLocaleDateString('it-IT', { day: 'numer
 const percent = value => (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value).toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%'
 export const TASKS_SHOWN = 2
 
-export function homeView(d, { privacy, open, holdLabel }) {
+export function homeView(d, { privacy, open, holdLabel, radar = null }) {
   const change = BigInt(d.change.minor)
   const f = d.figures
   const tasks = [
@@ -74,7 +74,7 @@ export function homeView(d, { privacy, open, holdLabel }) {
       <div class="stats">${stat('percent', f.savingsRate)}${stat('clock', f.freedomClock)}</div>
       ${reasons.length ? disclosure({ action: 'why', open: open.why, label: 'Perché N/D' }) : ''}
       ${open.why ? `<div class="details">${reasons.map(m => `<p class="line"><span>${m.label}<span class="caption">${escape(m.limitation)}</span></span></p>`).join('')}</div>` : ''}
-      ${typeof __PHASE03__ !== 'undefined' && __PHASE03__ ? `<div class="rows home-links">${listRow({ icon: 'calendar', label: 'Movimenti', detail: 'Cronologia, ricerca, filtri ed esportazione', action: 'movements' })}</div>` : ''}
+      ${typeof __PHASE03__ !== 'undefined' && __PHASE03__ ? `<div class="rows home-links">${listRow({ icon: 'calendar', label: 'Movimenti', detail: 'Cronologia, ricerca, filtri ed esportazione', action: 'movements' })}${radar ?? ''}</div>` : ''}
     </section>
 
     <p class="footnote">${QA_BUILD ? 'Prototipo con dati sintetici · ' : ''}patrimonio, liquidità e debiti verificati dal libro contabile</p>
