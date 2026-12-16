@@ -73,6 +73,8 @@ Riproduzione sulla baseline e prova sul candidato: `P03-C2-ALIGNMENT.md` § 1, t
 
 D68, condizioni economiche: un rimborso o un annullamento sono registrati solo se il movimento ha ancora lo stato, il residuo e i rimborsi visti alla conferma. Altrimenti non si scrive nulla e il foglio chiede una nuova conferma con i valori aggiornati. Dettagli in `P03-CHECKPOINT-CODEX.md` § 2.
 
+Implementazione integrata M1 + M2 (mandato del 16/12 e `Phase-03-Consolidated-Engineering-Gate.md`): C1, C2, D65, D70, D71 e D72 sono implementati, con la compatibilità D66, la proiezione condivisa D69 e la rimozione della protezione temporanea M1 dopo i test D71. Consegna, evidenze e finding residui: `P03-DELIVERY-M1-M2.md`. Il candidato non è certificato e attende il gate indipendente.
+
 Restano in attesa:
 
 | Funzione | In attesa di |

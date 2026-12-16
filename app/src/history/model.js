@@ -65,16 +65,17 @@ export function buildHistory({ events, cardEvents = new Map(), ledger, historica
     if (row.kind === 'reclassification') (original.reclassifications ??= []).push(row.id)
     if (!row.cardId) row.cardId = original.cardId
   }
+  const recordById = new Map(records.map(r => [r.id, r])) // benchmark 10k: a linear search per movement was O(n·m)
   // D65: a reversed refund no longer counts; the original's net refunded is the sum of its live refunds.
   for (const row of rows.values()) {
     row.refunded = row.refunds.reduce((sum, id) => rows.get(id)?.reversedBy ? sum : sum + rows.get(id).effect, 0n)
     row.liveRefunds = row.refunds.filter(id => !rows.get(id)?.reversedBy)
     row.effective = reclassified.get(row.id)?.effective.map(p => ({ id: p.categoryId, minor: BigInt(p.minor) })) ?? null
     row.reclassVersion = reclassified.get(row.id)?.version ?? 0
-    const meta = records.find(r => r.id === 'movement:' + row.id && r.state === 'active')
-    row.note = meta?.value.note ?? ''
-    row.tags = meta?.value.tags ?? []
-    row.metaVersion = records.find(r => r.id === 'movement:' + row.id)?.version ?? 0
+    const meta = recordById.get('movement:' + row.id)
+    row.note = meta?.state === 'active' ? meta.value.note : ''
+    row.tags = meta?.state === 'active' ? meta.value.tags : []
+    row.metaVersion = meta?.version ?? 0
   }
   // The amount a filter compares (gate M1): what was transferred for a transfer or a card payment (never its fee alone),
   // the economic effect otherwise, the moved amount for a one-sided correction; a reversal has its original's amount.

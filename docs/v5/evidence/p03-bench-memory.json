@@ -1,0 +1,180 @@
+{
+  "environment": {
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "cpus": 2,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "memoryGB": 7.8,
+    "adapter": "memoryStore (Node)",
+    "note": "Not IndexedDB, not iPhone/Safari: PC figures do not attest device performance."
+  },
+  "results": [
+    {
+      "movements": 1000,
+      "events": 901,
+      "records": 101,
+      "backupBytes": 277016,
+      "recordsBytes": 22941,
+      "ms": {
+        "fold": {
+          "samples": 10,
+          "p50": 67.8,
+          "p95": 95
+        },
+        "encode": {
+          "samples": 10,
+          "p50": 13.8,
+          "p95": 15.7
+        },
+        "decodeAndFold": {
+          "samples": 10,
+          "p50": 82.3,
+          "p95": 89.1
+        },
+        "restore": {
+          "samples": 3,
+          "p50": 334.9,
+          "p95": 340
+        },
+        "verify": {
+          "samples": 3,
+          "p50": 146.4,
+          "p95": 162.4
+        },
+        "exportBackup": {
+          "samples": 3,
+          "p50": 167.1,
+          "p95": 200.3
+        },
+        "commitRefund": {
+          "samples": 20,
+          "p50": 2.7,
+          "p95": 4
+        },
+        "commitMeta": {
+          "samples": 20,
+          "p50": 0.9,
+          "p95": 1.6
+        },
+        "projection": {
+          "samples": 10,
+          "p50": 2.8,
+          "p95": 4.5
+        },
+        "filter": {
+          "samples": 10,
+          "p50": 1.4,
+          "p95": 2.6
+        },
+        "csv": {
+          "samples": 10,
+          "p50": 1.5,
+          "p95": 2.5
+        }
+      }
+    },
+    {
+      "movements": 10000,
+      "events": 9001,
+      "records": 1001,
+      "backupBytes": 2764617,
+      "recordsBytes": 232642,
+      "ms": {
+        "fold": {
+          "samples": 5,
+          "p50": 464,
+          "p95": 471.9
+        },
+        "encode": {
+          "samples": 5,
+          "p50": 153.9,
+          "p95": 184.6
+        },
+        "decodeAndFold": {
+          "samples": 5,
+          "p50": 717.6,
+          "p95": 759.4
+        },
+        "restore": {
+          "samples": 3,
+          "p50": 18607.5,
+          "p95": 18683.9
+        },
+        "verify": {
+          "samples": 3,
+          "p50": 1304.3,
+          "p95": 1386
+        },
+        "exportBackup": {
+          "samples": 3,
+          "p50": 1631.2,
+          "p95": 1692.2
+        },
+        "commitRefund": {
+          "samples": 20,
+          "p50": 20.4,
+          "p95": 27.9
+        },
+        "commitMeta": {
+          "samples": 20,
+          "p50": 8.4,
+          "p95": 9
+        },
+        "projection": {
+          "samples": 5,
+          "p50": 41.2,
+          "p95": 79.1
+        },
+        "filter": {
+          "samples": 5,
+          "p50": 13.4,
+          "p95": 27.6
+        },
+        "csv": {
+          "samples": 5,
+          "p50": 20.5,
+          "p95": 23.8
+        }
+      }
+    },
+    {
+      "movements": 50000,
+      "events": 45001,
+      "records": 5001,
+      "backupBytes": 13904617,
+      "recordsBytes": 1184642,
+      "ms": {
+        "fold": {
+          "samples": 3,
+          "p50": 2607.8,
+          "p95": 2651.7
+        },
+        "encode": {
+          "samples": 3,
+          "p50": 911.9,
+          "p95": 932.9
+        },
+        "decodeAndFold": {
+          "samples": 3,
+          "p50": 3473,
+          "p95": 3545.2
+        },
+        "projection": {
+          "samples": 3,
+          "p50": 138.7,
+          "p95": 142.9
+        },
+        "filter": {
+          "samples": 3,
+          "p50": 37.6,
+          "p95": 52.7
+        },
+        "csv": {
+          "samples": 3,
+          "p50": 81.4,
+          "p95": 91.6
+        }
+      }
+    }
+  ]
+}

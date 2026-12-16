@@ -1,5 +1,6 @@
 // Phase 03 benchmarks (gate «Certificabilità»): 1.000 / 10.000 / 50.000 movements. Synthetic books (splits, refunds,
-// metadata) compiled by the Phase 03 planner. Node + memoryStore: measures the engine and the projection, NOT IndexedDB
+// metadata) compiled by the Phase 03 planner. Dates never go backwards in the synthetic log: a back-dated event makes
+// the nucleus re-check every historical balance (journal.js, replay), a different, deliberately O(n) path. Node + memoryStore: measures the engine and the projection, NOT IndexedDB
 // durability nor iPhone performance (stated in the report). Usage: node scripts/bench/p03-bench.mjs [sizes] [out.json]
 import { performance } from 'node:perf_hooks'
 import { writeFileSync } from 'node:fs'
@@ -33,7 +34,7 @@ function book(base, n) {
     if (r < 6) log.push({ command: command('x' + i, 'money.record', { movement: { type: 'expense', date: '2026-06-01', minor: String(1000 + i % 500), accountId: 'bank', categoryId: 'food', reason: 'Spesa ' + i } }), clock: c })
     else if (r < 8) log.push({ command: command('x' + i, 'money.record', { movement: { type: 'expense', date: '2026-06-01', minor: '3000', accountId: 'bank', reason: 'Divisa ' + i,
       split: [{ categoryId: 'food', minor: '2000' }, { categoryId: 'home', minor: '1000' }] } }), clock: c })
-    else if (r === 8) log.push({ command: command('r' + i, 'money.record', { movement: { type: 'refund', date: '2026-06-02', minor: '300', reason: 'Reso', originalId: 'x' + (i - 2),
+    else if (r === 8) log.push({ command: command('r' + i, 'money.record', { movement: { type: 'refund', date: '2026-06-01', minor: '300', reason: 'Reso', originalId: 'x' + (i - 2),
       confirmed: { version: 0, residuals: [{ categoryId: 'food', minor: '2000' }, { categoryId: 'home', minor: '1000' }], parts: [{ categoryId: 'food', minor: '200' }, { categoryId: 'home', minor: '100' }] } } }), clock: c })
     else log.push({ command: command('m' + (i + 1), 'meta.put', { kind: 'movement', key: 'x' + (i - 3), expectedVersion: 0, value: { note: 'nota ' + i, tags: ['casa', 'mese'], merchantId: 'shop' } }), clock: c })
   }
@@ -51,9 +52,28 @@ for (const n of sizes) {
   const encode = await time(() => encodeBackup(snapshot, undefined, PHASE03), few)
   const raw = encode.value
   const decode = await time(() => decodeBackup(raw, undefined, PHASE03), few)
-  const port = memoryStore({ extraStores: PHASE03.stores })
-  const e = createEngine(port, { accountsEnabled: true, clock, phase03: PHASE03 })
+  // Storage operations on the Node memory adapter only up to 10k: its unique-index check scans the store, so its
+  // restore is quadratic and says nothing about IndexedDB. IndexedDB figures: scripts/bench/p03-native-bench.mjs.
+  if (n > 10000) {
+    const ledger = compiled.accounts
+    const projection = await time(() => { const h = buildHistory({ events: compiled.events, ledger, records: compiled.extras.records })
+      const classes = new Map(ledger.map(a => [a.id, a.class])); projectMonth(h.movements, '2026-06', id => classes.get(id)); return h }, few)
+    const h = projection.value
+    const names = { category: x => x, account: x => x, card: x => x }
+    const filter = await time(() => applyFilters(h.movements, { ...EMPTY_FILTERS, query: 'spesa 1', min: '10', categories: ['food'] }, names), few)
+    const csv = await time(() => toCsv(h.movements, names), few)
+    report.results.push({ movements: n, events: compiled.events.length, records: compiled.extras.records.length, backupBytes: Buffer.byteLength(raw),
+      recordsBytes: Buffer.byteLength(JSON.stringify(compiled.extras.records)),
+      ms: { fold: stats0(fold), encode: stats0(encode), decodeAndFold: stats0(decode), projection: stats0(projection), filter: stats0(filter), csv: stats0(csv) } })
+    console.log(JSON.stringify(report.results.at(-1)))
+    continue
+  }
+  // Each restore sample on a fresh store: the memory adapter copies its maps on every write transaction, so books
+  // accumulated by earlier samples would be measured too.
+  let port, e
   const restore = await time(async () => {
+    port = memoryStore({ extraStores: PHASE03.stores })
+    e = createEngine(port, { accountsEnabled: true, clock, phase03: PHASE03 })
     const p = await e.previewRestore(raw)
     const id = 'b' + Math.random().toString(36).slice(2, 8)
     const staged = await e.stageRestore({ raw, bookId: id, expected: p.expected, confirmation: p.confirmation })
