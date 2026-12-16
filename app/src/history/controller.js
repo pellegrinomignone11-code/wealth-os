@@ -1,10 +1,11 @@
 // Phase 03 · M1 Smart Transaction History — state and actions, wired into the app by main.js in Phase 03 builds only.
 // Writes only through existing engine contracts (money.reverse, refund); every other interaction is read-only.
 import * as data from '../app/data.js'
-import { applyFilters, CLOSED_MOVEMENT_MESSAGE, EMPTY_FILTERS, euroToMinor, filterProblems, monthSummary, PROBLEM_TEXT, toCsv } from './model.js'
-import { readHistory, refundMovement, reverseMovement } from './source.js'
-import { detailView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
+import { applyFilters, EMPTY_FILTERS, euroToMinor, filterProblems, monthSummary, PROBLEM_TEXT, toCsv } from './model.js'
+import { availableOf, effectiveOf, readHistory, reclassifyMovement, refundMovement, refundPreview, reverseMovement, saveMetadata, splitMovement } from './source.js'
+import { detailView, editView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
 import { plain } from '../ui/components.js'
+const amountText = minor => `${minor / 100n},${String(minor % 100n).padStart(2, '0')}`
 const isoToItalian = iso => iso ? iso.split('-').reverse().join('/') : ''
 
 const PAGE = 200
@@ -37,6 +38,8 @@ export function installHistory(h) {
     if (field === 'history-query') { history.filters.query = value; history.limit = PAGE; void redrawResults(); return }
     if (s?.kind === 'history-refund' && field === 'history-refund-amount') { s.text = value; validateRefund(s); syncRefund(s); return }
     if (s?.kind === 'history-refund' && field === 'history-refund-reason') { s.reason = value; validateRefund(s); syncRefund(s); return }
+    if (s?.kind === 'history-refund' && field === 'history-refund-part') { s.explicitText[event.target.dataset.id] = value; validateRefund(s); syncRefund(s); return }
+    if (s?.kind === 'history-edit') { editInput(s, field, value, event.target.dataset.id); syncEdit(s); return }
     if (s?.kind === 'history-reverse' && field === 'history-reverse-reason') {
       s.reason = value; const button = h.app.querySelector('[data-action="history-reverse-confirm"]'); if (button) button.disabled = !value.trim() || s.busy || s.blocked; return
     }
@@ -64,6 +67,10 @@ function syncRefund(s) {
   const amount = hooks.app.querySelector('.history-refund-amount'), after = hooks.app.querySelector('.history-refund-after')
   if (amount) amount.innerHTML = refundAmount(s.minor)
   if (after && m) after.textContent = s.minor !== null && !s.error ? plain(m.refundable - s.minor) : '—'
+  for (const span of hooks.app.querySelectorAll('.history-alloc')) {
+    const part = s.preview?.parts?.find(p => p.categoryId === span.dataset.id)?.minor
+    span.textContent = part === undefined || s.error ? '—' : plain(part)
+  }
 }
 // gg/mm/aaaa → aaaa-mm-gg (a real calendar date), otherwise null.
 // Pure integer check, no Date object: an impossible date (99/99/2026, 31/04, 29/02 of a common year, year 0000)
@@ -130,17 +137,13 @@ async function current() {
 // A write refused because the book changed: reread, which withdraws what belonged to the previous book.
 const CONDITIONS_CHANGED = 'Le condizioni sono cambiate: nulla è stato registrato. Controlla i nuovi importi e conferma di nuovo.'
 async function refused(error, s) {
-  if (s.kind === 'history-reverse' && error.code === 'CLOSED_ORIGINAL') {
-    invalidateHistory()
-    Object.assign(s, { blocked: true, conditions: CLOSED_MOVEMENT_MESSAGE })
-    return
-  }
   // D68: same book, other conditions. The sheet shows the movement as it is now; a new confirmation is required.
   if (error.code === 'CONDITIONS_CHANGED') {
     invalidateHistory()
     if (!error.movement) { hooks.ui.sheet = null; history.notice = CONDITIONS_CHANGED; return }
-    Object.assign(s, { movement: error.movement, conditions: CONDITIONS_CHANGED, commandId: commandId(s.kind === 'history-refund' ? 'p03-refund' : 'p03-reverse') })
-    if (s.kind === 'history-refund') validateRefund(s)
+    Object.assign(s, { movement: error.movement, conditions: CONDITIONS_CHANGED, commandId: commandId(s.kind === 'history-refund' ? 'p03-refund' : s.kind === 'history-edit' ? 'p03-' + s.op : 'p03-reverse') })
+    if (s.kind === 'history-refund') { await model(); validateRefund(s) }
+    if (s.kind === 'history-edit') validateEdit(s)
     if (s.kind === 'history-reverse' && !error.movement.canReverse) s.blocked = true
     return
   }
@@ -170,9 +173,9 @@ export async function drawHistorySheet(s) {
   if (s.kind === 'history-movement') return detailView(m, h)
   if (s.kind === 'history-refund') return refundView(m, s)
   if (s.kind === 'history-reverse') {
-    if (m?.closedPeriod) Object.assign(s, { blocked: true, conditions: CLOSED_MOVEMENT_MESSAGE })
     return reverseView(m, s)
   }
+  if (s.kind === 'history-edit') return editView(m, s, h)
   if (s.kind === 'history-filters') {
     const categories = [...data.choices().expenseCategories, ...data.choices().incomeCategories]
     return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories, s.dateText, problemsOf(s))
@@ -181,12 +184,75 @@ export async function drawHistorySheet(s) {
 }
 
 function validateRefund(s) {
-  const minor = euroToMinor(s.text)
   const m = s.movement
+  let explicit = null
+  let minor = euroToMinor(s.text)
+  if (s.mode === 'explicit') {
+    explicit = (s.preview?.list ?? refundPreview(m, 1n, history.model.byId).list).filter(r => s.explicitText[r.categoryId])
+      .map(r => ({ categoryId: r.categoryId, minor: euroToMinor(s.explicitText[r.categoryId]) }))
+    minor = explicit.some(p => p.minor === null) ? null : explicit.reduce((sum, p) => sum + p.minor, 0n)
+  }
   s.minor = minor
   s.error = minor === null ? 'Scrivi un importo, per esempio 12,50.' : minor <= 0n ? 'L’importo deve essere maggiore di zero.'
     : m && minor > m.refundable ? 'Supera il residuo rimborsabile.' : null
+  if (s.parts?.length > 1 && history.model) {
+    s.explicit = explicit
+    s.preview = refundPreview(m, minor && minor > 0n ? minor : 1n, history.model.byId, explicit)
+    if (!s.error && s.preview.error) s.error = MESSAGES[s.preview.error] ?? 'Controlla gli importi per categoria.'
+  }
   s.valid = !s.error && s.reason.trim().length > 0
+}
+// Engine refusals as the person reads them; any other code is shown as is by the app.
+const MESSAGES = {
+  REFUND_EXCEEDS_RESIDUAL: 'Supera il residuo rimborsabile.', REFUND_EXCEEDS_CATEGORY: 'Supera il residuo di una categoria.',
+  REFUND_CATEGORY_NOT_IN_ORIGINAL: 'Categoria non presente nel movimento.', REFUND_ALLOCATION_INVALID: 'Controlla gli importi per categoria.',
+  REFUND_RESIDUALS_CHANGED: 'I residui sono cambiati: controlla la nuova ripartizione e conferma di nuovo.',
+  SPLIT_INVALID: 'La ripartizione deve avere da 2 a 10 categorie e sommare al totale.', SPLIT_CORRECTION_INVALID: 'Stessa data, stesso conto o carta, stesso totale.',
+  ORIGINAL_HAS_REFUNDS: 'Con rimborsi collegati la ripartizione non si cambia.', ORIGINAL_HAS_RECLASSIFICATIONS: 'Movimento già riclassificato.',
+  CLOSED_ORIGINAL: 'Periodo chiuso: usa Riclassifica.', CORRECTION_REQUIRES_DOMAIN_WORKFLOW: 'Movimento legato a una verifica o a una pre-autorizzazione.',
+  RECLASSIFICATION_EXCEEDS_AVAILABLE: 'Supera la parte disponibile della categoria.', RECLASSIFICATION_VERSION_CONFLICT: 'Il movimento è stato riclassificato nel frattempo: controlla e conferma di nuovo.',
+  RECLASSIFICATION_CONDITIONS_CHANGED: 'La parte disponibile è cambiata: controlla e conferma di nuovo.', RECLASSIFICATION_PERIOD_OPEN: 'Periodo aperto: usa Dividi tra categorie.',
+  RECLASSIFICATION_REVERSAL_BLOCKED: 'Prima annulla i rimborsi registrati dopo la riclassificazione.', ADJUSTMENT_PERIOD_CLOSED: 'Il periodo di oggi è chiuso: serve una decisione esplicita (riapertura).',
+  META_VERSION_CONFLICT: 'Nota o tag cambiati nel frattempo: riapri e conferma di nuovo.', META_INVALID: 'Tag non validi (al massimo 20, ciascuno fino a 40 caratteri, senza doppioni).',
+  SENSITIVE_TEXT: 'Il testo sembra contenere dati sensibili.', CARD_NOT_AVAILABLE: 'Carta chiusa: lo storno non è possibile.'
+}
+// ---- Phase 03 operation sheet (Dividi, Riclassifica, Nota e tag) ----
+function editInput(s, field, value, id) {
+  if (field === 'history-edit-amount' && s.op === 'split') s.rows.find(r => r.id === id).text = value
+  else if (field === 'history-edit-amount') s.text = value
+  else if (field === 'history-edit-reason') s.reason = value
+  else if (field === 'history-edit-note') s.note = value
+  else if (field === 'history-edit-tags') s.tags = value
+  validateEdit(s)
+}
+const tagsOf = text => text.split(',').map(t => t.trim()).filter(Boolean)
+function validateEdit(s) {
+  const m = s.movement
+  s.error = null
+  if (s.op === 'split') {
+    const total = -m.effect
+    const amounts = s.rows.map(r => euroToMinor(r.text))
+    const sum = amounts.reduce((a, b) => a + (b ?? 0n), 0n)
+    s.rest = s.rows.length < 2 ? 'Scegli almeno due categorie.' : sum === total ? 'Ripartizione completa.' : `Da assegnare: ${plain(total - sum)}`
+    s.valid = s.rows.length >= 2 && s.rows.length <= 10 && amounts.every(a => a !== null && a > 0n) && sum === total && s.reason.trim().length > 0
+  } else if (s.op === 'reclassify') {
+    const minor = euroToMinor(s.text)
+    const available = s.available.find(a => a.categoryId === s.from)?.minor ?? 0n
+    s.rest = s.from ? `Disponibile in ${s.name(s.from)}: ${plain(available)}` : 'Scegli la categoria di partenza.'
+    s.valid = Boolean(s.from && s.to && minor && minor > 0n && minor <= available && s.reason.trim())
+    if (minor && minor > available) s.error = MESSAGES.RECLASSIFICATION_EXCEEDS_AVAILABLE
+  } else {
+    const tags = tagsOf(s.tags)
+    s.valid = s.note.length <= 500 && tags.length <= 20 && tags.every(t => t.length <= 40) && new Set(tags.map(t => t.toLowerCase())).size === tags.length
+    if (!s.valid) s.error = MESSAGES.META_INVALID
+  }
+}
+function syncEdit(s) {
+  const button = hooks.app.querySelector('[data-action="history-edit-confirm"]')
+  if (button) button.disabled = !s.valid || s.busy
+  const rest = hooks.app.querySelector('.history-edit-rest'), box = hooks.app.querySelector('.history-refund-state')
+  if (rest) rest.textContent = s.rest ?? ''
+  if (box) box.textContent = s.error ?? s.conditions ?? ''
 }
 const csvDownload = (movements, h) => {
   const blob = new Blob([toCsv(movements, h.names)], { type: 'text/csv;charset=utf-8' })
@@ -258,7 +324,46 @@ export const historyActions = {
     const m = h?.byId.get(el.dataset.id)
     if (!m) return
     const text = `${m.refundable / 100n},${String(m.refundable % 100n).padStart(2, '0')}`
-    hooks.ui.sheet = { kind: 'history-refund', id: m.id, movement: m, scope: h.scope, text, reason: '', minor: m.refundable, valid: false, error: null, commandId: commandId('p03-refund') }
+    hooks.ui.sheet = { kind: 'history-refund', id: m.id, movement: m, scope: h.scope, text, reason: '', minor: m.refundable, valid: false, error: null,
+      commandId: commandId('p03-refund'), parts: effectiveOf(m), mode: 'proportional', explicitText: {}, name: h.names.category }
+    validateRefund(hooks.ui.sheet)
+  },
+  'history-refund-mode': s => { s.mode = s.mode === 'explicit' ? 'proportional' : 'explicit'; if (s.mode === 'proportional') s.explicitText = {}; validateRefund(s) },
+  'history-edit': async (s, el) => {
+    const h = await current()
+    const m = h?.byId.get(el.dataset.id)
+    if (!m) return
+    const categories = data.choices().expenseCategories.map(c => c.id ?? c)
+    const base = { kind: 'history-edit', op: el.dataset.op, id: m.id, movement: m, scope: h.scope, reason: '', valid: false, busy: false,
+      commandId: commandId('p03-' + el.dataset.op), categories, name: h.names.category }
+    if (base.op === 'split') Object.assign(base, { rows: effectiveOf(m).map(p => ({ id: p.id, text: amountText(p.minor) })) })
+    if (base.op === 'reclassify') Object.assign(base, { available: availableOf(m, h.byId).filter(a => a.minor > 0n), from: null, to: null, text: '' })
+    if (base.op === 'meta') Object.assign(base, { note: m.note, tags: m.tags.join(', ') })
+    hooks.ui.sheet = base
+    validateEdit(base)
+  },
+  'history-edit-pick': (s, el) => {
+    const id = el.dataset.id
+    if (el.dataset.key === 'category') s.rows = s.rows.some(r => r.id === id) ? s.rows.filter(r => r.id !== id) : [...s.rows, { id, text: '' }]
+    else if (el.dataset.key === 'from') { s.from = id; if (s.to === id) s.to = null }
+    else s.to = id
+    validateEdit(s)
+  },
+  'history-edit-confirm': async s => {
+    validateEdit(s)
+    if (!s.valid || s.busy) return
+    const m = s.movement
+    s.busy = true; await hooks.render()
+    try {
+      if (s.op === 'split') await splitMovement(m, s.rows.map(r => ({ categoryId: r.id, minor: euroToMinor(r.text) })), s.reason.trim(), s.commandId, s.scope)
+      if (s.op === 'reclassify') await reclassifyMovement(m, [{ from: s.from, to: s.to, minor: euroToMinor(s.text) }], s.reason.trim(), s.commandId, s.scope, s.available)
+      if (s.op === 'meta') await saveMetadata(m, { note: s.note.trim(), tags: tagsOf(s.tags) }, s.commandId, s.scope)
+      invalidateHistory()
+      hooks.ui.sheet = { kind: 'history-movement', id: s.op === 'split' ? s.commandId + '.n' : m.id }
+    } catch (error) {
+      if (error.code === 'CONDITIONS_CHANGED' || error.code === 'BOOK_CHANGED') await refused(error, s)
+      else { s.error = MESSAGES[error.code] ?? error.code; s.commandId = commandId('p03-' + s.op) }
+    } finally { if (hooks.ui.sheet === s) s.busy = false }
   },
   'history-refund-confirm': async s => {
     validateRefund(s)
@@ -268,15 +373,18 @@ export const historyActions = {
     try {
       // A movement paid from an account goes back to that account; a card purchase follows the card's rules (engine).
       const accountId = m.cardId ? undefined : m.money.find(a => a.minor < 0n)?.id
-      await refundMovement(m, { minor: s.minor, reason: s.reason.trim(), accountId }, s.commandId, s.scope)
+      await refundMovement(m, { minor: s.minor, reason: s.reason.trim(), accountId, explicit: s.explicit ?? null, preview: s.preview ?? null }, s.commandId, s.scope)
       invalidateHistory()
       hooks.ui.sheet = { kind: 'history-movement', id: m.id }
-    } catch (error) { await refused(error, s) } finally { if (hooks.ui.sheet === s) s.busy = false }
+    } catch (error) {
+      if (MESSAGES[error.code] && error.code !== 'CONDITIONS_CHANGED') { s.error = MESSAGES[error.code]; s.valid = false; s.commandId = commandId('p03-refund'); if (error.code === 'REFUND_RESIDUALS_CHANGED') { invalidateHistory(); await model(); s.movement = history.model.byId.get(m.id) ?? m; validateRefund(s) } }
+      else await refused(error, s)
+    } finally { if (hooks.ui.sheet === s) s.busy = false }
   },
   'history-reverse': async (s, el) => {
     const h = await current()
     const m = h?.byId.get(el.dataset.id)
-    if (m?.canReverse && !m.closedPeriod) hooks.ui.sheet = { kind: 'history-reverse', id: m.id, movement: m, scope: h.scope, reason: 'Registrato per errore', commandId: commandId('p03-reverse') }
+    if (m?.canReverse) hooks.ui.sheet = { kind: 'history-reverse', id: m.id, movement: m, scope: h.scope, reason: 'Registrato per errore', commandId: commandId('p03-reverse') }
   },
   'history-reverse-confirm': async s => {
     if (!s.reason.trim() || s.busy || s.blocked) return

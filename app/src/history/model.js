@@ -7,17 +7,22 @@
 // reversal the exact opposite of its original. So the month's totals are the ledger's own totals, and a reversed
 // movement and its reversal add up to zero: nothing is counted twice and nothing is hidden.
 
-export const CLOSED_MOVEMENT_MESSAGE = 'Questo movimento appartiene a un periodo chiuso.'
+import { projectMonth } from './projection.js'
+
+// D71 (replaces the temporary M1 guard): a closed-period movement is reversed as a historical adjustment, today.
+export const CLOSED_MOVEMENT_MESSAGE = 'Periodo chiuso: l’annullamento sarà una rettifica storica, registrata oggi e riferita al suo mese, che resta invariato.'
 
 const ECONOMIC = new Set(['income', 'expense'])
 export const KIND_LABEL = {
   expense: 'Spesa', cardPurchase: 'Spesa con carta', income: 'Entrata', transfer: 'Trasferimento', refund: 'Rimborso',
-  reversal: 'Annullamento', cardSettlement: 'Saldo carta', adjustment: 'Correzione del saldo', fee: 'Commissione'
+  reversal: 'Annullamento', cardSettlement: 'Saldo carta', adjustment: 'Correzione del saldo', fee: 'Commissione',
+  reclassification: 'Riclassificazione'
 }
 // The kinds a person filters by (a card purchase is a spending, as the person sees it).
 export const TYPE_OF = { expense: 'expense', cardPurchase: 'expense', fee: 'expense', income: 'income', transfer: 'transfer',
-  cardSettlement: 'transfer', refund: 'refund', reversal: 'reversal', adjustment: 'adjustment' }
-export const TYPE_LABEL = { expense: 'Spese', income: 'Entrate', transfer: 'Trasferimenti', refund: 'Rimborsi', reversal: 'Annullamenti', adjustment: 'Correzioni del saldo' }
+  cardSettlement: 'transfer', refund: 'refund', reversal: 'reversal', adjustment: 'adjustment', reclassification: 'reclassification' }
+export const TYPE_LABEL = { expense: 'Spese', income: 'Entrate', transfer: 'Trasferimenti', refund: 'Rimborsi', reversal: 'Annullamenti',
+  adjustment: 'Correzioni del saldo', reclassification: 'Riclassificazioni' }
 export const STATUS_LABEL = { active: 'Attivo', reversed: 'Annullato', refunded: 'Rimborsato', partial: 'Rimborsato in parte' }
 const SPENDING = new Set(['expense', 'cardPurchase', 'fee'])
 
@@ -26,7 +31,9 @@ const SPENDING = new Set(['expense', 'cardPurchase', 'fee'])
  * @param cardEvents  Map eventId → { cardId, contractId } (claims of type card-event)
  * @param ledger      chart of accounts rows ({ id, class, label, monetary })
  */
-export function buildHistory({ events, cardEvents = new Map(), ledger }) {
+// Phase 03: `historical` Map eventId → { period, originalId } (claims historical-adjustment, D71/D72), `reclassified`
+// Map originalId → { version, effective } (claims reclassification, D72), `records` the C1 metadata rows.
+export function buildHistory({ events, cardEvents = new Map(), ledger, historical = new Map(), reclassified = new Map(), records = [] }) {
   const classOf = new Map(ledger.map(a => [a.id, a.class]))
   const monetary = new Map(ledger.map(a => [a.id, a.monetary === true]))
   const rows = new Map()
@@ -45,16 +52,29 @@ export function buildHistory({ events, cardEvents = new Map(), ledger }) {
       id: event.id, sequence: event.sequence, kind: event.kind, type: TYPE_OF[event.kind] ?? 'adjustment', date: event.date,
       reason: event.reason ?? '', createdAt: event.createdAt ?? null, originalId: event.originalId ?? null,
       effect, moved, categories, money, cardId: cardEvents.get(event.id)?.cardId ?? null,
-      spent, refunded: 0n, refunds: [], reversedBy: null, status: 'active'
+      spent, refunded: 0n, refunds: [], reversedBy: null, status: 'active',
+      historical: historical.get(event.id) ?? null, holdId: cardEvents.get(event.id)?.holdId ?? null
     })
   }
   // Links: refunds and reversals point at their original; the original learns about them (never the other way round).
   for (const row of rows.values()) {
     const original = row.originalId ? rows.get(row.originalId) : null
     if (!original) continue
-    if (row.kind === 'reversal') original.reversedBy = row.id
-    if (row.kind === 'refund') { original.refunds.push(row.id); original.refunded += row.effect }
+    if (row.kind === 'reversal') { original.reversedBy = row.id; row.reclassifies = original.kind === 'reclassification' }
+    if (row.kind === 'refund') original.refunds.push(row.id)
+    if (row.kind === 'reclassification') (original.reclassifications ??= []).push(row.id)
     if (!row.cardId) row.cardId = original.cardId
+  }
+  // D65: a reversed refund no longer counts; the original's net refunded is the sum of its live refunds.
+  for (const row of rows.values()) {
+    row.refunded = row.refunds.reduce((sum, id) => rows.get(id)?.reversedBy ? sum : sum + rows.get(id).effect, 0n)
+    row.liveRefunds = row.refunds.filter(id => !rows.get(id)?.reversedBy)
+    row.effective = reclassified.get(row.id)?.effective.map(p => ({ id: p.categoryId, minor: BigInt(p.minor) })) ?? null
+    row.reclassVersion = reclassified.get(row.id)?.version ?? 0
+    const meta = records.find(r => r.id === 'movement:' + row.id && r.state === 'active')
+    row.note = meta?.value.note ?? ''
+    row.tags = meta?.value.tags ?? []
+    row.metaVersion = records.find(r => r.id === 'movement:' + row.id)?.version ?? 0
   }
   // The amount a filter compares (gate M1): what was transferred for a transfer or a card payment (never its fee alone),
   // the economic effect otherwise, the moved amount for a one-sided correction; a reversal has its original's amount.
@@ -66,7 +86,8 @@ export function buildHistory({ events, cardEvents = new Map(), ledger }) {
   for (const row of rows.values()) {
     row.refundable = row.reversedBy || !SPENDING.has(row.kind) ? 0n : row.spent - row.refunded
     row.status = row.reversedBy ? 'reversed' : row.refunded > 0n && row.refundable === 0n ? 'refunded' : row.refunded > 0n ? 'partial' : 'active'
-    row.canReverse = !row.reversedBy && row.refunds.length === 0 && !['reversal', 'refund', 'adjustment'].includes(row.kind)
+    // D65: a live refund can be reversed; D72: a reclassification too. A movement with live refunds cannot.
+    row.canReverse = !row.reversedBy && row.liveRefunds.length === 0 && !['reversal', 'adjustment'].includes(row.kind)
     row.canRefund = row.refundable > 0n
     row.canRepeat = ['expense', 'cardPurchase', 'income'].includes(row.kind)
   }
@@ -76,18 +97,10 @@ export function buildHistory({ events, cardEvents = new Map(), ledger }) {
 
 // Month summary from the same effects: income = Σ positive income-category effects, expenses = Σ effects on expense
 // categories (refunds and reversals reduce them), net = their difference. Equal to the ledger's month totals.
-export function monthSummary(movements, month, ledger) {
-  const classOf = new Map(ledger.map(a => [a.id, a.class]))
-  let income = 0n, expenses = 0n, count = 0
-  for (const m of movements) {
-    if (!m.date.startsWith(month)) continue
-    count++
-    for (const c of m.categories) {
-      if (classOf.get(c.id) === 'income') income += c.minor
-      else expenses -= c.minor
-    }
-  }
-  return { month, income, expenses, net: income - expenses, count }
+// Phase 03: the shared projection (projection.js) — historical adjustments apart, never ordinary consumption.
+export function monthSummary(movements, month, ledger, view = 'historical') {
+  const classes = new Map(ledger.map(a => [a.id, a.class]))
+  return projectMonth(movements, month, id => classes.get(id), { view })
 }
 
 // ---------- Search and filters (local, combinable) ----------

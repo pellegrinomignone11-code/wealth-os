@@ -1,7 +1,9 @@
 // Phase 03 · M1 — reads what the history needs from the active book, in one read-only transaction, and the operations
 // it offers through the existing engine contracts (money.reverse, money.record refund). No new contract, no new store.
 import * as data from '../app/data.js'
-import { buildHistory, CLOSED_MOVEMENT_MESSAGE } from './model.js'
+import { ENGINE_EXTENSION } from '../app/database.js'
+import { buildHistory } from './model.js'
+import { allocateRefund, explicitRefund, text } from '../../../engine/phase03/allocation.js'
 
 // The result carries its `scope` (book and activation generation). It is returned only if the same scope was active
 // before and after every read, so it never mixes two books; a change during the read is retried with the new book.
@@ -22,14 +24,27 @@ export async function readHistory() {
 }
 async function readBook(activeBookId) {
   if (!activeBookId) return { ...buildHistory({ events: [], ledger: [] }), ledger: [], names: names([], []), today: data.now().date }
-  const [events, claims, ledger, book] = await data.store.port.transaction(['journal', 'claims', 'accounts', 'books'], 'readonly', async tx =>
+  const p03 = ENGINE_EXTENSION !== null
+  const [events, claims, ledger, book, historical, reclassified, records] = await data.store.port.transaction(
+    ['journal', 'claims', 'accounts', 'books', ...(p03 ? ['records'] : [])], 'readonly', async tx =>
     [await tx.list('journal', [activeBookId]), await tx.list('claims', [activeBookId, 'card-event']),
-      await tx.list('accounts', [activeBookId]), await tx.get('books', activeBookId)])
+      await tx.list('accounts', [activeBookId]), await tx.get('books', activeBookId),
+      p03 ? await tx.list('claims', [activeBookId, 'historical-adjustment']) : [],
+      p03 ? await tx.list('claims', [activeBookId, 'reclassification']) : [],
+      p03 ? await tx.list('records', [activeBookId]) : []])
   const view = await data.store.engine.accountsView()
   const cardEvents = new Map(claims.map(c => [c.key, c.value]))
-  const history = buildHistory({ events, cardEvents, ledger })
+  const history = buildHistory({ events, cardEvents, ledger, records,
+    historical: new Map(historical.map(c => [c.key, c.value])), reclassified: new Map(reclassified.map(c => [c.key, c.value])) })
   const lastClosed = book?.meta.closed.at(-1)
-  for (const movement of history.movements) movement.closedPeriod = Boolean(lastClosed && movement.date.slice(0, 7) <= lastClosed)
+  for (const m of history.movements) {
+    m.closedPeriod = Boolean(lastClosed && m.date.slice(0, 7) <= lastClosed)
+    // Phase 03 operations offered on a movement (the engine re-checks every rule: these only avoid dead buttons).
+    const spending = ['expense', 'cardPurchase'].includes(m.kind) && !m.reversedBy
+    m.canSplit = p03 && spending && !m.closedPeriod && m.liveRefunds.length === 0 && !m.holdId && !m.effective
+    m.canReclassify = p03 && spending && m.closedPeriod
+    m.canAnnotate = p03 && !['reversal'].includes(m.kind)
+  }
   return { ...history, ledger, names: names(ledger, view), today: data.now().date }
 }
 
@@ -50,30 +65,72 @@ function names(ledger, view) {
 }
 
 // Annulla: the engine's reversal (money.reverse), dated today, with the person's reason. The original stays.
-// What a refund or a reversal means financially for the person who confirms it (D68): the movement's amounts,
-// accounts and categories, its status, what was refunded and what is still refundable.
+// What an operation means financially for the person who confirms it (D68): the movement's amounts, accounts and
+// categories (effective parts after D72), its status, live refunds and what is still refundable, its historical tag.
 export const conditionsOf = m => JSON.stringify([m.status, m.refundable, m.refunded, m.reversedBy, m.moved, m.effect, m.cardId,
-  m.money, m.categories, m.refunds], (key, value) => typeof value === 'bigint' ? String(value) : value)
+  m.money, m.categories, m.refunds, m.liveRefunds, m.effective, m.historical, m.metaVersion, m.closedPeriod], (key, value) => typeof value === 'bigint' ? String(value) : value)
 // The check run before each write, on the state the write will apply to (data.commit): same conditions, or nothing.
-const unchanged = (movement, { reversal = false } = {}) => async () => {
+const unchanged = movement => async () => {
   const now = (await readHistory()).byId.get(movement.id)
-  // Temporary M1 guard until D71. data.commit couples this read to the dispatch revision via CAS.
-  if (reversal && now?.closedPeriod) throw Object.assign(new Error(CLOSED_MOVEMENT_MESSAGE), { code: 'CLOSED_ORIGINAL' })
   if (!now || conditionsOf(now) !== conditionsOf(movement))
     throw Object.assign(new Error('Le condizioni sono cambiate'), { code: 'CONDITIONS_CHANGED', movement: now ?? null })
 }
-// Both operations are recorded only in the book (scope) where they were prepared, never carried to another book, and
-// only on the conditions the person confirmed.
+const commit = (command, scope, movement) => data.commit(command, scope, unchanged(movement))
+
+// D71: a movement of a closed period is reversed today, as an explicit historical adjustment referring to its period
+// (the period of the event itself; a reclassification's reversal refers to its original and needs no acknowledgement).
+export const adjustmentOf = m => m.closedPeriod && m.kind !== 'reclassification' ? { period: m.date.slice(0, 7) } : null
 export async function reverseMovement(movement, reason, id, scope) {
   const today = data.now().date
-  return data.commit({ id, action: 'money.reverse', originalId: movement.id, date: today, reason }, scope, unchanged(movement, { reversal: true }))
+  const adjustment = adjustmentOf(movement)
+  return commit({ id, action: 'money.reverse', originalId: movement.id, date: today, reason, ...(adjustment ? { adjustment } : {}) }, scope, movement)
 }
 
-// Rimborso: the engine's refund, linked to the original, on the original category (the expense it reduces). The engine
-// enforces the refundable residue (REFUND_EXCEEDS_ORIGINAL) and the destination rules; nothing is decided here.
-export async function refundMovement(movement, { minor, reason, accountId }, id, scope) {
+// C2: what the engine will allocate, computed with its own pure helpers on the parts and residuals shown (D68).
+export function effectiveOf(m) {
+  return m.effective ?? m.categories.filter(c => c.minor < 0n).map(c => ({ id: c.id, minor: -c.minor }))
+}
+export function refundPreview(m, minor, byHistory, explicit = null) {
+  const refunded = new Map()
+  for (const id of m.liveRefunds) for (const c of byHistory.get(id)?.categories ?? []) refunded.set(c.id, (refunded.get(c.id) ?? 0n) + c.minor)
+  const list = effectiveOf(m).map(p => ({ categoryId: p.id, minor: p.minor - (refunded.get(p.id) ?? 0n) }))
+  const total = list.reduce((sum, p) => sum + p.minor, 0n)
+  let parts = []
+  try {
+    parts = (explicit ? explicitRefund(minor, list, explicit) : allocateRefund(minor, list)).filter(p => p.minor > 0n)
+  } catch (error) { return { list, total, parts: [], error: error.code } }
+  return { list, total, parts, confirmed: { version: m.reclassVersion ?? 0, residuals: text(list), parts: text(parts) } }
+}
+// Rimborso. One category and no reclassification: the engine's refund on that category (unchanged M1 path). Several
+// effective parts (C2): proportional by default, explicit as the alternative, bound to the confirmed preview.
+export async function refundMovement(movement, { minor, reason, accountId, explicit = null, preview = null }, id, scope) {
   const today = data.now().date
-  const category = movement.categories.find(c => c.minor < 0n)?.id
-  return data.commit({ id, action: 'money.record', movement: { type: 'refund', date: today, minor: String(minor), originalId: movement.id,
-    categoryId: category, reason, ...(accountId ? { accountId } : {}) } }, scope, unchanged(movement))
+  const parts = effectiveOf(movement)
+  if (ENGINE_EXTENSION !== null && (parts.length > 1 || movement.effective || explicit)) {
+    return commit({ id, action: 'money.record', movement: { type: 'refund', date: today, minor: String(minor), originalId: movement.id, reason,
+      ...(accountId ? { accountId } : {}), ...(explicit ? { allocation: { mode: 'explicit', parts: text(explicit) } } : {}),
+      confirmed: preview.confirmed } }, scope, movement)
+  }
+  return commit({ id, action: 'money.record', movement: { type: 'refund', date: today, minor: String(minor), originalId: movement.id,
+    categoryId: parts[0].id, reason, ...(accountId ? { accountId } : {}) } }, scope, movement)
+}
+// C2 / D70: a different split of the same expense (same total, date and payment), as one typed correction.
+export async function splitMovement(movement, parts, reason, id, scope) {
+  const source = movement.cardId ? { cardId: movement.cardId } : { accountId: movement.money.find(a => a.minor < 0n).id }
+  const total = parts.reduce((sum, p) => sum + p.minor, 0n)
+  return commit({ id, action: 'money.correct', originalId: movement.id, reason, movement: { type: 'expense', date: movement.date,
+    minor: String(total), ...source, ...(parts.length > 1 ? { split: text(parts) } : { categoryId: parts[0].categoryId }) } }, scope, movement)
+}
+// D72: moves between categories of a closed-period expense, bound to the version and availability shown.
+export function availableOf(m, byHistory) {
+  return refundPreview(m, 1n, byHistory).list
+}
+export async function reclassifyMovement(movement, moves, reason, id, scope, available) {
+  return commit({ id, action: 'money.reclassify', originalId: movement.id, reason, moves: moves.map(x => ({ from: x.from, to: x.to, minor: String(x.minor) })),
+    confirmed: { version: movement.reclassVersion ?? 0, available: text(available) } }, scope, movement)
+}
+// C1: note and tags of a movement, versioned (META_VERSION_CONFLICT if changed meanwhile).
+export async function saveMetadata(movement, { note, tags }, id, scope) {
+  return commit({ id, action: 'meta.put', kind: 'movement', key: movement.id, expectedVersion: movement.metaVersion,
+    value: { note, tags, merchantId: null } }, scope, movement)
 }

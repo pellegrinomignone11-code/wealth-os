@@ -261,6 +261,27 @@ export async function monthStatus(month) {
   return { quality: f.income.quality, gap: f.income.gap }
 }
 
+// Phase 03 (D69, D71, D72): the month's figures leave out historical adjustments recorded in it (the shared projection
+// of Movimenti does the same). Foundation builds: unchanged figures (the define folds the branch away).
+async function ordinaryMonth(month) {
+  if (!(typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true)) return month
+  const id = (await store.engine.context()).activeBookId
+  const { income, expenses } = await store.port.transaction(['claims', 'journal', 'accounts'], 'readonly', async tx => {
+    const classes = new Map((await tx.list('accounts', [id])).map(a => [a.id, a.class]))
+    let income = 0n, expenses = 0n
+    for (const claim of await tx.list('claims', [id, 'historical-adjustment'])) {
+      const event = await tx.get('journal', [id, claim.key], 'eventId')
+      if (!event?.date.startsWith(month.month)) continue
+      for (const line of event.postings) {
+        if (classes.get(line.accountId) === 'income') income -= BigInt(line.minor)
+        else if (classes.get(line.accountId) === 'expense') expenses += BigInt(line.minor)
+      }
+    }
+    return { income, expenses }
+  })
+  return { ...month, income: (BigInt(month.income) - income).toString(), expenses: (BigInt(month.expenses) - expenses).toString() }
+}
+
 export async function homeData() {
   await fresh()
   const t = now()
@@ -270,7 +291,7 @@ export async function homeData() {
   const duplicates = probableDuplicates(evidence, unlinkedCard(evidence, shiftDate(t.date, -10)), t.at).filter(d => !store.dismissed.includes(d.holdId))
   // D28 / Codex review of 67418aa: the confirmed figure is the engine's own; the estimate is separate and never replaces it.
   const liquidity = liquidityBreakdown(evidence, duplicates)
-  const month = await monthMetrics(ctx(), t.date.slice(0, 7))
+  const month = await ordinaryMonth(await monthMetrics(ctx(), t.date.slice(0, 7)))
   const open = new Set((await suspenseDifferences(ctx())).map(d => d.reconciliationId))
   const differences = view.reconciliations.filter(r => open.has(r.id))
   const first = series[0].minor, change = BigInt(totals.netWorth) - BigInt(first)

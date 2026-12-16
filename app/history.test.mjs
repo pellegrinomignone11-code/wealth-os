@@ -8,9 +8,11 @@ import { memoryStore } from '../engine/persistence/memory.js'
 import { activeFilterCount, applyFilters, buildHistory, csvText, EMPTY_FILTERS, euroToMinor, filterProblems, groupByDay, monthSummary, toCsv } from './src/history/model.js'
 
 globalThis.__QA_BUILD__ = true
+globalThis.__PHASE03__ = true // as in the Phase 03 build: the engine with the Phase 03 extension (D64, D66)
 const data = await import('./src/app/data.js')
+const { ENGINE_EXTENSION } = await import('./src/app/database.js')
 const { readHistory, refundMovement, reverseMovement } = await import('./src/history/source.js')
-await data.boot(() => {}, { open: async () => memoryStore() })
+await data.boot(() => {}, { open: async () => memoryStore({ extraStores: ENGINE_EXTENSION.stores }) })
 
 test('M1: un movimento per evento, totali del mese uguali al ledger', async () => {
   const h = await readHistory()
@@ -106,7 +108,11 @@ test('M1: CSV dei movimenti con formule neutralizzate', async () => {
   for (const line of lines.slice(1)) assert.match(line.split(';')[6], /^-?\d+,\d{2}$/, 'amounts stay numeric')
 })
 
-test('M1 temporaneo: la chiusura durante la conferma blocca Annulla, ma non il rimborso', async () => {
+// D71 replaces the temporary M1 guard (gate: removed only once the D71 invariants are verified, here and in
+// engine/phase03). A closure landing between the check and the dispatch changes the meaning of «Annulla» (ordinary
+// reversal → historical adjustment): the CAS refuses the dispatch, the retry's check sees it, nothing is written, and a
+// new confirmation records it as a historical adjustment, today, outside the month's ordinary figures.
+test('D71: chiusura durante la conferma — nuova conferma, poi rettifica storica esclusa dai consumi del mese', async () => {
   const { detailView, reverseView } = await import('./src/history/view.js')
   const engine = data.store.engine
   const h = await readHistory()
@@ -116,7 +122,6 @@ test('M1 temporaneo: la chiusura durante la conferma blocca Annulla, ma non il r
   const older = h.movements.find(m => m.kind === 'expense' && m.canReverse && m.date.slice(0, 7) < priorMonth)
   const open = h.movements.find(m => m.kind === 'expense' && m.canReverse && m.date.startsWith(currentMonth))
   assert.ok(pending && older && open, 'fixture: current, cutoff and earlier months')
-  assert.doesNotMatch(detailView(pending, h), /data-action="history-reverse"[^>]*disabled/)
   const dispatch = engine.dispatch.bind(engine)
   let attempts = 0
   let closedRevision
@@ -131,31 +136,39 @@ test('M1 temporaneo: la chiusura durante la conferma blocca Annulla, ma non il r
     return dispatch(command, expected, token)
   }
   try {
-    await assert.rejects(reverseMovement(pending, 'Errore sintetico', 'p03-pending-close', h.scope), {
-      code: 'CLOSED_ORIGINAL', message: 'Questo movimento appartiene a un periodo chiuso.'
-    })
+    await assert.rejects(reverseMovement(pending, 'Errore sintetico', 'p03-pending-close', h.scope), { code: 'CONDITIONS_CHANGED' })
   } finally { engine.dispatch = dispatch }
-  assert.equal(attempts, 1, 'CAS rejects dispatch; the fresh check stops the retry')
+  assert.equal(attempts, 1, 'CAS rejects the dispatch; the fresh check stops the retry')
   assert.equal((await engine.context()).revision, closedRevision, 'only the concurrent close was written')
   const closed = await readHistory()
+  const before = monthSummary(closed.movements, currentMonth, closed.ledger)
   for (const movement of [pending, older]) {
     const row = closed.byId.get(movement.id)
     assert.equal(row.closedPeriod, true)
-    assert.match(detailView(row, closed), /data-action="history-reverse"[^>]*disabled/)
-    assert.match(detailView(row, closed), /Questo movimento appartiene a un periodo chiuso\./)
-    await assert.rejects(reverseMovement(row, 'Errore sintetico', 'p03-closed-' + movement.id, closed.scope), { code: 'CLOSED_ORIGINAL' })
+    assert.doesNotMatch(detailView(row, closed), /data-action="history-reverse"[^>]*disabled/)
+    assert.match(reverseView(row, { reason: 'x' }), /rettifica storica/)
+    await reverseMovement(row, 'Errore sintetico', 'p03-closed-' + movement.id, closed.scope)
   }
-  assert.match(reverseView(closed.byId.get(pending.id), {
-    reason: 'Errore sintetico', blocked: true, conditions: 'Questo movimento appartiene a un periodo chiuso.'
-  }), /data-action="history-reverse-confirm" disabled/)
-  assert.equal((await engine.context()).revision, closedRevision)
-  assert.equal(closed.byId.has('p03-pending-close'), false)
-  const cash = pending.money.find(a => a.minor < 0n)?.id
-  await refundMovement(closed.byId.get(pending.id), { minor: 1n, reason: 'Reso sintetico', accountId: cash }, 'p03-refund-closed', closed.scope)
-  await reverseMovement(closed.byId.get(open.id), 'Errore sintetico', 'p03-reverse-open', closed.scope)
+  const after = await readHistory()
+  const summary = monthSummary(after.movements, currentMonth, after.ledger)
+  assert.equal(summary.expenses, before.expenses, 'historical adjustments are not ordinary consumption of the month')
+  assert.equal(summary.historical.count, 2)
+  assert.equal(summary.historical.expenses, -(-pending.effect - older.effect) * 1n, 'reported apart, with their effect')
+  assert.deepEqual(summary.historical.periods, [...new Set([older.date.slice(0, 7), priorMonth])].sort())
+  assert.equal(after.byId.get('p03-closed-' + pending.id).historical.period, priorMonth)
+  // Home's month figures follow the same projection (ordinary consumption only).
+  const home = await data.homeData()
+  assert.equal(BigInt(home.month.expenses), summary.expenses)
+  // A refund of a closed-period purchase is a new fact of its own month; an open-period reversal stays ordinary.
+  const cash = open.money.find(a => a.minor < 0n)?.id
+  const target = after.movements.find(m => m.kind === 'expense' && m.canRefund && m.closedPeriod && m.categories.length === 1)
+  await refundMovement(target, { minor: 1n, reason: 'Reso sintetico', accountId: target.money.find(a => a.minor < 0n)?.id }, 'p03-refund-closed', after.scope)
+  await reverseMovement(after.byId.get(open.id), 'Errore sintetico', 'p03-reverse-open', after.scope)
   const final = await readHistory()
-  assert.equal(final.byId.get('p03-refund-closed').kind, 'refund')
-  assert.equal(final.byId.get('p03-reverse-open').kind, 'reversal')
+  assert.equal(final.byId.get('p03-refund-closed').historical, null)
+  assert.equal(final.byId.get('p03-reverse-open').historical, null)
+  void cash
+  await data.store.engine.verify()
 })
 
 // Gate M1 — the independent probe Probe-M1-Retry.mjs (Codex), made a permanent regression: a refund whose outcome is
@@ -216,4 +229,37 @@ test('Gate M1: CSV — prefissi formula anche dopo spazi e caratteri di controll
   assert.ok(body.includes(`"'\u0007+1; ""q"""`), 'control, delimiter and quotes')
   assert.ok(body.includes('"riga\nnuova"'), 'multi-line cell quoted')
   for (const line of body.trim().split('\r\n').slice(1)) assert.match(line.match(/;(-?\d+,\d{2});/)?.[1] ?? '', /^-?\d+,\d{2}$/, 'amounts stay numeric')
+})
+
+// D72 through the Movimenti modules: Riclassifica on a closed-period expense, as the sheet sends it; the closed
+// statement keeps its figures, the updated analysis moves the categories, Home and the month totals do not change.
+test('D72: Riclassifica da Movimenti — rendiconto chiuso invariato, analisi aggiornata, totali neutri, conferma vincolata', async () => {
+  const { editView, detailView } = await import('./src/history/view.js')
+  const { availableOf, reclassifyMovement } = await import('./src/history/source.js')
+  const h = await readHistory()
+  const target = h.movements.find(m => m.canReclassify && m.categories.length === 1 && -m.effect >= 300n)
+  assert.ok(target, 'fixture: a closed-period expense')
+  const month = target.date.slice(0, 7)
+  const before = monthSummary(h.movements, month, h.ledger)
+  const available = availableOf(target, h.byId).filter(a => a.minor > 0n)
+  const other = data.choices().expenseCategories.find(id => id !== available[0].categoryId)
+  assert.match(editView(target, { op: 'reclassify', available, categories: [other], reason: '', text: '', from: null, to: null, valid: false }, h), /Riclassifica/)
+  await reclassifyMovement(target, [{ from: available[0].categoryId, to: other, minor: 200n }], 'Categoria corretta', 'p03-reclass-1', h.scope, available)
+  const after = await readHistory()
+  const row = after.byId.get(target.id)
+  assert.deepEqual(row.effective.map(p => [p.id, p.minor]), [[available[0].categoryId, available[0].minor + (BigInt(-target.effect) - available[0].minor) - 200n], [other, 200n]].map(([id, m]) => [id, m]))
+  const historical = monthSummary(after.movements, month, after.ledger)
+  const updated = monthSummary(after.movements, month, after.ledger, 'updated')
+  assert.equal(historical.expenses, before.expenses, 'the closed statement is unchanged')
+  assert.equal(updated.expenses, before.expenses, 'totals neutral in the updated analysis too')
+  assert.equal(updated.byCategory.get(other) - (historical.byCategory.get(other) ?? 0n), 200n, 'the updated analysis moves the category')
+  const today = monthSummary(after.movements, after.today.slice(0, 7), after.ledger)
+  assert.equal(today.historical.count >= 1, true, 'recorded today, reported apart')
+  assert.match(detailView(row, after), /Ripartizione aggiornata/)
+  // A stale confirmation (the version moved): refused, nothing written.
+  const revision = (await data.store.engine.context()).revision
+  await assert.rejects(reclassifyMovement(target, [{ from: available[0].categoryId, to: other, minor: 100n }], 'Di nuovo', 'p03-reclass-2', h.scope, available),
+    { code: 'CONDITIONS_CHANGED' })
+  assert.equal((await data.store.engine.context()).revision, revision)
+  await data.store.engine.verify()
 })
