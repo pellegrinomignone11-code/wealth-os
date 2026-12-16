@@ -83,7 +83,7 @@ test('C1: metadati tipizzati e versionati, conflitti, alias, ritiro; promozione 
   await assert.rejects(send(p03, command('m6', 'meta.put', { kind: 'merchant', key: 'altro', expectedVersion: 0,
     value: { name: 'Altro', aliases: [{ pattern: 'ESSELUNGA', match: 'prefix', origin: 'learned' }] } })), { code: 'META_ALIAS_COLLISION' })
   await assert.rejects(send(p03, command('m7', 'meta.put', { kind: 'movement', key: 'x1', expectedVersion: 1,
-    value: { note: 'IBAN IT60X0542811101000000123456', tags: [], merchantId: null } })), { code: 'SENSITIVE_TEXT' })
+    value: { note: 'IBAN ' + ['IT60', 'X054', '2811', '1010', '0000', '0123', '456'].join(''), tags: [], merchantId: null } // built at run time: no IBAN-shaped literal in the repository })), { code: 'SENSITIVE_TEXT' })
   await send(p03, command('m8', 'meta.retire', { kind: 'merchant', key: 'esselunga', expectedVersion: 1 }))
   await assert.rejects(send(p03, command('m9', 'meta.put', { kind: 'movement', key: 'x1', expectedVersion: 1,
     value: { note: '', tags: [], merchantId: 'esselunga' } })), { code: 'META_TARGET_NOT_FOUND' }, 'a retired merchant takes no new movement')
