@@ -316,6 +316,9 @@ async function correct(meta, command, clock, reader, live) {
   const id = identifier(command.id)
   const event = await original(reader, command.originalId, ['expense', 'cardPurchase'], 'SPLIT_CORRECTION_INVALID')
   const reason = safeText(command.reason, true)
+  // D70: a closed original is never substituted (the nucleus refuses it too); D26 paths: D71/D72 or a reopening.
+  const last = meta.closed.at(-1)
+  requireThat(!last || event.date.slice(0, 7) > last, 'CLOSED_ORIGINAL')
   const state = await stateOf(reader, event)
   requireThat(canonical(text(state.parts)) === canonical(text(state.base)), 'ORIGINAL_HAS_RECLASSIFICATIONS')
   const link = await reader.getClaim('card-event', event.id)
