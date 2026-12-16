@@ -3,6 +3,7 @@
 import * as data from '../app/data.js'
 import { applyFilters, EMPTY_FILTERS, euroToMinor, filterProblems, monthSummary, PROBLEM_TEXT, toCsv } from './model.js'
 import { availableOf, effectiveOf, readHistory, reclassifyMovement, refundMovement, refundPreview, reverseMovement, saveMetadata, splitMovement } from './source.js'
+import { bulkView, planBulk, previewBulk, applyBulk } from './bulk.js'
 import { detailView, editView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
 import { plain } from '../ui/components.js'
 const amountText = minor => `${minor / 100n},${String(minor % 100n).padStart(2, '0')}`
@@ -40,6 +41,7 @@ export function installHistory(h) {
     if (s?.kind === 'history-refund' && field === 'history-refund-reason') { s.reason = value; validateRefund(s); syncRefund(s); return }
     if (s?.kind === 'history-refund' && field === 'history-refund-part') { s.explicitText[event.target.dataset.id] = value; validateRefund(s); syncRefund(s); return }
     if (s?.kind === 'history-edit') { editInput(s, field, value, event.target.dataset.id); syncEdit(s); return }
+    if (s?.kind === 'history-bulk' && field === 'history-bulk-tag') { s.tag = value; s.plan = null; s.ready = false; const b = h.app.querySelector('[data-action="history-bulk-apply"]'); if (b) b.disabled = true; return }
     if (s?.kind === 'history-reverse' && field === 'history-reverse-reason') {
       s.reason = value; const button = h.app.querySelector('[data-action="history-reverse-confirm"]'); if (button) button.disabled = !value.trim() || s.busy || s.blocked; return
     }
@@ -176,6 +178,7 @@ export async function drawHistorySheet(s) {
     return reverseView(m, s)
   }
   if (s.kind === 'history-edit') return editView(m, s, h)
+  if (s.kind === 'history-bulk') return bulkView(s, h.names, [...data.choices().expenseCategories])
   if (s.kind === 'history-filters') {
     const categories = [...data.choices().expenseCategories, ...data.choices().incomeCategories]
     return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories, s.dateText, problemsOf(s))
@@ -264,7 +267,34 @@ const csvDownload = (movements, h) => {
 }
 const commandId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
+const say = error => error?.code ?? 'Operazione non completata'
+const BULK_MESSAGES = { STALE_CONTEXT: 'Qualcosa è cambiato dopo l’anteprima: nulla è stato registrato. Rifai l’anteprima.', INVALID_PLAN: 'Selezione troppo ampia o non valida.',
+  CATEGORY_ARCHIVED: 'La categoria è archiviata.', BOOK_CHANGED: 'Il libro attivo è cambiato: nulla è stato registrato.' }
 export const historyActions = {
+  // P03-T4: multiple operations on the selection, with a preview and one atomic plan.
+  'history-bulk': () => { if (history.selection?.size) hooks.ui.sheet = { kind: 'history-bulk', op: 'category', categoryId: null, tag: '', size: history.selection.size, plan: null, ready: false } },
+  'history-bulk-close': () => { hooks.ui.sheet = null },
+  'history-bulk-op': (s, el) => { Object.assign(s, { op: el.dataset.id, plan: null, ready: false, error: null }) },
+  'history-bulk-cat': (s, el) => { Object.assign(s, { categoryId: el.dataset.id, plan: null, ready: false, error: null }) },
+  'history-bulk-preview': async s => {
+    const h = await current()
+    if (!h) return
+    const list = h.movements.filter(m => history.selection.has(m.id))
+    s.plan = planBulk(s.op, list, h, { categoryId: s.categoryId, tag: s.tag })
+    s.error = null; s.ready = false; s.preview = null
+    if (!s.plan.steps.length || s.plan.tooMany) return
+    try { s.preview = await previewBulk(s.plan.steps, h.scope); s.scope = h.scope; s.ready = true }
+    catch (error) { s.error = BULK_MESSAGES[error.code] ?? `Anteprima non valida (${error.code ?? 'errore'}): nulla verrà registrato.` }
+  },
+  'history-bulk-apply': async s => {
+    if (!s.ready || s.busy) return
+    s.busy = true
+    try {
+      await applyBulk(s.preview, s.scope)
+      invalidateHistory(); hooks.ui.sheet = null; history.selection = null
+      history.notice = s.plan.steps.length === 1 ? 'Modifica applicata a 1 movimento.' : `Modifica applicata a ${s.plan.steps.length} movimenti in un’unica operazione.`
+    } catch (error) { s.error = BULK_MESSAGES[error.code] ?? say(error); s.ready = false } finally { s.busy = false }
+  },
   movements: () => { Object.assign(history, fresh()); hooks.ui.tab = 'movements'; hooks.ui.sheet = null; requestAnimationFrame(() => scrollTo(0, 0)) },
   'history-back': () => { Object.assign(history, fresh()); hooks.ui.tab = 'home' },
   'history-open': (s, el) => {

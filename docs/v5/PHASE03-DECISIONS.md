@@ -85,16 +85,20 @@ Stato delle funzioni precedenti (aggiornato con M3/M4):
 | Split, rimborsi per categoria, storno del rimborso (C2, D65) | Completa nell'app |
 | Rettifica D71 e riclassificazione D72 | Complete |
 | Modifica tracciata (storno più sostituzione, D70) | Completa |
-| Gestione esercenti | Solo motore · attività P03-T1 |
-| Categorie personalizzate | Non disponibile · attività P03-T2 |
-| Archiviazione delle categorie | Solo motore · attività P03-T3 |
-| Ricategorizzazione multipla dei movimenti registrati | Non disponibile · attività P03-T4 |
+| Gestione esercenti e regole | Completa nell'app (P03-T1, Altro → Esercenti e regole) |
+| Categorie personalizzate | Completa nell'app (P03-T2, Altro → Categorie) |
+| Archiviazione delle categorie | Completa (P03-T3, `CATEGORY_ARCHIVED` nel motore) |
+| Ricategorizzazione multipla e tag multipli | Completa (P03-T4, Movimenti → Seleziona → Modifica, piano D36 fino a 16) |
 
-Le attività P03-T1–T4 vanno completate prima della chiusura di Phase 03. Dettagli in `P03-M3-M4.md` § 5.
+Le attività P03-T1–T4 sono completate nel candidato finale di Phase 03 (`PHASE03-FINAL.md`, `P03-M5.md`).
 
 ## Stato di M3 · Financial Radar e M4 · Smart Import
 
 Implementati nel candidato integrato (capacità `m3-radar` e `c3-import`), solo nella build Phase 03 QA. Contratti, matrice dei requisiti, test, benchmark e finding: `P03-M3-M4.md`. Non certificati: attendono il gate indipendente.
+
+## Stato di M5 · Spending Intelligence e chiusura di Phase 03
+
+Candidato unico di Phase 03 (mandato «Final Feature Completion», 16/12/2026): M5, P03-T1–T4, F-2 (registrazione anticipata solo per pagamenti avvenuti, con data esplicita), giroconti importati senza doppio conteggio, Signature Editorial sulle schermate secondarie. Capacità nuova: `m5-intelligence`. Contratti: `P03-M5.md`; consegna: `PHASE03-FINAL.md`. Non certificato.
 
 ## Direttiva — Signature Editorial (Product Owner, 16/12/2026)
 

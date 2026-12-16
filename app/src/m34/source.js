@@ -125,6 +125,7 @@ export function importCommand(id, file, target, rows, { label, profileId = null 
     const reason = (r.merchant || r.description).slice(0, 120) || 'Importato'
     const pay = target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }
     let movement
+    if (r.status === 'transfer' && r.transferTo) base.replaces = r.transferFrom
     if (r.status === 'transfer' && r.transferTo) movement = r.minor < 0n ? { type: 'transfer', date: r.date, minor: String(-r.minor), accountId: target.accountId, to: r.transferTo, reason }
       : { type: 'transfer', date: r.date, minor: String(r.minor), accountId: r.transferTo, to: target.accountId, reason }
     else movement = r.minor < 0n ? { type: 'expense', date: r.date, minor: String(-r.minor), ...pay, categoryId: r.categoryId, reason }

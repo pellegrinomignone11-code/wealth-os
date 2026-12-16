@@ -240,3 +240,26 @@ test('M3/M4 · generativo (seed 11, 29, 47): invarianti di calendario, conferme,
     assert.ok(BigInt((await e.query()).totals.expenses) >= BigInt(start.totals.expenses))
   }
 })
+
+test('M4 · giroconto importato che sostituisce il movimento già registrato sull’altro conto: nessun doppio conteggio, annullamento che lo ripristina', async () => {
+  const { e, port } = await book()
+  await send(e, command('in1', 'money.record', { movement: { type: 'income', date: '2026-07-05', minor: '20000', accountId: 'saving', categoryId: 'salary', reason: 'Accredito da conto' } }))
+  const before = canonical((await e.query()).totals)
+  const row = { ref: 0, op: 'create', replaces: 'in1', source: { key: 'id:' + 'c'.repeat(40) },
+    movement: { type: 'transfer', date: '2026-07-05', minor: '20000', accountId: 'bank', to: 'saving', reason: 'Giroconto' } }
+  const batch = id => command(id, 'import.batch', { batch: { target: { accountId: 'bank' }, profileId: null, label: 'Giroconto', namespace: 'csv', counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } }, rows: [row] })
+  await assert.rejects(send(e, command('bad', 'import.batch', { batch: { target: { accountId: 'bank' }, profileId: null, label: 'x', namespace: 'csv', counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } },
+    rows: [{ ...row, movement: { ...row.movement, minor: '19999' } }] })), { code: 'IMPORT_TRANSFER_MIRROR_INVALID' })
+  await send(e, batch('tr1'))
+  const after = (await e.query()).totals
+  const t0 = JSON.parse(before)
+  // The bank's 200 € went to saving: the income recorded on saving was that same money. After the batch the money is
+  // counted once (net worth = the 5.000 € the book really holds), and the false income is gone.
+  assert.equal(after.netWorth, String(BigInt(t0.netWorth) - 20000n)); assert.equal(after.cash, '500000')
+  assert.equal(BigInt(after.income ?? '0'), BigInt(t0.income ?? '0') - 20000n)
+  assert.equal((await claim(port, 'reversal', 'in1')) !== undefined, true)
+  await e.verify()
+  await send(e, command('undo-tr', 'import.undo', { batchId: 'tr1', reason: 'Prova' }))
+  assert.equal(canonical((await e.query()).totals), before, 'undo restores the replaced movement exactly')
+  await e.verify()
+})

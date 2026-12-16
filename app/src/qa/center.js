@@ -33,8 +33,18 @@ const NODE_SUITES = [
   ['N-HARD', 'Hardening del motore', 'engine/accounts/hardening.test.js', full, () => import('../../../engine/accounts/hardening.test.js')],
   ['N-BASE', 'Backup, restore, carte e verifiche (baseline)', 'engine/integration/baseline-engine.test.js', full, () => import('../../../engine/integration/baseline-engine.test.js')],
   ['N-CORE', 'Motore V5 core', 'engine/qa/core.test.js', full, () => import('../../../engine/qa/core.test.js')],
-  ['N-ADV', 'Avversariale', 'engine/qa/adversarial.test.js', stress, () => import('../../../engine/qa/adversarial.test.js')]
+  ['N-ADV', 'Avversariale', 'engine/qa/adversarial.test.js', stress, () => import('../../../engine/qa/adversarial.test.js')],
+  // Phase 03 build only: M1/M2 contracts, M3 Radar and M4 Import (C3 1.000 rows), M5 Spending Intelligence and catalog.
+  ...(__PHASE03__ ? [
+    ['N-P03', 'Phase 03 · C1, C2, D65–D72, compatibilità', 'engine/phase03/phase03.test.js', full, () => import('../../../engine/phase03/phase03.test.js')],
+    ['N-M34', 'Phase 03 · M3 Financial Radar e M4 Smart Import', 'engine/phase03/radar-import.test.js', full, () => import('../../../engine/phase03/radar-import.test.js')],
+    ['N-M5', 'Phase 03 · M5 Spending Intelligence, categorie, F-2', 'engine/phase03/insights.test.js', full, () => import('../../../engine/phase03/insights.test.js')]
+  ] : [])
 ]
+if (__PHASE03__) globalThis.__wealthQaPhase03Open = async name => {
+  const [{ openPhase03IndexedDB }, { PHASE03 }] = await Promise.all([import('../../../engine/persistence/indexed-db.js'), import('../../../engine/phase03/index.js')])
+  return openPhase03IndexedDB({ name }, PHASE03)
+}
 const collected = new Map()
 async function collect(id, loaders) {
   if (collected.has(id)) return collected.get(id)

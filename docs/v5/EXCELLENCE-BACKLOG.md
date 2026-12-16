@@ -37,6 +37,9 @@ Corretto subito, secondo il principio 3: il controllo D68 rileggeva l'intero lib
 | EB-09 | **Risolto** (Phase 03, M4) | La classificazione dell'importazione confrontava ogni riga con l'intera cronologia | 1.000 righe: 8,8 s a 10.000 e 48 s a 50.000 movimenti, anteprima inutilizzabile | `p03-m3m4-bench.json` | Indice per giorno, ±3 giorni attorno alla riga: 0,24 s e 1,85 s (caso peggiore denso) | — |
 | EB-10 | Aperto · media | L'import C3 scrive 1.000 righe in una transazione (≈ 4.000 scritture) | 1,97 s in Chromium headless; tempo su iPhone non misurato | `p03-m3m4-bench.json` | Misura su iPhone; se oltre la soglia D15, staging a tranche con candidato inattivo fino all'attivazione atomica | Certificazione fisica; decisione PO se serve staging |
 | EB-11 | Aperto · bassa | Suggerimenti del Radar e classificazione dell'import leggono la cronologia completa (stessa causa di EB-02) | 0,4 s a 10.000, 2,3 s a 50.000, solo su richiesta esplicita | § 1 | Lettura per finestra di date (EB-02) | EB-02 |
+| EB-12 | **Risolto** (Phase 03, M5) | La revisione mensile cercava le anomalie su tutto lo storico, confrontando ogni acquisto con tutti gli altri | 35 s a 50.000 movimenti: schermata inutilizzabile | `p03-m5-bench.json` | Candidati limitati al mese della revisione; storico per gruppo di categorie indicizzato per data: 0,29 s a 50.000 | — |
+| EB-13 | Aperto · bassa | Anomalie a 50.000 movimenti: 0,32 s (pagamento insolito: percentile ricalcolato per ogni primo esercente) | Solo alla prima apertura di Analisi dopo una scrittura (risultato memorizzato per revisione) | `p03-m5-bench.json` | Percentile incrementale (albero ordinato) | — |
+| EB-14 | Aperto · media | Analisi legge l'intera cronologia alla prima apertura dopo ogni scrittura (stessa causa di EB-02) | 0,4 s a 10.000, circa 2,3 s a 50.000 (misura M1); i calcoli successivi sono memorizzati | EB-02 | Lettura incrementale per revisione (solo gli eventi nuovi) | EB-02 |
 
 ## 3. Regole del registro
 

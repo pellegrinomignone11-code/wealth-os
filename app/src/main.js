@@ -10,14 +10,17 @@ import { escape, ICON_LARGE } from './ui/components.js'
 import { glyph } from './ui/glyphs.js'
 import { accountsIdle, mountAccounts } from './accounts/conti.js'
 import { drawHistory, drawHistorySheet, historyActions, historyIdle, installHistory, invalidateHistory } from './history/controller.js'
-import { drawImport, drawM34Sheet, drawRadar, installM34, m34Actions, m34Idle, homeRadar } from './m34/controller.js'
+import { drawImport, drawRadar, installM34, m34Actions, m34Idle, m34Reset, homeRadar } from './m34/controller.js'
+import { drawAnalysis, drawCatalog, homeAnalysis, installM5, invalidateM5, m5Actions, m5Idle, m5Reset } from './m5/controller.js'
+// Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
+const P03_TABS = ['movements', 'radar', 'import', 'analysis', 'catalog']
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
 // F002-3 / F004-1: the QA package's update script applies a new build only when nothing is in progress: no sheet of the
 // app open (Quick Entry, its confirmation, a Home sheet) and nothing in progress in Conti e Carte (form being filled,
 // confirmation, restore). Both announce wealth:idle when they become idle again.
-globalThis.wealthIdle = () => !ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle()))
+globalThis.wealthIdle = () => !ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle() && m5Idle()))
 // Methods and categories come from the book (UF2): the cards and accounts of Conti e Carte, the ledger's categories.
 // Income: only accounts can receive it (no cards); its own categories.
 const book = () => data.choices()
@@ -58,7 +61,7 @@ let renders = 0
 async function render() {
   try { await draw() }
   catch (error) {
-    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : ['movements', 'radar', 'import'].includes(ui.tab) ? 'home' : ui.tab)
+    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : (__PHASE03__ && P03_TABS.includes(ui.tab)) ? 'home' : ui.tab)
     console.error(error)
   }
 }
@@ -76,7 +79,6 @@ async function draw() {
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
   // Phase 03 (M1 Smart Transaction History): its own sheets, in Phase 03 builds only.
   if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = view; return }
-  if (__PHASE03__ && s?.kind?.startsWith('radar-')) { const view = await drawM34Sheet(s); if (id === renders) app.innerHTML = view; return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   await data.fresh()
@@ -100,14 +102,15 @@ async function draw() {
     dispatchEvent(new Event('wealth:idle'))
     return
   }
-  if (__PHASE03__ && ['movements', 'radar', 'import'].includes(ui.tab)) {
-    const view = ui.tab === 'movements' ? await drawHistory() : ui.tab === 'radar' ? await drawRadar() : await drawImport()
+  if (__PHASE03__ && P03_TABS.includes(ui.tab)) {
+    const view = ui.tab === 'movements' ? await drawHistory() : ui.tab === 'radar' ? await drawRadar() : ui.tab === 'import' ? await drawImport()
+      : ui.tab === 'analysis' ? await drawAnalysis() : await drawCatalog()
     if (id !== renders) return
     app.innerHTML = view + nav('home')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
-  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? await homeRadar() : null })
+  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (await homeRadar()) + homeAnalysis() : null })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
   app.innerHTML = view + nav(ui.tab)
@@ -184,7 +187,8 @@ app.addEventListener('click', async event => {
     if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; await render(); return }
     const action = actions[el.dataset.action]
     if (!action) return
-    if (__PHASE03__ && !el.dataset.action.startsWith('history-') && !el.dataset.action.startsWith('radar-') && !el.dataset.action.startsWith('import') && el.dataset.action !== 'movements') invalidateHistory() // a write elsewhere: reread
+    if (__PHASE03__ && !el.dataset.action.startsWith('history-') && !el.dataset.action.startsWith('radar-') && !el.dataset.action.startsWith('import') && el.dataset.action !== 'movements' &&
+      !/^(m34|m5|cat|mer|rule|analysis|catalog)/.test(el.dataset.action)) invalidateHistory() // a write elsewhere: reread
     await action(s, el)
     await render()
   } catch (error) {
@@ -222,8 +226,13 @@ const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 1
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
 // Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
-data.subscribe(() => { if (__PHASE03__) invalidateHistory(); if (!ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle()))) void render() })
-if (__PHASE03__) { Object.assign(actions, historyActions, m34Actions); installHistory({ app, ui, render, openQuick, apply, methodsFor }); installM34({ app, ui, render }) }
+data.subscribe(() => { if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (!ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle() && m5Idle()))) void render() })
+if (__PHASE03__) {
+  Object.assign(actions, historyActions, m34Actions, m5Actions)
+  installHistory({ app, ui, render, openQuick, apply, methodsFor }); installM34({ app, ui, render }); installM5({ app, ui, render })
+  // A tab change from the navigation leaves the Phase 03 pages: their stacks start again next time.
+  app.addEventListener('click', event => { if (event.target.closest?.('[data-tab]')) { m34Reset(); m5Reset() } }, true)
+}
 
 app.innerHTML = bootScreen()
 data.boot(progress, {

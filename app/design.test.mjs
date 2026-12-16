@@ -139,6 +139,24 @@ const P03_SCREENS = [
   ['Movimento · rimborso', async ({ page }) => { await page.click('[data-action=movements]'); await page.locator('.history-row', { hasText: 'Q8' }).first().click(); await page.click('[data-action=history-refund]'); await page.locator('[data-field=history-refund-amount]').fill('999') }],
   ['Movimento · annulla', async ({ page }) => { await page.click('[data-action=movements]'); await page.locator('.history-row', { hasText: 'Esselunga' }).first().click(); await page.click('[data-action=history-reverse]') }],
   ['Movimenti · selezione', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=history-select]'); await page.locator('.history-row').first().click() }],
+  // Final Phase 03 (Signature Editorial, Design System § 13): Radar, Import, Analisi, catalog, multiple operations.
+  ...[['Radar', []], ['Radar · calendario', ['[data-action=m34-go][data-id=calendar]']], ['Radar · abbonamenti', ['[data-action=m34-go][data-id=subscriptions]']],
+    ['Radar · ricorrenze', ['[data-action=m34-go][data-id=recurrences]']], ['Radar · nuova ricorrenza', ['[data-action=m34-go][data-id=recurrences]', '[data-action=m34-new]']],
+    ['Radar · suggerimenti', ['[data-action=m34-go][data-id=suggestions]', '[data-action=radar-analyze]']],
+    ['Radar · suggerimento', ['[data-action=m34-go][data-id=suggestions]', '[data-action=radar-analyze]', '.ed-row[data-action=m34-open]']],
+    ['Radar · promemoria', ['[data-action=m34-go][data-id=reminders]']], ['Radar · scadenza carta', ['[data-action=radar-horizon][data-id="90"]']]]
+    .map(([name, steps]) => [name, async ({ page }) => { await page.click('[data-action=radar]'); await page.waitForSelector('.radar'); for (const step of steps) { await page.click(step); await page.waitForTimeout(400) } }]),
+  ['Import · file', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=import]'); await page.waitForSelector('.import') }],
+  ['Import · storico', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=import]'); await page.click('[data-action=m34-go][data-id=imports]') }],
+  ...[['Analisi', []], ...['review', 'trends', 'anomalies', 'merchants', 'patterns', 'structure', 'lifestyle', 'opportunities', 'projection'].map(id => ['Analisi · ' + id, [`[data-action=m5-go][data-id=${id}]`]]),
+    ['Analisi · categoria', ['.ed-bar']], ['Analisi · intervallo', ['[data-action=m5-kind][data-id=custom]']], ['Analisi · classifica', ['.ed-bar', '.ed-row[data-action=m5-classify]']]]
+    .map(([name, steps]) => [name, async ({ page }) => { await page.click('[data-action=analysis]'); await page.waitForSelector('.analysis'); for (const step of steps) { await page.locator(step).first().click(); await page.waitForTimeout(400) } }]),
+  ...[['Categorie', 'categories', []], ['Categoria · nuova', 'categories', ['[data-action=cat-new]']], ['Categoria · modifica', 'categories', ['.ed-row[data-action=cat-open]']],
+    ['Esercenti e regole', 'merchants', []], ['Esercente · nuovo', 'merchants', ['[data-action=mer-new]']], ['Regole', 'merchants', ['[data-action=mer-tab][data-id=rules]']],
+    ['Regola · nuova', 'merchants', ['[data-action=mer-tab][data-id=rules]', '[data-action=rule-new]']]]
+    .map(([name, root, steps]) => [name, async ({ page, tab }) => { await tab('more'); await page.click(`[data-action=catalog][data-id=${root}]`); await page.waitForSelector('.catalog'); for (const step of steps) { await page.locator(step).first().click(); await page.waitForTimeout(400) } }]),
+  ['Movimenti · operazioni multiple', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=history-select]'); await page.locator('.history-row').first().click()
+    await page.click('[data-action=history-bulk]'); await page.locator('[data-action=history-bulk-cat]').nth(1).click(); await page.waitForTimeout(200); await page.click('[data-action=history-bulk-preview]'); await page.waitForTimeout(400) }],
 ]
 
 // The approved screens (Home, Quick Entry, Conti) are audited too, as the reference the others must match; the few

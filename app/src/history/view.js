@@ -48,10 +48,10 @@ export function movementsView(h, st) {
         <h2>${escape(monthLabel(s.month))}</h2>
         <button class="icon-button" data-action="history-month" data-id="1" aria-label="Mese successivo" ${st.month >= h.today.slice(0, 7) ? 'disabled' : ''}>${glyph('chevron', ICON)}</button>
       </div>
-      <div class="history-figures">
-        <div><p class="label">Entrate</p><p class="value">${money(s.income)}</p></div>
-        <div><p class="label">Uscite</p><p class="value">${money(s.expenses)}</p></div>
-        <div><p class="label">Flusso netto</p><p class="value">${money(s.net, { sign: true })}</p></div>
+      <p class="label">Uscite</p><p class="ed-figure history-dominant">${money(s.expenses)}</p>
+      <div class="history-figures ed-pair">
+        <div><p class="label">Entrate</p><p class="ed-value value">${money(s.income)}</p></div>
+        <div><p class="label">Flusso netto</p><p class="ed-value value">${money(s.net, { sign: true })}</p></div>
       </div>
       <p class="caption">${s.count + s.historical.count} movimenti · ${st.month === h.today.slice(0, 7) ? 'mese in corso, cifre fino a oggi' : 'mese concluso'}${st.status?.quality === 'incomplete' ? '' : ' · cifre registrate'}</p>
       ${st.status?.quality === 'incomplete' ? `<p class="flag history-quality">Incompleto · ${plain(st.status.gap)} di differenze da classificare</p>` : ''}
@@ -63,6 +63,7 @@ export function movementsView(h, st) {
   </main>
   ${st.selection ? `<div class="history-bar" role="region" aria-label="Selezione">
     <span>${st.selection.size === 1 ? '1 selezionato' : `${st.selection.size} selezionati`}</span>
+    ${typeof __PHASE03__ !== 'undefined' && __PHASE03__ ? `<button class="secondary history-bar-edit" data-action="history-bulk" ${st.selection.size ? '' : 'disabled'}>Modifica</button>` : ''}
     <button class="primary" data-action="history-export-selected" ${st.selection.size ? '' : 'disabled'}>Esporta CSV</button></div>` : ''}`
 }
 
@@ -238,13 +239,13 @@ export function filtersView(h, draft, resultCount, categoryIds, dateText = { fro
 // Styles of the history only (Phase 03 builds), on the app's tokens.
 export const HISTORY_CSS = `
 .history .sheet-head { margin: 0 calc(-1 * var(--s3)); }
-.history-month { margin-top: var(--s4); padding: var(--s5) var(--s4); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.history-month { margin-top: var(--s4); }
+.history-month .ed-pair { margin-top: var(--s4); margin-bottom: var(--s3); }
 .history-month-nav { display: grid; grid-template-columns: var(--target) 1fr var(--target); align-items: center; margin: calc(-1 * var(--s3)) calc(-1 * var(--s3)) var(--s3); }
-.history-month-nav h2 { text-align: center; font-size: var(--t-heading); font-weight: 400; color: var(--ivory); }
+.history-month-nav h2 { text-align: center; font-size: 22px; font-weight: 300; color: var(--ivory); }
 .glyph.flip { transform: scaleX(-1); }
 .history-month-nav button:disabled { opacity: .3; }
-.history-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); margin-bottom: var(--s3); }
-.history-figures .value { font-size: 19px; font-weight: 200; color: var(--money); white-space: nowrap; }
+.history-figures .value { font-size: 24px; font-weight: 200; color: var(--money); white-space: nowrap; }
 .history-figures .value .money { font-size: inherit; }
 .history-search { display: flex; align-items: center; gap: var(--s3); min-height: 48px; margin-top: var(--s4); padding: 0 var(--s4); border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--surface); }
 .history-search:focus-within { border-color: var(--gold-line); }
@@ -263,7 +264,8 @@ export const HISTORY_CSS = `
 .history-more { margin-top: var(--s5); }
 .history-export { display: block; margin: var(--s4) auto 0; }
 .history-bar { position: fixed; z-index: 4; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 78px); max-width: 472px; margin: 0 auto; padding: var(--s3) var(--s4);
-  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s4); border: 1px solid var(--divider); border-radius: var(--radius); background: #0E1014F2; color: var(--ivory); }
+  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--s3); border: 1px solid var(--divider); border-radius: var(--radius); background: #0E1014F2; color: var(--ivory); }
+.history-bar .secondary { width: auto; min-height: 44px; padding: 0 var(--s4); margin-left: auto; }
 .history-bar .primary { width: auto; min-height: 44px; padding: 0 var(--s5); }
 .history-detail .history-title { text-align: center; font-size: var(--t-heading); color: var(--ivory); margin-bottom: var(--s1); overflow-wrap: anywhere; }
 .history-lines { display: grid; border-top: 1px solid var(--line); margin-top: var(--s4); }

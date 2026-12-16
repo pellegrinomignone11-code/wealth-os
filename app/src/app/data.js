@@ -18,6 +18,7 @@ import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../..
 import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../engine/experimental/card-matching.js'
 import { seedBook } from '../seed.js'
 import { createEmptyBook, ensureFees, FEES } from './structure.js'
+import { setCategoryIcons } from '../ui/glyphs.js'
 
 // D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
@@ -71,8 +72,10 @@ const INCOME_ACCOUNTS = ['current', 'cash', 'savings', 'deposit', 'prepaid']
 async function rebuildChoices(created = []) {
   const control = await store.engine.context()
   if (!control.activeBookId) { store.choices = { methods: {}, expense: [], income: [], categories: {}, expenseCategories: [], incomeCategories: [] }; return }
-  const [view, ledger] = await Promise.all([store.engine.accountsView(),
-    store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [control.activeBookId]))])
+  const [view, ledger, records] = await Promise.all([store.engine.accountsView(),
+    store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [control.activeBookId])),
+    // P03-T2/T3: the person's names, icons, order and archive of the categories (Phase 03 build only).
+    ENGINE_EXTENSION !== null ? store.port.transaction(['records'], 'readonly', tx => tx.list('records', [control.activeBookId])) : []])
   const contracts = new Map(view.contracts.map(c => [c.id, c]))
   // D53: the account's own name, as Conti e Carte shows it (a renamed account shows its new name).
   const nameOf = a => a?.profile?.displayName ?? a?.label ?? ''
@@ -95,11 +98,20 @@ async function rebuildChoices(created = []) {
   // Categories in the order the book created them (the ledger store lists them by id).
   const order = new Map(created.map((id, i) => [id, i]))
   ledger.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
-  const active = ledger.filter(row => row.state !== 'archived')
+  const meta = new Map(records.filter(r => r.kind === 'category' && r.state === 'active').map(r => [r.key, r.value]))
+  if (meta.size) {
+    for (const row of ledger) if (meta.has(row.id)) row.label = meta.get(row.id).label
+    const rank = row => { const v = meta.get(row.id); const parent = v?.parentId ? meta.get(v.parentId) : null
+      return [parent ? parent.order : v?.order ?? 5000, v?.parentId ? 1 : 0, v?.order ?? 5000] }
+    ledger.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] })
+  }
+  const active = ledger.filter(row => row.state !== 'archived' && !meta.get(row.id)?.archived)
+  setCategoryIcons(Object.fromEntries([...meta].map(([k, v]) => [k, v.icon])))
   store.choices = { hasFees: ledger.some(row => row.id === FEES), holdCards, methods, expense: [...cards.map(c => c.id), ...ofTypes(EXPENSE_ACCOUNTS)], income: ofTypes(INCOME_ACCOUNTS),
     categories: Object.fromEntries(ledger.filter(row => ['expense', 'income'].includes(row.class)).map(row => [row.id, row.label])),
     expenseCategories: active.filter(row => row.class === 'expense').map(row => row.id),
-    incomeCategories: active.filter(row => row.class === 'income').map(row => row.id) }
+    incomeCategories: active.filter(row => row.class === 'income').map(row => row.id),
+    ...(meta.size ? { icons: Object.fromEntries([...meta].map(([k, v]) => [k, v.icon])), parents: Object.fromEntries([...meta].filter(([, v]) => v.parentId).map(([k, v]) => [k, v.parentId])) } : {}) }
 }
 export const choices = () => store.choices
 

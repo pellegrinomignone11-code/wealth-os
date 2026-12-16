@@ -23,6 +23,14 @@ const fail = code => requireThat(false, code)
 export async function planPhase03(meta, command, clock, reader, live = false) {
   const action = command?.action
   const movement = command?.movement
+  // P03-T3: new ordinary movements, corrections, reclassification targets and imported rows never use an archived category.
+  if (action === 'money.record' && movement && typeof movement === 'object' && movement.type !== 'refund')
+    await activeCategories(reader, [movement.categoryId, ...(Array.isArray(movement.split) ? movement.split.map(p => p?.categoryId) : [])])
+  if (action === 'money.correct' && command.movement && typeof command.movement === 'object')
+    await activeCategories(reader, [command.movement.categoryId, ...(Array.isArray(command.movement.split) ? command.movement.split.map(p => p?.categoryId) : [])])
+  if (action === 'money.reclassify' && Array.isArray(command.moves)) await activeCategories(reader, command.moves.map(m => m?.to))
+  if (action === 'import.batch' && Array.isArray(command.rows))
+    await activeCategories(reader, command.rows.map(r => r?.op === 'create' ? r.movement?.categoryId : null))
   if (P03_ACTIONS.has(action) || (action === 'money.record' && movement?.split !== undefined) ||
     (action === 'money.record' && movement?.type === 'refund' && (movement.allocation !== undefined || movement.confirmed !== undefined)) ||
     action === 'money.reverse') {
@@ -71,10 +79,21 @@ async function stateOf(reader, event) {
 }
 
 // ---- C1 · metadata (records store, typed, versioned) ----
-const META_KINDS = ['movement', 'merchant', 'recurrence', 'rule', 'profile', 'dismissal']
+const META_KINDS = ['movement', 'merchant', 'recurrence', 'rule', 'profile', 'dismissal', 'category', 'structure']
 // Capability of each kind: C1 metadata; M3 Financial Radar plans; M4 import configuration (rules, profiles).
 const KIND_CAPABILITY = { movement: 'c1-metadata', merchant: 'c1-metadata', recurrence: 'm3-radar', dismissal: 'm3-radar',
-  rule: 'c3-import', profile: 'c3-import' }
+  rule: 'c3-import', profile: 'c3-import', category: 'm5-intelligence', structure: 'm5-intelligence' }
+// M5 / P03-T2: icons a category may use (the app's own glyphs; never a third-party mark).
+export const CATEGORY_ICONS = ['restaurants', 'groceries', 'shopping', 'transport', 'fuel', 'subscriptions', 'health', 'leisure', 'salary',
+  'refund', 'sale', 'bank', 'cash', 'coins', 'shield', 'scale', 'bed', 'percent', 'clock', 'repeat', 'calendar', 'bar', 'info']
+// P03-T3: an archived category stays in the history, refunds and reversals, but takes no new ordinary movement.
+async function activeCategories(reader, ids) {
+  for (const id of ids) {
+    if (id === undefined || id === null || typeof id !== 'string') continue
+    const row = await reader.getExtra?.('records', 'category:' + id)
+    requireThat(!(row?.state === 'active' && row.value.archived), 'CATEGORY_ARCHIVED')
+  }
+}
 const TAG = /^[^\u0000-\u001f\u007f]{1,40}$/
 async function metadata(meta, command, clock, reader) {
   const put = command.action === 'meta.put'
@@ -91,7 +110,7 @@ async function metadata(meta, command, clock, reader) {
   if (put) {
     const value = command.value
     requireThat(canonical(value).length <= 4096, 'META_TOO_LARGE')
-    if (['recurrence', 'rule', 'profile', 'dismissal'].includes(command.kind)) await planValue(command.kind, value, reader)
+    if (['recurrence', 'rule', 'profile', 'dismissal', 'category', 'structure'].includes(command.kind)) await planValue(command.kind, value, reader, key)
     else if (command.kind === 'movement') {
       record(value, ['note', 'tags', 'merchantId'])
       const target = await reader.getEvent(key)
@@ -146,7 +165,43 @@ async function expenseOrIncome(reader, id) {
 }
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 // M3 / M4 configuration records: typed values, references checked (accounts, cards, categories).
-async function planValue(kind, value, reader) {
+async function planValue(kind, value, reader, key) {
+  if (kind === 'category') {
+    // P03-T2: name, icon, parent (two levels, same class) and order of a ledger category; archived (T3). The ledger
+    // account, its id and every posting stay as they are: this record only describes it.
+    record(value, ['label', 'icon', 'parentId', 'order', 'archived'])
+    safeText(value.label, true)
+    requireThat(value.label.length <= 40 && CATEGORY_ICONS.includes(value.icon) && Number.isSafeInteger(value.order) && value.order >= 0 &&
+      value.order <= 9999 && typeof value.archived === 'boolean', 'META_INVALID')
+    const own = (await reader.getAccounts([key])).get(key)
+    requireThat(['expense', 'income'].includes(own?.class), 'META_TARGET_NOT_FOUND')
+    const records = (await reader.listExtra('records')).filter(r => r.kind === 'category' && r.state === 'active')
+    if (value.parentId !== null) {
+      const parentId = identifier(value.parentId)
+      requireThat(parentId !== key, 'CATEGORY_HIERARCHY_INVALID')
+      const parent = (await reader.getAccounts([parentId])).get(parentId)
+      requireThat(parent?.class === own.class, 'CATEGORY_HIERARCHY_INVALID')
+      const parentRecord = records.find(r => r.key === parentId)
+      requireThat(!parentRecord || parentRecord.value.parentId === null, 'CATEGORY_HIERARCHY_INVALID')
+      requireThat(!records.some(r => r.value.parentId === key && r.key !== key), 'CATEGORY_HIERARCHY_INVALID')
+    }
+    // A parent with active subcategories is archived only after them (no visible child under a hidden parent).
+    if (value.archived) requireThat(!records.some(r => r.value.parentId === key && !r.value.archived), 'CATEGORY_HAS_ACTIVE_CHILDREN')
+    return
+  }
+  if (kind === 'structure') {
+    // M5 § 2.7: two independent analytic dimensions, per category or per movement. Never an accounting category.
+    record(value, ['scope', 'nature', 'need'])
+    requireThat(['category', 'movement'].includes(value.scope) && ['fixed', 'variable', null].includes(value.nature) &&
+      ['essential', 'discretionary', null].includes(value.need), 'META_INVALID')
+    if (value.scope === 'category') requireThat((await reader.getAccounts([key])).get(key)?.class === 'expense', 'META_TARGET_NOT_FOUND')
+    else {
+      const event = await reader.getEvent(key)
+      requireThat(event && ['expense', 'cardPurchase', 'fee'].includes(event.kind), 'META_TARGET_NOT_FOUND')
+    }
+    return
+  }
+  if (['recurrence', 'rule'].includes(kind) && value && typeof value === 'object') await activeCategories(reader, [value.categoryId])
   if (kind === 'recurrence') {
     record(value, ['label', 'kind', 'minor', 'estimate', 'schedule', 'accountId', 'cardId', 'categoryId', 'until', 'state', 'endedOn'])
     safeText(value.label, true)
@@ -444,6 +499,9 @@ async function occurrence(meta, command, clock, reader, live) {
   const { id: _, action: __, movement, ...input } = command
   if (command.decision === 'confirm') {
     requireThat(movement && movement.type !== 'refund' && movement.type !== 'transfer' && movement.type !== 'settlement', 'OCCURRENCE_INVALID')
+    // F-2 (PO, 16/12/2026): a due can be registered early only for a payment that really happened. The movement's date
+    // is the actual payment date, never later than today; a future payment stays a forecast.
+    requireThat(typeof movement.date === 'string' && movement.date <= clock.today, 'OCCURRENCE_FUTURE_PAYMENT')
     aggregate = await planPhase03(meta, { id, action: 'money.record', movement }, clock, { ...reader, p03: undefined }, live)
     await decideOccurrence({ ...input, eventId: id, minor: movement.minor }, reader, async eventId => aggregate.events.find(e => e.id === eventId), claims, clock.today)
   } else {
@@ -498,9 +556,9 @@ async function importBatch(meta, command, clock, base, live) {
   const overlay = overlayReader(base)
   const reader = overlay.reader
   let m = meta
-  const created = [], linked = [], sources = [], refs = new Set(), capabilities = new Set(['c3-import'])
+  const created = [], linked = [], sources = [], replaced = [], refs = new Set(), capabilities = new Set(['c3-import'])
   for (const row of command.rows) {
-    record(row, ['ref', 'op', 'movement', 'eventId', 'source', 'occurrence'])
+    record(row, ['ref', 'op', 'movement', 'eventId', 'source', 'occurrence', 'replaces'])
     requireThat(Number.isSafeInteger(row.ref) && row.ref >= 0 && !refs.has(row.ref), 'IMPORT_INVALID')
     refs.add(row.ref)
     record(row.source, ['key'])
@@ -510,6 +568,27 @@ async function importBatch(meta, command, clock, base, live) {
     let eventId
     if (row.op === 'create') {
       eventId = identifier(id + '.' + row.ref)
+      // Own transfer whose other side is already recorded as an ordinary movement (e.g. imported as income on the
+      // other account): the transfer REPLACES it — the mirror is reversed (traceable correction) in the same batch —
+      // so neither account nor income/expenses count the money twice. Undo re-posts the mirror unchanged.
+      if (row.replaces !== undefined) {
+        requireThat(row.movement?.type === 'transfer', 'IMPORT_INVALID')
+        const mirrorId = identifier(row.replaces)
+        const mirror = await reader.getEvent(mirrorId)
+        const amount = minor(row.movement.minor, { positive: true })
+        const other = row.movement.accountId === target ? row.movement.to : row.movement.accountId
+        requireThat(mirror && ['income', 'expense'].includes(mirror.kind) && !await reader.getClaim('reversal', mirrorId) &&
+          !await reader.getClaim('card-event', mirrorId) && Object.keys(await reader.getClaim('refund-total', mirrorId) ?? {}).length === 0 &&
+          (await reader.getClaim('import-link', mirrorId))?.state !== 'active' && !replaced.includes(mirrorId) &&
+          mirror.postings.some(line => line.accountId === other && integer(line.minor) === (row.movement.accountId === target ? amount : -amount)) &&
+          (!meta.closed.at(-1) || mirror.date.slice(0, 7) > meta.closed.at(-1)) &&
+          !(await reader.listExtra('reconciliations')).some(r => r.eventId === mirrorId), 'IMPORT_TRANSFER_MIRROR_INVALID')
+        const fix = await planCommand(m, { id: identifier(eventId + '.r'), action: 'correct', originalId: mirrorId, reversalId: identifier(eventId + '.r'),
+          date: clock.today, replacement: null, reason: 'Sostituito da giroconto importato' }, clock, reader)
+        absorb(overlay, fix)
+        m = { ...fix.next, entries: meta.entries }
+        replaced.push(mirrorId)
+      }
       const change = await planPhase03(m, { id: eventId, action: 'money.record', movement: row.movement }, clock, { ...reader, p03: undefined }, live)
       for (const c of change.capabilities ?? []) capabilities.add(c)
       // Card purchases and payments follow the card target; account movements the account target (no stray rows).
@@ -540,7 +619,7 @@ async function importBatch(meta, command, clock, base, live) {
   }
   const events = [...overlay.events.values()].map(e => ({ ...e, commandId: id }))
   const record_ = { id: 'import:' + id, kind: 'import', key: id, target, version: 1, state: 'active', commandId: id, updatedAt: clock.timestamp,
-    value: { date: clock.today, target: batch.target, profileId: batch.profileId, label: batch.label, namespace, created, linked, sources,
+    value: { date: clock.today, target: batch.target, profileId: batch.profileId, label: batch.label, namespace, created, linked, sources, ...(replaced.length ? { replaced } : {}),
       counts: { ...batch.counts, created: created.length, linked: linked.length } } }
   const next = { ...m, entries: meta.entries + 1 }
   requireThat(next.entries <= MAX_COMMANDS, 'JOURNAL_LIMIT')
@@ -549,7 +628,7 @@ async function importBatch(meta, command, clock, base, live) {
     capabilities: CAPABILITIES_ORDER.filter(c => capabilities.has(c)),
     audit: { sequence: next.entries, command, clock, result: { id, created: created.length, linked: linked.length, eventIds: created, throughSequence: next.events } } }
 }
-const CAPABILITIES_ORDER = ['c1-metadata', 'c2-split', 'd65-refund-reversal', 'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import']
+const CAPABILITIES_ORDER = ['c1-metadata', 'c2-split', 'd65-refund-reversal', 'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence']
 
 // Controlled undo of an import: every created movement reversed today (append-only, traceable), every association
 // and source released, confirmed occurrences reopened — all in one command, or nothing (refunds, reconciliations,
@@ -571,6 +650,17 @@ async function importUndo(meta, command, clock, base) {
     requireThat(!reconciled, 'IMPORT_UNDO_BLOCKED')
     const change = await planCommand(m, { id: identifier(id + '.' + i), action: 'correct', originalId: eventId, reversalId: identifier(id + '.' + i),
       date: clock.today, replacement: null, reason }, clock, reader)
+    absorb(overlay, change)
+    m = { ...change.next, entries: meta.entries }
+  }
+  // Movements replaced by an imported transfer come back exactly as they were (a new event with the same date,
+  // description and postings; the earlier reversal stays in the history).
+  for (const [i, mirrorId] of (row.value.replaced ?? []).entries()) {
+    const mirror = await reader.getEvent(mirrorId)
+    requireThat(mirror && (!last || mirror.date.slice(0, 7) > last), 'IMPORT_UNDO_BLOCKED')
+    const restoreId = identifier(id + '.m' + i)
+    const change = await planCommand(m, { id: restoreId, action: 'post', event: { id: restoreId, kind: mirror.kind, date: mirror.date,
+      ...(mirror.reason ? { reason: mirror.reason } : {}), postings: mirror.postings.map(line => ({ accountId: line.accountId, minor: line.minor })) } }, clock, reader)
     absorb(overlay, change)
     m = { ...change.next, entries: meta.entries }
   }
