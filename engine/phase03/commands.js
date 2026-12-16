@@ -8,13 +8,14 @@ import { canonical } from '../application/canonical.js'
 import { MAX_COMMANDS, planCommand, validateClock } from '../application/journal.js'
 import { planAccounts } from '../accounts/commands.js'
 import { minor, safeText } from '../accounts/domain.js'
-import { clockIn } from '../domain/calendar.js'
+import { civilDate, clockIn } from '../domain/calendar.js'
+import { KINDS as RADAR_KINDS, occurrences } from './radar.js'
 import { identifier, record } from '../domain/ledger.js'
 import { integer, requireThat } from '../domain/money.js'
 import { allocateRefund, effectiveParts, explicitRefund, residuals, text } from './allocation.js'
 import { normalizeMerchant } from './metadata.js'
 
-export const P03_ACTIONS = new Set(['meta.put', 'meta.retire', 'money.correct', 'money.reclassify'])
+export const P03_ACTIONS = new Set(['meta.put', 'meta.retire', 'money.correct', 'money.reclassify', 'plan.occurrence', 'import.batch', 'import.undo'])
 const POSTING_CLAIMS = new Set(['posted', 'refund-total', 'source', 'opening', 'reclassification'])
 const entry = (accountId, amount) => ({ accountId, minor: amount.toString() })
 const fail = code => requireThat(false, code)
@@ -30,6 +31,9 @@ export async function planPhase03(meta, command, clock, reader, live = false) {
     if (action === 'meta.put' || action === 'meta.retire') return metadata(meta, command, clock, p03)
     if (action === 'money.correct') return correct(meta, command, clock, p03, live)
     if (action === 'money.reclassify') return reclassify(meta, command, clock, p03)
+    if (action === 'plan.occurrence') return occurrence(meta, command, clock, p03, live)
+    if (action === 'import.batch') return importBatch(meta, command, clock, p03, live)
+    if (action === 'import.undo') return importUndo(meta, command, clock, p03)
     if (action === 'money.reverse') {
       const typed = await reverse(meta, command, clock, p03, reader, live)
       if (typed) return typed
@@ -67,7 +71,10 @@ async function stateOf(reader, event) {
 }
 
 // ---- C1 · metadata (records store, typed, versioned) ----
-const META_KINDS = ['movement', 'merchant']
+const META_KINDS = ['movement', 'merchant', 'recurrence', 'rule', 'profile', 'dismissal']
+// Capability of each kind: C1 metadata; M3 Financial Radar plans; M4 import configuration (rules, profiles).
+const KIND_CAPABILITY = { movement: 'c1-metadata', merchant: 'c1-metadata', recurrence: 'm3-radar', dismissal: 'm3-radar',
+  rule: 'c3-import', profile: 'c3-import' }
 const TAG = /^[^\u0000-\u001f\u007f]{1,40}$/
 async function metadata(meta, command, clock, reader) {
   const put = command.action === 'meta.put'
@@ -84,7 +91,8 @@ async function metadata(meta, command, clock, reader) {
   if (put) {
     const value = command.value
     requireThat(canonical(value).length <= 4096, 'META_TOO_LARGE')
-    if (command.kind === 'movement') {
+    if (['recurrence', 'rule', 'profile', 'dismissal'].includes(command.kind)) await planValue(command.kind, value, reader)
+    else if (command.kind === 'movement') {
       record(value, ['note', 'tags', 'merchantId'])
       const target = await reader.getEvent(key)
       requireThat(target && !['opening', 'reversal'].includes(target.kind), 'META_TARGET_NOT_FOUND')
@@ -102,7 +110,8 @@ async function metadata(meta, command, clock, reader) {
         requireThat(merchant?.state === 'active', 'META_TARGET_NOT_FOUND')
       }
     } else {
-      record(value, ['name', 'aliases'])
+      record(value, ['name', 'aliases', 'categoryId'])
+      if (value.categoryId !== undefined && value.categoryId !== null) await expenseOrIncome(reader, value.categoryId)
       safeText(value.name, true)
       requireThat(value.name.length <= 80 && Array.isArray(value.aliases) && value.aliases.length <= 20, 'META_INVALID')
       const seen = new Set()
@@ -128,8 +137,49 @@ async function metadata(meta, command, clock, reader) {
     row = { ...old, version: old.version + 1, state: 'retired', commandId: id, updatedAt: clock.timestamp }
   }
   return finish(meta, command, clock, null, { changes: [{ store: 'records', row }], result: { recordId: rid, version: row.version },
-    capabilities: ['c1-metadata'] })
+    capabilities: [KIND_CAPABILITY[command.kind]] })
 }
+async function expenseOrIncome(reader, id) {
+  const account = (await reader.getAccounts([identifier(id)])).get(id)
+  requireThat(['expense', 'income'].includes(account?.class), 'META_INVALID')
+  return account
+}
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+// M3 / M4 configuration records: typed values, references checked (accounts, cards, categories).
+async function planValue(kind, value, reader) {
+  if (kind === 'recurrence') {
+    record(value, ['label', 'kind', 'minor', 'estimate', 'schedule', 'accountId', 'cardId', 'categoryId', 'until', 'state', 'endedOn'])
+    safeText(value.label, true)
+    requireThat(RADAR_KINDS.includes(value.kind) && typeof value.estimate === 'boolean' && ['active', 'suspended', 'ended'].includes(value.state), 'META_INVALID')
+    minor(value.minor, { positive: true })
+    record(value.schedule, ['anchor', 'frequency', 'interval'])
+    requireThat(DATE.test(value.schedule.anchor) && civil(value.schedule.anchor) && ['weekly', 'monthly', 'quarterly', 'semiannual', 'annual', 'custom-days', 'custom-months'].includes(value.schedule.frequency) &&
+      Number.isSafeInteger(value.schedule.interval) && value.schedule.interval >= 1 && value.schedule.interval <= 366, 'META_INVALID')
+    requireThat((value.until === null || (DATE.test(value.until) && civil(value.until) && value.until >= value.schedule.anchor)) &&
+      (value.endedOn === null || (DATE.test(value.endedOn) && civil(value.endedOn))) && (value.state === 'ended') === (value.endedOn !== null), 'META_INVALID')
+    requireThat((value.accountId === null) !== (value.cardId === null) || (value.accountId === null && value.cardId === null), 'META_INVALID')
+    if (value.accountId !== null) requireThat((await reader.getAccounts([identifier(value.accountId)])).get(value.accountId)?.monetary, 'META_INVALID')
+    if (value.cardId !== null) requireThat(await reader.getExtra('cardInstruments', value.cardId), 'META_INVALID')
+    if (value.categoryId !== null) await expenseOrIncome(reader, value.categoryId)
+  } else if (kind === 'rule') {
+    record(value, ['pattern', 'direction', 'categoryId'])
+    requireThat(typeof value.pattern === 'string' && value.pattern.length >= 2 && value.pattern.length <= 80 && value.pattern === normalizeMerchant(value.pattern) &&
+      ['in', 'out'].includes(value.direction), 'META_INVALID')
+    await expenseOrIncome(reader, value.categoryId)
+  } else if (kind === 'profile') {
+    record(value, ['name', 'separator', 'decimal', 'dateFormat', 'hasHeader', 'mapping', 'header'])
+    safeText(value.name, true)
+    requireThat([';', ',', '\t', '|'].includes(value.separator) && ['comma', 'dot'].includes(value.decimal) && typeof value.hasHeader === 'boolean' &&
+      typeof value.dateFormat === 'string' && value.dateFormat.length <= 12 && Array.isArray(value.header) && value.header.length <= 60, 'META_INVALID')
+    record(value.mapping, ['date', 'amount', 'debit', 'credit', 'description', 'merchant', 'externalId'])
+    for (const v of Object.values(value.mapping)) requireThat(Number.isSafeInteger(v) && v >= 0 && v < 60, 'META_INVALID')
+    for (const h of value.header) safeText(h)
+  } else {
+    record(value, ['label'])
+    safeText(value.label)
+  }
+}
+const civil = date => { try { civilDate(date); return true } catch { return false } }
 
 // ---- C2 · split expense ----
 function splitParts(parts, total) {
@@ -351,4 +401,188 @@ async function correct(meta, command, clock, reader, live) {
     claims: [...ownClaims(dry), { type: 'replacement', key: event.id, value: replacementId }],
     changes: [...dry.changes, { store: 'records', row: record_ }],
     result: { replacementId }, capabilities: ['c1-metadata', 'c2-split'] })
+}
+
+// ---- M3 · occurrence decisions (Smart Confirmation) ----
+// One planned occurrence (recurrence + due date) gets at most one outcome: confirmed (a new movement, through the same
+// rules as money.record), linked (an existing or imported movement), skipped; or postponed (decided again later).
+// Claim `occurrence` (recurrenceId:due) makes a second registration impossible; `occurrence-event` binds a movement to one
+// occurrence only. Idempotent by command id like every command; atomic with its movement.
+const occurrenceKey = (recurrenceId, due) => recurrenceId + ':' + due
+async function decideOccurrence(input, reader, eventFor, claims, today) {
+  record(input, ['recurrenceId', 'due', 'decision', 'eventId', 'date', 'minor'])
+  const rec = await reader.getExtra('records', 'recurrence:' + identifier(input.recurrenceId))
+  requireThat(rec && rec.state === 'active', 'PLAN_NOT_FOUND')
+  const value = rec.value
+  requireThat(DATE.test(input.due) && occurrences(value.schedule, input.due, input.due, { until: value.until }).length === 1 &&
+    (value.state !== 'ended' || input.due <= value.endedOn), 'OCCURRENCE_INVALID')
+  const key = occurrenceKey(input.recurrenceId, input.due)
+  const previous = claims.get('occurrence|' + key) ?? await reader.getClaim('occurrence', key)
+  requireThat(!previous || ['postponed', 'reopened'].includes(previous.state), 'OCCURRENCE_ALREADY_DECIDED')
+  let claim
+  if (input.decision === 'skip') claim = { state: 'skipped' }
+  else if (input.decision === 'postpone') {
+    requireThat(DATE.test(input.date) && civil(input.date) && input.date >= today, 'OCCURRENCE_INVALID')
+    claim = { state: 'postponed', date: input.date }
+  } else {
+    requireThat(['confirm', 'link'].includes(input.decision), 'OCCURRENCE_INVALID')
+    const eventId = identifier(input.eventId)
+    const event = eventFor ? await eventFor(eventId) : await reader.getEvent(eventId)
+    requireThat(event && !['reversal', 'refund', 'opening', 'reclassification'].includes(event.kind) && !await reader.getClaim('reversal', eventId), 'OCCURRENCE_INVALID')
+    requireThat(!claims.has('occurrence-event|' + eventId) && !await reader.getClaim('occurrence-event', eventId), 'OCCURRENCE_ALREADY_DECIDED')
+    claims.set('occurrence-event|' + eventId, key)
+    claim = { state: input.decision === 'confirm' ? 'confirmed' : 'linked', eventId, minor: minor(input.minor, { positive: true }).toString() }
+  }
+  claims.set('occurrence|' + key, claim)
+}
+const claimRows = map => [...map].map(([k, value]) => { const i = k.indexOf('|'); return { type: k.slice(0, i), key: k.slice(i + 1), value } })
+async function occurrence(meta, command, clock, reader, live) {
+  record(command, ['id', 'action', 'recurrenceId', 'due', 'decision', 'movement', 'eventId', 'date', 'minor'])
+  const id = identifier(command.id)
+  const claims = new Map()
+  let aggregate = null
+  const { id: _, action: __, movement, ...input } = command
+  if (command.decision === 'confirm') {
+    requireThat(movement && movement.type !== 'refund' && movement.type !== 'transfer' && movement.type !== 'settlement', 'OCCURRENCE_INVALID')
+    aggregate = await planPhase03(meta, { id, action: 'money.record', movement }, clock, { ...reader, p03: undefined }, live)
+    await decideOccurrence({ ...input, eventId: id, minor: movement.minor }, reader, async eventId => aggregate.events.find(e => e.id === eventId), claims, clock.today)
+  } else {
+    requireThat(movement === undefined, 'OCCURRENCE_INVALID')
+    await decideOccurrence(input, reader, null, claims, clock.today)
+  }
+  return finish(meta, command, clock, aggregate, { claims: claimRows(claims), changes: aggregate?.changes ?? [],
+    capabilities: ['m3-radar', ...(aggregate?.capabilities ?? [])] })
+}
+
+// ---- M4 · C3 atomic import ----
+// ONE command, ONE transaction, ONE audit entry for the whole confirmed file: every row is planned by the same rules
+// as a single command (money.record / occurrence decision / link) on an overlay of the rows before it, so the
+// batch is all or nothing. Identity: the command id (= batch id); a resend returns the stored receipt. A row's
+// source key (claim import-source) makes a second import of the same line a certain or possible duplicate.
+export const IMPORT_LIMIT = 1000
+function overlayReader(reader) {
+  const events = new Map(), balances = new Map(), claims = new Map(), extras = new Map()
+  return { events, balances, claims, extras, reader: { ...reader,
+    getEvent: async id => events.get(id) ?? reader.getEvent(id),
+    getBalances: async ids => { const base = await reader.getBalances(ids); for (const id of ids) if (balances.has(id)) base.set(id, balances.get(id)); return base },
+    getClaim: async (type, key) => claims.has(type + '|' + key) ? claims.get(type + '|' + key) : reader.getClaim(type, key),
+    listEvents: async () => [...await reader.listEvents(), ...events.values()],
+    getExtra: async (store, id) => extras.get(store + '|' + id) ?? reader.getExtra(store, id),
+    listExtra: async store => { const base = await reader.listExtra(store); const over = [...extras].filter(([k]) => k.startsWith(store + '|')).map(([, v]) => v)
+      return [...base.filter(row => !extras.has(store + '|' + row.id)), ...over.filter(row => !base.some(b => b.id === row.id))] }
+  } }
+}
+function absorb(overlay, change) {
+  for (const e of change.events) overlay.events.set(e.id, e)
+  for (const [k, v] of change.balances) overlay.balances.set(k, v)
+  for (const c of change.claims) overlay.claims.set(c.type + '|' + c.key, c.value)
+  for (const { store, row } of change.changes ?? []) overlay.extras.set(store + '|' + row.id, row)
+}
+async function importBatch(meta, command, clock, base, live) {
+  record(command, ['id', 'action', 'batch', 'rows'])
+  const id = identifier(command.id)
+  requireThat(id.length <= 60, 'INVALID_ID')
+  const batch = command.batch
+  record(batch, ['target', 'profileId', 'label', 'namespace', 'counts'])
+  record(batch.target, ['accountId', 'cardId'])
+  const target = batch.target.accountId ?? batch.target.cardId
+  requireThat(target && (batch.target.accountId === undefined) !== (batch.target.cardId === undefined), 'IMPORT_INVALID')
+  if (batch.target.accountId) requireThat((await base.getAccounts([identifier(target)])).get(target)?.monetary, 'IMPORT_INVALID')
+  else requireThat(await base.getExtra('cardInstruments', identifier(target)), 'IMPORT_INVALID')
+  safeText(batch.label, true)
+  const namespace = identifier(batch.namespace)
+  record(batch.counts, ['rows', 'duplicates', 'errors', 'skipped'])
+  for (const v of Object.values(batch.counts)) requireThat(Number.isSafeInteger(v) && v >= 0, 'IMPORT_INVALID')
+  requireThat(Array.isArray(command.rows) && command.rows.length >= 1, 'IMPORT_INVALID')
+  requireThat(command.rows.length <= IMPORT_LIMIT, 'IMPORT_TOO_LARGE')
+  const overlay = overlayReader(base)
+  const reader = overlay.reader
+  let m = meta
+  const created = [], linked = [], sources = [], refs = new Set(), capabilities = new Set(['c3-import'])
+  for (const row of command.rows) {
+    record(row, ['ref', 'op', 'movement', 'eventId', 'source', 'occurrence'])
+    requireThat(Number.isSafeInteger(row.ref) && row.ref >= 0 && !refs.has(row.ref), 'IMPORT_INVALID')
+    refs.add(row.ref)
+    record(row.source, ['key'])
+    requireThat(typeof row.source.key === 'string' && /^(id|row):[a-f0-9]{8,64}$/.test(row.source.key), 'IMPORT_INVALID')
+    const sourceKey = namespace + ':' + target + ':' + row.source.key
+    requireThat((await reader.getClaim('import-source', sourceKey))?.state !== 'active', 'IMPORT_DUPLICATE_SOURCE')
+    let eventId
+    if (row.op === 'create') {
+      eventId = identifier(id + '.' + row.ref)
+      const change = await planPhase03(m, { id: eventId, action: 'money.record', movement: row.movement }, clock, { ...reader, p03: undefined }, live)
+      for (const c of change.capabilities ?? []) capabilities.add(c)
+      // Card purchases and payments follow the card target; account movements the account target (no stray rows).
+      const touches = change.events[0].postings.some(line => line.accountId === target) ||
+        (batch.target.cardId && (row.movement.cardId === batch.target.cardId))
+      requireThat(touches, 'IMPORT_TARGET_MISMATCH')
+      absorb(overlay, change)
+      m = { ...change.next, entries: meta.entries }
+      created.push(eventId)
+    } else {
+      requireThat(row.op === 'link' && row.movement === undefined, 'IMPORT_INVALID')
+      eventId = identifier(row.eventId)
+      const event = await reader.getEvent(eventId)
+      requireThat(event && !await reader.getClaim('reversal', eventId) && (await reader.getClaim('import-link', eventId))?.state !== 'active', 'IMPORT_LINK_INVALID')
+      overlay.claims.set('import-link|' + eventId, { state: 'active', batch: id, ref: row.ref })
+      linked.push(eventId)
+    }
+    if (row.occurrence !== undefined) {
+      record(row.occurrence, ['recurrenceId', 'due'])
+      const amount = (await reader.getEvent(eventId)).postings.reduce((sum, line) => integer(line.minor) > 0n ? sum + integer(line.minor) : sum, 0n)
+      const decisions = new Map()
+      await decideOccurrence({ ...row.occurrence, decision: row.op === 'create' ? 'confirm' : 'link', eventId, minor: amount.toString() }, reader, null, decisions, clock.today)
+      for (const [k, v] of decisions) overlay.claims.set(k, v)
+      capabilities.add('m3-radar')
+    }
+    overlay.claims.set('import-source|' + sourceKey, { state: 'active', batch: id, ref: row.ref, eventId })
+    sources.push(sourceKey)
+  }
+  const events = [...overlay.events.values()].map(e => ({ ...e, commandId: id }))
+  const record_ = { id: 'import:' + id, kind: 'import', key: id, target, version: 1, state: 'active', commandId: id, updatedAt: clock.timestamp,
+    value: { date: clock.today, target: batch.target, profileId: batch.profileId, label: batch.label, namespace, created, linked, sources,
+      counts: { ...batch.counts, created: created.length, linked: linked.length } } }
+  const next = { ...m, entries: meta.entries + 1 }
+  requireThat(next.entries <= MAX_COMMANDS, 'JOURNAL_LIMIT')
+  return { next, events, account: null, balances: overlay.balances, claims: claimRows(overlay.claims),
+    changes: [...overlay.extras].map(([k, row]) => ({ store: k.slice(0, k.indexOf('|')), row })).concat([{ store: 'records', row: record_ }]),
+    capabilities: CAPABILITIES_ORDER.filter(c => capabilities.has(c)),
+    audit: { sequence: next.entries, command, clock, result: { id, created: created.length, linked: linked.length, eventIds: created, throughSequence: next.events } } }
+}
+const CAPABILITIES_ORDER = ['c1-metadata', 'c2-split', 'd65-refund-reversal', 'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import']
+
+// Controlled undo of an import: every created movement reversed today (append-only, traceable), every association
+// and source released, confirmed occurrences reopened — all in one command, or nothing (refunds, reconciliations,
+// later reversals or a closed period block it with the reason).
+async function importUndo(meta, command, clock, base) {
+  record(command, ['id', 'action', 'batchId', 'reason'])
+  const id = identifier(command.id)
+  const reason = safeText(command.reason, true)
+  const row = await base.getExtra('records', 'import:' + identifier(command.batchId))
+  requireThat(row?.state === 'active', 'IMPORT_NOT_FOUND')
+  const last = meta.closed.at(-1)
+  const overlay = overlayReader(base)
+  const reader = overlay.reader
+  let m = meta
+  for (const [i, eventId] of [...row.value.created].reverse().entries()) {
+    const event = await reader.getEvent(eventId)
+    requireThat(!last || event.date.slice(0, 7) > last, 'IMPORT_UNDO_BLOCKED')
+    const reconciled = (await reader.listExtra('reconciliations')).some(r => r.eventId === eventId)
+    requireThat(!reconciled, 'IMPORT_UNDO_BLOCKED')
+    const change = await planCommand(m, { id: identifier(id + '.' + i), action: 'correct', originalId: eventId, reversalId: identifier(id + '.' + i),
+      date: clock.today, replacement: null, reason }, clock, reader)
+    absorb(overlay, change)
+    m = { ...change.next, entries: meta.entries }
+  }
+  for (const eventId of row.value.linked) overlay.claims.set('import-link|' + eventId, { state: 'released', batch: row.key })
+  for (const eventId of [...row.value.created, ...row.value.linked]) {
+    const occ = await reader.getClaim('occurrence-event', eventId)
+    if (occ) { overlay.claims.set('occurrence|' + occ, { state: 'reopened' }); overlay.claims.set('occurrence-event|' + eventId, null) }
+  }
+  for (const key of row.value.sources) overlay.claims.set('import-source|' + key, { ...await reader.getClaim('import-source', key), state: 'undone' })
+  const events = [...overlay.events.values()].map(e => ({ ...e, commandId: id }))
+  const next = { ...m, entries: meta.entries + 1 }
+  return { next, events, account: null, balances: overlay.balances, claims: claimRows(overlay.claims),
+    changes: [{ store: 'records', row: { ...row, version: row.version + 1, state: 'undone', commandId: id, updatedAt: clock.timestamp } }],
+    capabilities: ['c3-import'], audit: { sequence: next.entries, command, clock, result: { id, reversed: row.value.created.length } } }
 }

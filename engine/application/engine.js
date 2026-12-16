@@ -145,7 +145,7 @@ export function createEngine(port, {
     }
     for (const claim of change.claims) {
       const row = { ...claim, bookId: id }
-      if (['posted', 'refund-total', 'reconciliation-head', 'reclassification'].includes(row.type)) await tx.put('claims', row)
+      if (['posted', 'refund-total', 'reconciliation-head', 'reclassification', 'occurrence', 'occurrence-event', 'import-source', 'import-link'].includes(row.type)) await tx.put('claims', row)
       else await tx.add('claims', row)
     }
     for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })

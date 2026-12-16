@@ -8,7 +8,7 @@ export const PLAN_LIMIT = 16
 // Phase 03 steps (gate C1/D70): a typed substitution and its metadata steps in one plan. A release without the Phase 03
 // planner refuses them anyway (INVALID_COMMAND), so the wider set changes nothing for Foundation books.
 export const PLAN_ACTIONS = new Set(['money.record', 'money.reverse', 'reconcile.record', 'reconcile.reverse',
-  'money.correct', 'meta.put', 'meta.retire', 'money.reclassify'])
+  'money.correct', 'meta.put', 'meta.retire', 'money.reclassify', 'plan.occurrence'])
 // Backup envelope version for an accounts book whose log carries plan markers. A book without markers keeps
 // backupVersion 2, byte for byte; a release that does not know version 3 refuses it (INCOMPATIBLE_BACKUP) instead of
 // dropping the identities.
