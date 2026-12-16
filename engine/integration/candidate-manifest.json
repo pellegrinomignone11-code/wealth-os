@@ -4,6 +4,6 @@
   "engine/experimental/reconciliation2.js": "d9328ced38b76001845feec5569a0d2ede5e8f25b8ca80f809605719f030db92",
   "engine/experimental/quick-entry.js": "a290163772967eda19b739b65198f7fa6ccec832c0898b1dd5c96caaae335f81",
   "engine/experimental/metric-quality.js": "425c7004b901cb44ee0e82d5e0150cba27c40c4422a4bfff41f8888e2681891e",
-  "app/src/app/data.js": "2cc37019ff8c7e1d49dca495d190a6f9250dcb5ba92f3604a9c6a3a6084b9c33",
+  "app/src/app/data.js": "216a64b9489224aa82e47c92c6a11ac29e84e0226e51f0f2fc642ef2828e8d51",
   "app/src/seed.js": "9a32c4c7ed077e5a63094b4262d4af979360516dffe5ee8caf554274fe9764b0"
 }

@@ -2,8 +2,7 @@ import { requireThat } from '../domain/money.js'
 import { ACCOUNT_STORES } from '../accounts/schema.js'
 import { STORES as CORE_STORES } from './schema.js'
 
-const STORES = { ...CORE_STORES, ...ACCOUNT_STORES }
-const STORE_NAMES = Object.keys(STORES)
+const BASE_STORES = { ...CORE_STORES, ...ACCOUNT_STORES }
 
 const valuesFor = (data, path) => Array.isArray(path) ? path.map(key => data[key]) : data[path]
 const id = value => JSON.stringify(value)
@@ -19,7 +18,10 @@ const order = (x, y) => {
 const inPrefix = (key, prefix) => !prefix || prefix.every((part, i) => part === key[i])
 
 // Deterministic reference adapter for Node. It models abort and serial execution, not browser durability.
-export function memoryStore({ beforeOperation = () => {} } = {}) {
+// `extraStores`: the Phase 03 stores (engine/phase03), for a Phase 03 engine only.
+export function memoryStore({ beforeOperation = () => {}, extraStores = {} } = {}) {
+  const STORES = { ...BASE_STORES, ...extraStores }
+  const STORE_NAMES = Object.keys(STORES)
   let committed = new Map(STORE_NAMES.map(name => [name, new Map()]))
   let tail = Promise.resolve()
   return {

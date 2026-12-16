@@ -229,7 +229,7 @@ export function createEngine(port, {
       results.push({ ...applied.result, revision, retry: false })
     }
     await tx.put('books', book)
-    await tx.put('control', { ...control, revision })
+    await tx.put('control', { ...control, revision, ...(phase03 ? { datasetVersion: book.datasetVersion } : {}) })
     return { retry: false, revision, commands, results }
   }
   // Extra stores of an accounts book; Phase 03 adds its own (D66: staging, restore and purge cover them too).
@@ -240,7 +240,8 @@ export function createEngine(port, {
   async function readControl(tx) {
     const value = await tx.get('control', CONTROL) ?? INITIAL
     requireThat(value.datasetVersion === VERSIONS.dataset ||
-      accountsEnabled && value.datasetVersion === ACCOUNT_VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+      accountsEnabled && value.datasetVersion === ACCOUNT_VERSIONS.dataset ||
+      accountsEnabled && phase03 !== null && value.datasetVersion === phase03.versions.dataset, 'INCOMPATIBLE_DATASET')
     return value
   }
 
@@ -457,7 +458,8 @@ export function createEngine(port, {
         const applied = await applyCommand(tx, id, book, command)
         const revision = bump(control.revision)
         await tx.put('books', applied.book)
-        await tx.put('control', { ...control, revision })
+        // The control row names the active book's dataset (activation does too): a promotion updates it in the same commit.
+        await tx.put('control', { ...control, revision, ...(phase03 ? { datasetVersion: applied.book.datasetVersion } : {}) })
         return { ...applied.result, revision, retry: false }
       })
       if (result.divergence) {

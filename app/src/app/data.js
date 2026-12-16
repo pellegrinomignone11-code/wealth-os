@@ -173,7 +173,7 @@ export async function fresh() {
 // leaves a partial book. Demo history keeps its synthetic recording times (engine clock during seeding only).
 async function seedDurably(progress) {
   let instant = null
-  const memory = memoryStore()
+  const memory = memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} })
   const seeding = createEngine(memory, { accountsEnabled: true, phase03: ENGINE_EXTENSION, clock: z => clockIn(z)(instant ?? new Date()) })
   const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at => { instant = at ? new Date(at) : null })
   const raw = await seeding.exportBackup()

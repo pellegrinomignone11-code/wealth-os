@@ -37,6 +37,7 @@ export async function compileSnapshot(snapshot, phase03 = null) {
   let meta = counters()
   let managed = false
   const reader = {
+    replaying: true,
     bookClock,
     getEvent: id => byId.get(id),
     getAccounts: ids => new Map(ids.filter(id => accounts.has(id)).map(id => [id, accounts.get(id)])),
