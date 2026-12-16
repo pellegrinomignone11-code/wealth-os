@@ -132,8 +132,8 @@ Prodotto da `node app/qa-package.mjs <zip> --phase03` sullo SHA definitivo (scop
 
 | Severità | Finding | Stato |
 |---|---|---|
-| P2 · prestazioni | Piega, verifica ed esportazione lineari nel numero di comandi; IndexedDB/Chromium a 50.000 movimenti: ripristino ≈ 22 s, verifica ≈ 15 s (§ 6). iPhone non misurato. Una proiezione O(n·m) trovata dal benchmark a 10.000 è già corretta | Aperto. Il gate prevede Claude Code per un collo di bottiglia misurato nel restore |
-| P2 · prestazioni M1 | Il controllo D68 lato app rilegge la cronologia del libro prima di ogni scrittura (lineare nel numero di movimenti). Il costo non è incluso nei commit misurati in § 6, che usano il motore direttamente | Aperto: misurare nel gate; possibile lettura mirata del solo movimento |
+| Backlog | Piega, verifica, esportazione e ripristino lineari; ≈ 22 s per ripristinare e ≈ 15 s per verificare a 50.000 movimenti (§ 6). Non bloccanti per la direttiva Feature-First del 16/12 | Trasferiti nell'Excellence Backlog (EB-02–EB-08) |
+| ~~P2 · prestazioni M1~~ | Il controllo D68 lato app rileggeva tutta la cronologia prima di ogni scrittura (≈ 2,3 s a 50.000) | **Risolto** dopo la consegna: impronta dai soli claim del movimento, 1,3 ms (EB-01) |
 | P2 · copertura | I percorsi UI di D71 (Annulla su periodo chiuso) e D72 (Riclassifica) sono verificati in Node sugli stessi moduli, non nel browser: la build QA ripristina solo la copia appena creata e l'app non ha un'interfaccia di chiusura mensile | Aperto (procedura manuale in § 13) |
 | P2 · F003-1 | Archive 2 non implementato; Archive 1 rifiuta i libri Phase 03 | Blocco di produzione invariato |
 | P3 | Esercenti C1: motore, normalizzazione e collisioni pronti; nessuna schermata di gestione esercenti in M1, solo nota e tag | Fuori dalle schermate approvate |

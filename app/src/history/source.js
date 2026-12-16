@@ -25,20 +25,26 @@ export async function readHistory() {
 async function readBook(activeBookId) {
   if (!activeBookId) return { ...buildHistory({ events: [], ledger: [] }), ledger: [], names: names([], []), today: data.now().date }
   const p03 = ENGINE_EXTENSION !== null
-  const [events, claims, ledger, book, historical, reclassified, records] = await data.store.port.transaction(
+  const [events, claims, ledger, book, historical, reclassified, records, reversals, refundTotals] = await data.store.port.transaction(
     ['journal', 'claims', 'accounts', 'books', ...(p03 ? ['records'] : [])], 'readonly', async tx =>
     [await tx.list('journal', [activeBookId]), await tx.list('claims', [activeBookId, 'card-event']),
       await tx.list('accounts', [activeBookId]), await tx.get('books', activeBookId),
       p03 ? await tx.list('claims', [activeBookId, 'historical-adjustment']) : [],
       p03 ? await tx.list('claims', [activeBookId, 'reclassification']) : [],
-      p03 ? await tx.list('records', [activeBookId]) : []])
+      p03 ? await tx.list('records', [activeBookId]) : [],
+      await tx.list('claims', [activeBookId, 'reversal']), await tx.list('claims', [activeBookId, 'refund-total'])])
   const view = await data.store.engine.accountsView()
   const cardEvents = new Map(claims.map(c => [c.key, c.value]))
   const history = buildHistory({ events, cardEvents, ledger, records,
     historical: new Map(historical.map(c => [c.key, c.value])), reclassified: new Map(reclassified.map(c => [c.key, c.value])) })
   const lastClosed = book?.meta.closed.at(-1)
+  const byKey = list => new Map(list.map(c => [c.key, c.value]))
+  const claimMaps = { reversal: byKey(reversals), refunds: byKey(refundTotals), reclass: byKey(reclassified), historical: byKey(historical),
+    records: new Map(records.map(r => [r.id, r.version])) }
   for (const m of history.movements) {
     m.closedPeriod = Boolean(lastClosed && m.date.slice(0, 7) <= lastClosed)
+    m.fingerprint = fingerprint(m, lastClosed, { reversal: claimMaps.reversal.get(m.id), refunds: claimMaps.refunds.get(m.id),
+      reclass: claimMaps.reclass.get(m.id), historical: claimMaps.historical.get(m.id), version: claimMaps.records.get('movement:' + m.id) })
     // Phase 03 operations offered on a movement (the engine re-checks every rule: these only avoid dead buttons).
     const spending = ['expense', 'cardPurchase'].includes(m.kind) && !m.reversedBy
     m.canSplit = p03 && spending && !m.closedPeriod && m.liveRefunds.length === 0 && !m.holdId && !m.effective
@@ -65,15 +71,30 @@ function names(ledger, view) {
 }
 
 // Annulla: the engine's reversal (money.reverse), dated today, with the person's reason. The original stays.
-// What an operation means financially for the person who confirms it (D68): the movement's amounts, accounts and
-// categories (effective parts after D72), its status, live refunds and what is still refundable, its historical tag.
-export const conditionsOf = m => JSON.stringify([m.status, m.refundable, m.refunded, m.reversedBy, m.moved, m.effect, m.cardId,
-  m.money, m.categories, m.refunds, m.liveRefunds, m.effective, m.historical, m.metaVersion, m.closedPeriod], (key, value) => typeof value === 'bigint' ? String(value) : value)
+// The economic conditions of a movement as the engine keeps them (D68): reversal, net refunds per category, effective
+// parts and their version (D72), historical tag, metadata version, closed period. A movement's own amounts, accounts
+// and date never change after it is recorded, so these claims are all that can change what a confirmation means.
+function fingerprint(m, lastClosed, c) {
+  return JSON.stringify([Boolean(lastClosed && m.date.slice(0, 7) <= lastClosed), c.reversal ?? null, c.refunds ?? null,
+    c.reclass ?? null, c.historical ?? null, c.version ?? 0])
+}
 // The check run before each write, on the state the write will apply to (data.commit): same conditions, or nothing.
+// It reads only the claims of the movement (≈ 1–2 ms at 50.000 movements on IndexedDB, instead of the whole history,
+// ≈ 2 s: Excellence Backlog EB-01 measurement); the whole history is read again only to show the new conditions.
 const unchanged = movement => async () => {
-  const now = (await readHistory()).byId.get(movement.id)
-  if (!now || conditionsOf(now) !== conditionsOf(movement))
-    throw Object.assign(new Error('Le condizioni sono cambiate'), { code: 'CONDITIONS_CHANGED', movement: now ?? null })
+  const id = (await data.store.engine.context()).activeBookId
+  const p03 = ENGINE_EXTENSION !== null
+  const now = await data.store.port.transaction(['claims', 'books', ...(p03 ? ['records'] : [])], 'readonly', async tx => {
+    const get = type => tx.get('claims', [id, type, movement.id]).then(row => row?.value)
+    const book = await tx.get('books', id)
+    return fingerprint(movement, book?.meta.closed.at(-1), { reversal: await get('reversal'), refunds: await get('refund-total'),
+      reclass: p03 ? await get('reclassification') : undefined, historical: p03 ? await get('historical-adjustment') : undefined,
+      version: p03 ? (await tx.get('records', [id, 'movement:' + movement.id]))?.version : undefined })
+  })
+  if (now !== movement.fingerprint) {
+    const fresh = (await readHistory()).byId.get(movement.id) ?? null
+    throw Object.assign(new Error('Le condizioni sono cambiate'), { code: 'CONDITIONS_CHANGED', movement: fresh })
+  }
 }
 const commit = (command, scope, movement) => data.commit(command, scope, unchanged(movement))
 

@@ -83,3 +83,23 @@ Restano in attesa:
 | Modifica tracciata, cioè storno più sostituzione | Collegamento in C1 |
 | Ricategorizzazione multipla | C1, poi C3 oltre i piani da 16 passi |
 | Split e rimborsi per categoria | C2 (contratto in revisione) |
+
+## Direttiva permanente — Feature-First Development Protocol (Product Owner, 16/12/2026)
+
+La priorità attuale di Wealth OS è la completezza funzionale dell'intero prodotto, con buone prestazioni, alta qualità tecnica e la massima integrità finanziaria. L'eccellenza prestazionale e il perfezionamento commerciale sono oggetto di una fase dedicata, successiva al completamento funzionale.
+
+1. Non rimandare problemi di integrità finanziaria, sicurezza, perdita dei dati, atomicità, compatibilità o architettura che possano compromettere lo sviluppo futuro.
+2. Non interrompere lo sviluppo per ottimizzazioni prestazionali non indispensabili all'utilizzo quotidiano.
+3. Correggere subito i problemi prestazionali che rendono inutilizzabile una funzionalità ordinaria o compromettono la stabilità dell'applicazione.
+4. Registrare le ottimizzazioni non urgenti nell'Excellence Backlog (`EXCELLENCE-BACKLOG.md`).
+5. Per ogni voce indicare causa, impatto, benchmark, soluzione proposta e dipendenze.
+6. D15 resta l'obiettivo prestazionale finale, distinto dai requisiti necessari per proseguire lo sviluppo.
+7. Evitare ottimizzazioni premature di funzionalità ancora in evoluzione.
+8. Coinvolgere Claude Code solo per criticità strutturali, problemi bloccanti o interventi architetturali indispensabili.
+
+Applicazione a Phase 03:
+
+- i tempi di backup, verifica e ripristino a 50.000 movimenti non bloccano lo sviluppo e sono registrati come EB-04–EB-06;
+- la fluidità delle operazioni quotidiane è verificata in `EXCELLENCE-BACKLOG.md` § 1; l'unico costo che pesava su ogni conferma (EB-01) è stato corretto subito;
+- si prosegue con la certificazione funzionale M1 + M2, poi con M3 + M4;
+- controlli di integrità, sicurezza e correttezza contabile invariati; requisiti obbligatori di produzione invariati (F003-1, durabilità strict, certificazione fisica).
