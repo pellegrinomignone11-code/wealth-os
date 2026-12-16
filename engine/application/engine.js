@@ -82,7 +82,9 @@ function diagnostic(code) {
 }
 
 export function createEngine(port, {
-  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false
+  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false,
+  // Phase 03 extension (engine/phase03/index.js), passed only by Phase 03 builds (D64, D66).
+  phase03 = null
 } = {}) {
   const run = (stores, mode, action) => port.transaction(stores, mode, action)
 
@@ -119,9 +121,22 @@ export function createEngine(port, {
 
   // Plans one command against the book as the transaction sees it and writes every row it produces.
   async function applyCommand(tx, id, book, command, plan) {
-    const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
+    const planner = accountsEnabled ? phase03?.planner ?? planAccounts : planCommand
+    const change = await planner(book.meta, command, copyJSON(clock(book.timezone)), {
       timezone: book.timezone, ...readerFor(tx, id)
     }, true)
+    // D66: the book and its capability markers change in the same transaction as the command that needs them. The first
+    // Phase 03 capability promotes the book to dataset 3; plans already in its log are declared with it.
+    // A dataset 2 book declares nothing (its envelope already says whether it has plans).
+    let capabilities = book.capabilities ?? []
+    if (phase03) {
+      const needed = phase03.union(change.capabilities ?? [], plan ? ['d36-plans'] : [])
+      const p03Book = book.datasetVersion === phase03.versions.dataset
+      if (!p03Book && needed.some(name => phase03.p03Capabilities.includes(name))) {
+        const plans = (await tx.list('audit', [id])).some(row => row.plan !== undefined)
+        capabilities = phase03.union(plans ? ['d36-plans'] : [], needed)
+      } else if (p03Book) capabilities = phase03.union(capabilities, needed)
+    }
     if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
     await addRows(tx, 'journal', id, change.events)
     await addRows(tx, 'postings', id, postingRows(change.events))
@@ -130,14 +145,16 @@ export function createEngine(port, {
     }
     for (const claim of change.claims) {
       const row = { ...claim, bookId: id }
-      if (['posted', 'refund-total', 'reconciliation-head'].includes(row.type)) await tx.put('claims', row)
+      if (['posted', 'refund-total', 'reconciliation-head', 'reclassification'].includes(row.type)) await tx.put('claims', row)
       else await tx.add('claims', row)
     }
     for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
     // D36 (F002-1): the plan marker is written with the command, in the same transaction.
     await tx.add('audit', { ...change.audit, ...(plan ? { plan } : {}), bookId: id })
     await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
-    return { book: { ...book, meta: change.next }, result: change.audit.result }
+    const promoted = phase03 !== null && capabilities.some(name => phase03.p03Capabilities.includes(name))
+    return { book: { ...book, meta: change.next, ...(promoted ? { capabilities } : {}),
+      ...(promoted ? { datasetVersion: phase03.versions.dataset } : {}) }, result: change.audit.result }
   }
 
   // D36 — validation of the whole plan before the transaction: 1..PLAN_LIMIT steps, distinct valid ids, reconciliation
@@ -195,7 +212,7 @@ export function createEngine(port, {
       })
     }
     compare(context, control)
-    requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+    requireThat(writable(book), 'PROMOTION_REQUIRED')
     if (!preview) requireThat(token === planToken(context, steps), 'INVALID_PLAN_TOKEN')
     const commands = []
     const results = []
@@ -215,8 +232,11 @@ export function createEngine(port, {
     await tx.put('control', { ...control, revision })
     return { retry: false, revision, commands, results }
   }
-  const stores = accountsEnabled ? [...STORE_NAMES, ...ACCOUNT_STORE_NAMES] : STORE_NAMES
-  const bookStores = accountsEnabled ? [...BOOK_STORES, ...ACCOUNT_STORE_NAMES] : BOOK_STORES
+  // Extra stores of an accounts book; Phase 03 adds its own (D66: staging, restore and purge cover them too).
+  const EXTRA = accountsEnabled ? [...ACCOUNT_STORE_NAMES, ...(phase03?.storeNames ?? [])] : []
+  const stores = [...STORE_NAMES, ...EXTRA]
+  const bookStores = [...BOOK_STORES, ...EXTRA]
+  const writable = book => book.datasetVersion === ACCOUNT_VERSIONS.dataset || (phase03 !== null && book.datasetVersion === phase03.versions.dataset)
   async function readControl(tx) {
     const value = await tx.get('control', CONTROL) ?? INITIAL
     requireThat(value.datasetVersion === VERSIONS.dataset ||
@@ -257,7 +277,8 @@ export function createEngine(port, {
       const existing = hasLegacy && legacyReader ? legacyReader() : []
       const guardLegacy = purpose === 'migration' || (hasLegacy && existing.some(([, value]) => value !== null))
       const book = { id: bookId, lineageId: snapshot.lineageId, timezone: snapshot.timezone, status: 'candidate',
-        purpose, checksum, ...(accountsEnabled ? { datasetVersion: snapshot.datasetVersion } : {}), preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
+        purpose, checksum, ...(accountsEnabled ? { datasetVersion: snapshot.datasetVersion } : {}),
+        ...(phase03 && snapshot.datasetVersion === phase03.versions.dataset ? { capabilities: compiled.capabilities } : {}), preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
         migrationKey: hasLegacy ? snapshot.archive.migrationKey : null }
       if (guardLegacy) requireThat(legacyReader && canonical(existing) === canonical(snapshot.archive.source), 'LEGACY_DIVERGED')
       await tx.add('books', book)
@@ -267,7 +288,7 @@ export function createEngine(port, {
       await addRows(tx, 'balances', bookId, [...compiled.balances].map(([accountId, minor]) => ({ accountId, minor: exactBalance(minor) })))
       await addRows(tx, 'audit', bookId, compiled.audit)
       await addRows(tx, 'claims', bookId, compiled.claims)
-      if (accountsEnabled) for (const store of ACCOUNT_STORE_NAMES) await addRows(tx, store, bookId, compiled.extras[store])
+      for (const store of EXTRA) await addRows(tx, store, bookId, compiled.extras[store] ?? [])
       if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
       return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
     })
@@ -282,10 +303,11 @@ export function createEngine(port, {
       requireThat(book && book.status !== 'candidate', 'BOOK_NOT_AVAILABLE')
       const audit = withoutBook(await tx.list('audit', [resolved]))
       const snapshot = emptySnapshot(book.lineageId, book.timezone, book.datasetVersion ?? VERSIONS.dataset)
+      if (phase03 && book.datasetVersion === phase03.versions.dataset) snapshot.capabilities = book.capabilities
       snapshot.log = audit.map(({ command, clock, plan }) => ({ command, clock, ...(plan ? { plan } : {}) }))
       snapshot.archive = (await tx.get('archives', [resolved, 'source']))?.value ?? null
-      const extras = accountsEnabled ? Object.fromEntries(await Promise.all(ACCOUNT_STORE_NAMES.map(async store =>
-        [store, withoutBook(await tx.list(store, [resolved]))]))) : {}
+      const extras = Object.fromEntries(await Promise.all(EXTRA.map(async store =>
+        [store, withoutBook(await tx.list(store, [resolved]))])))
       return { snapshot, audit, book, extras, events: withoutBook(await tx.list('journal', [resolved])),
         accounts: withoutBook(await tx.list('accounts', [resolved])), postings: withoutBook(await tx.list('postings', [resolved])),
         claims: withoutBook(await tx.list('claims', [resolved])), balances: withoutBook(await tx.list('balances', [resolved])) }
@@ -296,7 +318,7 @@ export function createEngine(port, {
 
   async function verifiedSnapshot(bookId) {
     const data = await readSnapshot(bookId)
-    const compiled = await compileSnapshot(data.snapshot)
+    const compiled = await compileSnapshot(data.snapshot, phase03)
     const matches = (a, b) => requireThat(canonical(a) === canonical(b), 'REPLAY_MISMATCH')
     matches(data.book.meta, compiled.meta)
     matches(data.events, compiled.events)
@@ -306,8 +328,9 @@ export function createEngine(port, {
     matches(data.claims, sortedRecords(compiled.claims, row => canonical([row.type, row.key])))
     matches(data.balances, sortedRecords([...compiled.balances].map(([accountId, minor]) =>
       ({ accountId, minor: exactBalance(minor) })), row => row.accountId))
-    if (accountsEnabled) for (const store of ACCOUNT_STORE_NAMES) matches(data.extras[store],
-      sortedRecords(compiled.extras[store], row => row.id))
+    for (const store of EXTRA) matches(data.extras[store], sortedRecords(compiled.extras[store] ?? [], row => row.id))
+    // D66: the capabilities the book declares are those its log needs.
+    if (phase03 && data.book.datasetVersion === phase03.versions.dataset) matches(data.book.capabilities, compiled.capabilities)
     return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
   }
 
@@ -336,7 +359,7 @@ export function createEngine(port, {
     async stageEmpty(bookId, timezone, expected) {
       const context = copyJSON(expected)
       const snapshot = emptySnapshot(bookId, timezone, accountsEnabled ? ACCOUNT_VERSIONS.dataset : VERSIONS.dataset)
-      return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), context, 'empty')
+      return stage(bookId, snapshot, await compileSnapshot(snapshot, phase03), await digest(canonical(snapshot)), context, 'empty')
     },
     async stagePromotion(bookId, expected) {
       requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
@@ -344,7 +367,7 @@ export function createEngine(port, {
       const { snapshot } = await verifiedSnapshot(expected.activeBookId)
       requireThat(snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       snapshot.datasetVersion = ACCOUNT_VERSIONS.dataset
-      return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), expected, 'promotion')
+      return stage(bookId, snapshot, await compileSnapshot(snapshot, phase03), await digest(canonical(snapshot)), expected, 'promotion')
     },
     async previewRestore(raw) {
       const expected = await run(['control', 'accounts', 'balances', ...(accountsEnabled ? ['cardContracts'] : [])], READ, async tx => {
@@ -357,7 +380,7 @@ export function createEngine(port, {
           id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest)
+      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest, phase03)
       requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
@@ -368,7 +391,7 @@ export function createEngine(port, {
     },
     async stageRestore({ bookId, raw, expected, confirmation }) {
       const context = copyJSON(expected)
-      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest)
+      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest, phase03)
       requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
       return stage(bookId, snapshot, compiled, checksum, context, 'restore')
     },
@@ -426,7 +449,7 @@ export function createEngine(port, {
         }
         compare(context, control)
         if (accountsEnabled) {
-          requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+          requireThat(writable(book), 'PROMOTION_REQUIRED')
           if (command.action === 'reconcile.record') {
             requireThat(token === reconciliationToken(context, command), 'INVALID_RECONCILIATION_TOKEN')
           }
@@ -512,7 +535,7 @@ export function createEngine(port, {
         requireThat(expected.activeBookId && !expected.purge, 'NO_ACTIVE_BOOK')
         const id = expected.activeBookId
         const book = await tx.get('books', id)
-        requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+        requireThat(writable(book), 'PROMOTION_REQUIRED')
         const evidence = await reconciliationEvidence(book.meta, observation, {
           ...accountReader(tx, id),
           getAccounts: async ids => new Map(await Promise.all(ids.map(async key => [key, await tx.get('accounts', [id, key])])))
@@ -612,7 +635,7 @@ export function createEngine(port, {
     },
     async exportBackup(bookId) {
       const { snapshot } = await verifiedSnapshot(bookId)
-      return encodeBackup(snapshot, digest)
+      return encodeBackup(snapshot, digest, phase03)
     },
     async discardCandidate(bookId, expected, checksum) {
       identifier(bookId)

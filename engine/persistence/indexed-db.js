@@ -24,6 +24,14 @@ export function openAccountsIndexedDB(options = {}) {
   return openDatabase({ name: 'wealth-os-phase02', ...options, version: ACCOUNT_VERSIONS.database }, ACCOUNT_VERSIONS.database, ACCOUNT_STORES)
 }
 
+// D66 barrier: a Phase 03 database is IndexedDB version 3 (Phase 02 stores plus the Phase 03 ones, created additively on
+// upgrade). A release that knows only version 2 cannot open it (VersionError → INCOMPATIBLE_DATABASE) and writes nothing.
+export function openPhase03IndexedDB(options = {}, phase03) {
+  requireThat(phase03?.versions?.database > ACCOUNT_VERSIONS.database, 'INCOMPATIBLE_DATABASE')
+  return openDatabase({ name: 'wealth-os-phase03', ...options, version: phase03.versions.database }, phase03.versions.database,
+    { ...ACCOUNT_STORES, ...phase03.stores })
+}
+
 export function openIndexedDB(options = {}) {
   return openDatabase(options, VERSIONS.database, {})
 }

@@ -11,7 +11,6 @@
 // context, so nothing is lost and nothing is recorded twice. Other tabs are told through a BroadcastChannel.
 import { createEngine } from '../../../engine/application/engine.js'
 import { memoryStore } from '../../../engine/persistence/memory.js'
-import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
 import { clockIn } from '../../../engine/domain/calendar.js'
 import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../../engine/experimental/quick-entry.js'
 import { metric, monthFigures } from '../../../engine/experimental/metric-quality.js'
@@ -23,7 +22,7 @@ import { createEmptyBook, ensureFees, FEES } from './structure.js'
 // D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
 export { DATABASE } from './database.js'
-import { DATABASE } from './database.js'
+import { DATABASE, ENGINE_EXTENSION, openBookDatabase } from './database.js'
 // Build variant (app/build.mjs --qa): only QA builds prepare the synthetic demo book and carry the QA Center.
 export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
@@ -175,7 +174,7 @@ export async function fresh() {
 async function seedDurably(progress) {
   let instant = null
   const memory = memoryStore()
-  const seeding = createEngine(memory, { accountsEnabled: true, clock: z => clockIn(z)(instant ?? new Date()) })
+  const seeding = createEngine(memory, { accountsEnabled: true, phase03: ENGINE_EXTENSION, clock: z => clockIn(z)(instant ?? new Date()) })
   const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at => { instant = at ? new Date(at) : null })
   const raw = await seeding.exportBackup()
   const e = store.engine
@@ -193,9 +192,9 @@ async function seedDurably(progress) {
   savePreferences()
 }
 
-export async function boot(progress, { open = options => openAccountsIndexedDB(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
+export async function boot(progress, { open = options => openBookDatabase(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
   store.port = await open({ name: DATABASE, onBlocked, onVersionChange })
-  store.engine = createEngine(store.port, { accountsEnabled: true, notify: message => { if (message.type === 'commit') { stale = true; announce() } } })
+  store.engine = createEngine(store.port, { accountsEnabled: true, phase03: ENGINE_EXTENSION, notify: message => { if (message.type === 'commit') { stale = true; announce() } } })
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
   store.legacy = await detectLegacy()

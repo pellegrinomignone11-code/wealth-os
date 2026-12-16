@@ -15,7 +15,7 @@ import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js
 import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
 
-import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the isolation fingerprint
+import { DATABASE as ACTIVE_DATABASE, DATABASE_VERSION, ENGINE_EXTENSION, openBookDatabase } from '../app/database.js' // read only, for the isolation fingerprint
 const CENTER_VERSION = 1
 const all = ['quick', 'full', 'stress'], full = ['full', 'stress'], stress = ['stress']
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -114,15 +114,15 @@ async function compatibilityRow(q) {
   if (!list) throw blocked('indexedDB.databases() non disponibile in questo browser')
   const active = list.find(db => db.name === ACTIVE_DATABASE)
   q.equal('Archivio attivo presente', Boolean(active), true)
-  q.equal('Nessun downgrade: versione dell’archivio ≤ versione della build', active.version <= ACCOUNT_VERSIONS.database, true)
-  q.equal('Versione dell’archivio = versione della build', active.version, ACCOUNT_VERSIONS.database)
-  return { database: active.version, build: ACCOUNT_VERSIONS.database, planBackup: PLAN_BACKUP_VERSION }
+  q.equal('Nessun downgrade: versione dell’archivio ≤ versione della build', active.version <= DATABASE_VERSION, true)
+  q.equal('Versione dell’archivio = versione della build', active.version, DATABASE_VERSION)
+  return { database: active.version, build: DATABASE_VERSION, planBackup: PLAN_BACKUP_VERSION }
 }
 // Only booleans leave this function: no identifier or digest of the active book enters the report.
 async function fingerprint() {
-  const port = await openAccountsIndexedDB({ name: ACTIVE_DATABASE })
+  const port = await openBookDatabase({ name: ACTIVE_DATABASE })
   try {
-    const probe = createEngine(port, { accountsEnabled: true })
+    const probe = createEngine(port, { accountsEnabled: true, phase03: ENGINE_EXTENSION })
     const c = await probe.context()
     return { revision: c.revision, generation: c.generation, book: c.activeBookId,
       totals: c.activeBookId ? await sha256(canonical((await probe.query()).totals)) : null,
@@ -337,7 +337,7 @@ async function report(state, model) {
   return {
     schema: 'wealth-os-qa-center-report-1', centerVersion: CENTER_VERSION, runner: { RUNNER_VERSION, SUITE_VERSION },
     exportedAt: new Date().toISOString(),
-    build: { version: qa().version, built: qa().built, commit: state.build?.commit ?? null, worker: await workerVersion(), database: ACCOUNT_VERSIONS.database, planBackup: PLAN_BACKUP_VERSION },
+    build: { version: qa().version, built: qa().built, commit: state.build?.commit ?? null, worker: await workerVersion(), database: DATABASE_VERSION, planBackup: PLAN_BACKUP_VERSION },
     device: device(model),
     storage: await navigator.storage?.estimate?.().then(e => ({ usage: e.usage, quota: e.quota })).catch(() => null) ?? null,
     persisted: await navigator.storage?.persisted?.().catch(() => null) ?? null,
