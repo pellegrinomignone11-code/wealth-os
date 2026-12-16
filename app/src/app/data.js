@@ -225,7 +225,17 @@ export async function commit(command, scope = null, confirmed = null) {
   for (let attempt = 0; ; attempt++) {
     const context = await store.engine.context()
     if (scope && !sameScope(scope, context)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
-    if (confirmed) await confirmed(context)
+    // Gate M1: a command already written (outcome lost, then resent) returns its receipt, with no second write and no
+    // re-check of conditions it has itself changed. The engine compares book, generation and canonical payload.
+    if (confirmed) {
+      const receipt = await store.engine.receipt(command, context).catch(error => {
+        if (error.code === 'STALE_CONTEXT') return undefined // another book/generation now: the scope check above decides
+        throw error
+      })
+      if (receipt === undefined) { if (attempt === 2) throw Object.assign(new Error('Contesto cambiato'), { code: 'STALE_CONTEXT' }); continue }
+      if (receipt) return receipt
+      await confirmed(context)
+    }
     try { return await store.engine.dispatch(command, context) }
     catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }
   }

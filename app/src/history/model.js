@@ -56,6 +56,13 @@ export function buildHistory({ events, cardEvents = new Map(), ledger }) {
     if (row.kind === 'refund') { original.refunds.push(row.id); original.refunded += row.effect }
     if (!row.cardId) row.cardId = original.cardId
   }
+  // The amount a filter compares (gate M1): what was transferred for a transfer or a card payment (never its fee alone),
+  // the economic effect otherwise, the moved amount for a one-sided correction; a reversal has its original's amount.
+  for (const row of rows.values()) {
+    const inflow = row.money.reduce((sum, a) => a.minor > 0n ? sum + a.minor : sum, 0n)
+    row.amount = row.type === 'transfer' ? inflow : row.effect !== 0n ? (row.effect < 0n ? -row.effect : row.effect) : row.moved
+  }
+  for (const row of rows.values()) if (row.kind === 'reversal' && rows.get(row.originalId)) row.amount = rows.get(row.originalId).amount
   for (const row of rows.values()) {
     row.refundable = row.reversedBy || !SPENDING.has(row.kind) ? 0n : row.spent - row.refunded
     row.status = row.reversedBy ? 'reversed' : row.refunded > 0n && row.refundable === 0n ? 'refunded' : row.refunded > 0n ? 'partial' : 'active'
@@ -93,10 +100,24 @@ export function searchText(m, names) {
 }
 
 export const EMPTY_FILTERS = Object.freeze({ query: '', from: '', to: '', accounts: [], cards: [], types: [], categories: [], merchant: '', statuses: [], min: '', max: '' })
+// A filter is applied only when every bound is valid: amounts as euros with at most 2 decimals, and no inverted range
+// (amounts or dates). The sheet shows the problem and keeps «Mostra» disabled; nothing half-valid stays active.
+export function filterProblems(f) {
+  const min = f.min ? euroToMinor(f.min) : 0n, max = f.max ? euroToMinor(f.max) : 0n
+  const problems = []
+  if (min === null) problems.push('min')
+  if (max === null) problems.push('max')
+  if (min !== null && max !== null && f.min && f.max && min > max) problems.push('amount-range')
+  if (f.from && f.to && f.from > f.to) problems.push('date-range')
+  return problems
+}
+export const PROBLEM_TEXT = { min: 'Importo minimo non valido.', max: 'Importo massimo non valido.',
+  'amount-range': 'L’importo minimo supera il massimo.', 'date-range': 'La data iniziale è successiva a quella finale.',
+  date: 'Data non valida: usa gg/mm/aaaa.' }
 export const activeFilterCount = f => ['from', 'to', 'merchant', 'min', 'max'].filter(k => f[k]).length +
   ['accounts', 'cards', 'types', 'categories', 'statuses'].reduce((n, k) => n + f[k].length, 0)
 
-// Amount bounds are typed as euros ("12,50"): compared with the movement's size (|effect|, or the moved amount).
+// Amount bounds are typed as euros ("12,50") and compared with the movement's `amount`.
 export const euroToMinor = text => {
   const match = /^\s*(\d{1,9})(?:[,.](\d{1,2}))?\s*$/.exec(String(text ?? ''))
   return match ? BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0')) : null
@@ -105,6 +126,7 @@ export function applyFilters(movements, f, names) {
   const tokens = fold(f.query).split(/\s+/).filter(Boolean)
   const min = euroToMinor(f.min), max = euroToMinor(f.max)
   const merchant = fold(f.merchant)
+  if (filterProblems(f).length) return [] // an invalid bound is never silently ignored
   return movements.filter(m => {
     if (f.from && m.date < f.from) return false
     if (f.to && m.date > f.to) return false
@@ -114,9 +136,8 @@ export function applyFilters(movements, f, names) {
     if (f.categories.length && !m.categories.some(c => f.categories.includes(c.id))) return false
     if (merchant && !fold(m.reason).includes(merchant)) return false
     if (f.statuses.length && !f.statuses.includes(m.status)) return false
-    const size = m.effect !== 0n ? (m.effect < 0n ? -m.effect : m.effect) : m.moved
-    if (min !== null && size < min) return false
-    if (max !== null && size > max) return false
+    if (min !== null && m.amount < min) return false
+    if (max !== null && m.amount > max) return false
     if (tokens.length) { const text = searchText(m, names); if (!tokens.every(t => text.includes(t))) return false }
     return true
   })
@@ -136,7 +157,8 @@ export function groupByDay(movements) {
 // Semicolon-separated (Italian spreadsheets), UTF-8 with BOM. Text cells that a spreadsheet would read as a formula
 // (= + - @, tab, carriage return at the start) are neutralised with a leading apostrophe. Amounts are generated here
 // as plain numbers ("-41,50") and never come from free text, so they stay numeric.
-const FORMULA = /^[=+\-@\t\r]/
+// Gate M1: also after leading whitespace or control characters (" =1+1", "\u0000=…"), and the full-width forms.
+const FORMULA = /^[\s\u0000-\u001f\u007f-\u009f\u00a0\u2000-\u200b\u2028\u2029\u3000\ufeff]*[=+\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]/
 export const csvText = value => {
   const text = String(value ?? '')
   const safe = FORMULA.test(text) ? "'" + text : text

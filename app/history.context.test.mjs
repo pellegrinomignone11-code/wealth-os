@@ -263,6 +263,19 @@ test('P2: date impossibili nei filtri rifiutate senza eccezioni', { timeout: 200
     outcome(!a.errors.length && await field.getAttribute('aria-invalid') === String(invalid), `date ${text}: ${invalid ? 'refused' : 'accepted'} without exception${a.errors.length ? ' — ' + a.errors.join(', ') : ''}`)
     a.errors.length = 0
   }
+  // Gate M1: an invalid or inverted amount bound is shown and never applied.
+  await field.fill('')
+  const apply = a.locator('[data-action=history-filters-apply]')
+  for (const [min, max, text] of [['abc', '', /minimo non valido/], ['50', '10', /supera il massimo/], ['10,999', '', /minimo non valido/]]) {
+    await a.locator('[data-field=history-min]').fill(min)
+    await a.locator('[data-field=history-max]').fill(max)
+    await a.waitForFunction(() => document.querySelector('[data-action=history-filters-apply]')?.disabled === true, null, { timeout: 5000 }).catch(() => {})
+    outcome(await apply.isDisabled() && text.test(await a.locator('.history-filter-state').innerText()), `amount ${min}–${max}: not applicable, explained`)
+  }
+  await a.locator('[data-field=history-min]').fill('10')
+  await a.locator('[data-field=history-max]').fill('50')
+  await a.waitForFunction(() => document.querySelector('[data-action=history-filters-apply]')?.disabled === false, null, { timeout: 5000 }).catch(() => {})
+  outcome(!(await apply.isDisabled()), 'a valid range is applicable')
   assert.deepEqual(a.errors, [])
   await ctx.close()
 })

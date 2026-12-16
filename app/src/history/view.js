@@ -3,7 +3,7 @@
 // formats. The few styles of their own live in HISTORY_CSS, injected only when the history is used (Phase 03 builds).
 import { escape, ICON, ICON_LARGE, listRow, money, plain } from '../ui/components.js'
 import { CATEGORY_GLYPH, glyph } from '../ui/glyphs.js'
-import { activeFilterCount, CLOSED_MOVEMENT_MESSAGE, groupByDay, KIND_LABEL, STATUS_LABEL, TYPE_LABEL } from './model.js'
+import { activeFilterCount, CLOSED_MOVEMENT_MESSAGE, filterProblems, groupByDay, KIND_LABEL, PROBLEM_TEXT, STATUS_LABEL, TYPE_LABEL } from './model.js'
 
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
 const SHORT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
@@ -159,7 +159,7 @@ export function reverseView(m, s) {
 
 // Filters: a sheet from the bottom, every group combinable; the primary action shows how many results it will give.
 export const refundAmount = minor => minor === null || minor === undefined ? '<span class="money dim">—</span>' : money(minor, { sign: true, cls: 'positive' })
-export function filtersView(h, draft, resultCount, categoryIds, dateText = { from: '', to: '' }) {
+export function filtersView(h, draft, resultCount, categoryIds, dateText = { from: '', to: '' }, problems = filterProblems(draft)) {
   const group = (titleText, key, values, label) => values.length ? `<p class="label">${escape(titleText)}</p><div class="history-toggles">${values.map(v =>
     `<button class="history-chip ${draft[key].includes(v) ? 'on' : ''}" data-action="history-toggle" data-key="${key}" data-value="${escape(v)}" aria-pressed="${draft[key].includes(v)}">${escape(label(v))}</button>`).join('')}</div>` : ''
   return `<button class="scrim" data-action="history-filters-close" aria-label="Chiudi i filtri"></button>
@@ -175,9 +175,10 @@ export function filtersView(h, draft, resultCount, categoryIds, dateText = { fro
     ${group('Categoria', 'categories', categoryIds, h.names.category)}
     <label class="history-field"><span class="label">Esercente o descrizione</span><input data-field="history-merchant" value="${escape(draft.merchant)}" autocomplete="off"></label>
     <p class="label">Importo</p><div class="history-pair">
-      <label class="history-field"><span class="label">Da €</span><input inputmode="decimal" data-field="history-min" value="${escape(draft.min)}" autocomplete="off"></label>
-      <label class="history-field"><span class="label">A €</span><input inputmode="decimal" data-field="history-max" value="${escape(draft.max)}" autocomplete="off"></label></div>
-    <button class="primary" data-action="history-filters-apply">Mostra ${resultCount === 1 ? '1 risultato' : `${resultCount} risultati`}</button>
+      <label class="history-field"><span class="label">Da €</span><input inputmode="decimal" data-field="history-min" value="${escape(draft.min)}" autocomplete="off" aria-invalid="${problems.includes('min') || problems.includes('amount-range')}"></label>
+      <label class="history-field"><span class="label">A €</span><input inputmode="decimal" data-field="history-max" value="${escape(draft.max)}" autocomplete="off" aria-invalid="${problems.includes('max') || problems.includes('amount-range')}"></label></div>
+    <p class="flag history-filter-state" role="status">${escape(problems.map(p => PROBLEM_TEXT[p]).join(' '))}</p>
+    <button class="primary" data-action="history-filters-apply" ${problems.length ? 'disabled' : ''}>Mostra ${resultCount === 1 ? '1 risultato' : `${resultCount} risultati`}</button>
     <button class="text-button" data-action="history-filters-clear">Azzera i filtri</button>
   </div>`
 }

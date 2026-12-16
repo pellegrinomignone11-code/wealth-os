@@ -1,7 +1,7 @@
 // Phase 03 · M1 Smart Transaction History — state and actions, wired into the app by main.js in Phase 03 builds only.
 // Writes only through existing engine contracts (money.reverse, refund); every other interaction is read-only.
 import * as data from '../app/data.js'
-import { applyFilters, CLOSED_MOVEMENT_MESSAGE, EMPTY_FILTERS, euroToMinor, monthSummary, toCsv } from './model.js'
+import { applyFilters, CLOSED_MOVEMENT_MESSAGE, EMPTY_FILTERS, euroToMinor, filterProblems, monthSummary, PROBLEM_TEXT, toCsv } from './model.js'
 import { readHistory, refundMovement, reverseMovement } from './source.js'
 import { detailView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
 import { plain } from '../ui/components.js'
@@ -78,10 +78,19 @@ export function italianDate(text) {
   return `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`
 }
 function syncDate(input, value) { input.setAttribute('aria-invalid', String(Boolean(value) && !italianDate(value))) }
+// Every problem of the draft, typed dates included: a date not yet valid is not silently dropped.
+const problemsOf = s => [...filterProblems(s.draft), ...(['from', 'to'].some(k => s.dateText?.[k] && !s.draft[k]) ? ['date'] : [])]
 async function syncFilterCount(s) {
   const h = await model(), n = results(h, s.draft).length
+  const problems = problemsOf(s)
   const button = hooks.app.querySelector('[data-action="history-filters-apply"]')
-  if (button) button.textContent = `Mostra ${n === 1 ? '1 risultato' : `${n} risultati`}`
+  if (button) { button.textContent = `Mostra ${n === 1 ? '1 risultato' : `${n} risultati`}`; button.disabled = problems.length > 0 }
+  const state = hooks.app.querySelector('.history-filter-state')
+  if (state) state.textContent = problems.map(p => PROBLEM_TEXT[p]).join(' ')
+  for (const [field, keys] of [['history-min', ['min', 'amount-range']], ['history-max', ['max', 'amount-range']]]) {
+    const input = hooks.app.querySelector(`[data-field="${field}"]`)
+    if (input) input.setAttribute('aria-invalid', String(keys.some(k => problems.includes(k))))
+  }
 }
 
 // Idle for the QA package's update script: an open selection is a choice in progress.
@@ -166,7 +175,7 @@ export async function drawHistorySheet(s) {
   }
   if (s.kind === 'history-filters') {
     const categories = [...data.choices().expenseCategories, ...data.choices().incomeCategories]
-    return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories, s.dateText)
+    return (await drawHistory()) + filtersView(h, s.draft, results(h, s.draft).length, categories, s.dateText, problemsOf(s))
   }
   return ''
 }
@@ -210,7 +219,7 @@ export const historyActions = {
   'history-more': () => { history.limit += PAGE },
   'history-filters': () => { hooks.ui.sheet = { kind: 'history-filters', draft: structuredClone(history.filters), dateText: { from: isoToItalian(history.filters.from), to: isoToItalian(history.filters.to) } } },
   'history-filters-close': () => { hooks.ui.sheet = null },
-  'history-filters-apply': s => { history.filters = { ...s.draft, query: history.filters.query }; history.limit = PAGE; hooks.ui.sheet = null },
+  'history-filters-apply': s => { if (problemsOf(s).length) return; history.filters = { ...s.draft, query: history.filters.query }; history.limit = PAGE; hooks.ui.sheet = null },
   'history-filters-clear': s => { s.draft = { ...EMPTY_FILTERS }; s.dateText = { from: '', to: '' } },
   'history-toggle': (s, el) => {
     const list = s.draft[el.dataset.key], value = el.dataset.value

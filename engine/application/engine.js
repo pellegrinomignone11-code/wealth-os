@@ -452,6 +452,22 @@ export function createEngine(port, {
     // previewPlan runs the plan in a write transaction that is always rolled back. A reconcile.record step without
     // `evidence` receives the evidence of the book as the previous steps leave it. The returned commands are the exact
     // payloads dispatchPlan will store, and `token` binds them to the context the user confirmed.
+    // Phase 03 (gate M1, receipt after a lost outcome): the receipt of a command already written, read in one snapshot
+    // with the active book. Same book and generation as `scope`, or STALE_CONTEXT; the stored command must be canonically
+    // identical to `input`, or COMMAND_PAYLOAD_MISMATCH. An id alone is never taken as proof. null when not written.
+    async receipt(input, scope) {
+      const command = copyJSON(input)
+      identifier(command.id)
+      return run(['control', 'claims', 'audit'], READ, async tx => {
+        const control = await readControl(tx)
+        requireThat(sameGeneration(scope, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
+        const claimed = await claimOf(tx, control.activeBookId, command.id)
+        if (claimed === undefined) return null
+        const existing = await tx.get('audit', [control.activeBookId, claimed])
+        requireThat(existing && canonical(existing.command) === canonical(command), 'COMMAND_PAYLOAD_MISMATCH')
+        return { ...existing.result, revision: control.revision, retry: true }
+      })
+    },
     async previewPlan(input, expected) {
       requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
       const steps = planInput(input, false)

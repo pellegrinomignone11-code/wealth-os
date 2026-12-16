@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { memoryStore } from '../engine/persistence/memory.js'
-import { activeFilterCount, applyFilters, csvText, EMPTY_FILTERS, euroToMinor, groupByDay, monthSummary, toCsv } from './src/history/model.js'
+import { activeFilterCount, applyFilters, buildHistory, csvText, EMPTY_FILTERS, euroToMinor, filterProblems, groupByDay, monthSummary, toCsv } from './src/history/model.js'
 
 globalThis.__QA_BUILD__ = true
 const data = await import('./src/app/data.js')
@@ -156,4 +156,64 @@ test('M1 temporaneo: la chiusura durante la conferma blocca Annulla, ma non il r
   const final = await readHistory()
   assert.equal(final.byId.get('p03-refund-closed').kind, 'refund')
   assert.equal(final.byId.get('p03-reverse-open').kind, 'reversal')
+})
+
+// Gate M1 — the independent probe Probe-M1-Retry.mjs (Codex), made a permanent regression: a refund whose outcome is
+// lost is resent with the same id, payload, scope and confirmed preview. It must return the existing receipt, with no
+// second write and the revision unchanged; the same id with another payload, or in another book/generation, is refused.
+test('Gate M1: ricevuta idempotente dopo esito perso; collisione di payload e altro contesto rifiutati', async () => {
+  const h = await readHistory()
+  const original = h.movements.find(m => m.kind === 'cardPurchase' && m.refundable >= 2n)
+  const args = [original, { minor: 1n, reason: 'Probe sintetico' }, 'probe-ack-retry', h.scope]
+  const first = await refundMovement(...args)
+  assert.equal(first.retry, false)
+  const before = await data.store.engine.context()
+  const second = await refundMovement(...args)
+  assert.equal(second.retry, true, 'the existing receipt')
+  assert.deepEqual({ ...second, retry: false, revision: before.revision }, { ...first, revision: before.revision })
+  const after = await data.store.engine.context()
+  assert.equal(after.revision, before.revision, 'no second write')
+  assert.equal((await readHistory()).byId.get(original.id).refunds.filter(id => id === args[2]).length, 1)
+  // Same id, different payload: refused, nothing written. An id is never taken as proof without its payload.
+  await assert.rejects(refundMovement(original, { minor: 2n, reason: 'Probe sintetico' }, 'probe-ack-retry', h.scope), { code: 'COMMAND_PAYLOAD_MISMATCH' })
+  assert.equal((await data.store.engine.context()).revision, before.revision)
+  // The receipt is read only for the same book and generation (a restored copy has the same command ids).
+  const command = (await data.store.port.transaction(['audit'], 'readonly', tx => tx.list('audit', [h.scope.activeBookId])))
+    .find(a => a.command.id === 'probe-ack-retry').command
+  await assert.rejects(data.store.engine.receipt(command, { ...h.scope, generation: h.scope.generation + 1 }), { code: 'STALE_CONTEXT' })
+  await assert.rejects(refundMovement(...args.slice(0, 3), { ...h.scope, generation: h.scope.generation + 1 }), { code: 'BOOK_CHANGED' })
+})
+
+test('Gate M1: filtri sugli importi — trasferimenti con commissione, limiti non validi, intervalli invertiti', () => {
+  const ledger = [{ id: 'bank', class: 'asset', monetary: true }, { id: 'save', class: 'asset', monetary: true }, { id: 'fees', class: 'expense' },
+    { id: 'food', class: 'expense' }]
+  const { movements } = buildHistory({ ledger, events: [
+    { id: 't', kind: 'transfer', date: '2026-01-02', sequence: 1, postings: [{ accountId: 'bank', minor: '-10150' }, { accountId: 'save', minor: '10000' }, { accountId: 'fees', minor: '150' }] },
+    { id: 'e', kind: 'expense', date: '2026-01-03', sequence: 2, postings: [{ accountId: 'bank', minor: '-4000' }, { accountId: 'food', minor: '4000' }] },
+    { id: 'r', kind: 'reversal', originalId: 't', date: '2026-01-04', sequence: 3, postings: [{ accountId: 'bank', minor: '10150' }, { accountId: 'save', minor: '-10000' }, { accountId: 'fees', minor: '-150' }] }] })
+  const ids = f => applyFilters(movements, { ...EMPTY_FILTERS, ...f }, {}).map(m => m.id).sort()
+  assert.deepEqual(ids({ min: '100' }), ['r', 't'], '100 € transferred, with 1,50 € fee, is found from 100 €; its reversal too')
+  assert.deepEqual(ids({ max: '50' }), ['e'], 'the fee alone is not the amount of a transfer')
+  assert.deepEqual(ids({ min: '40', max: '40' }), ['e'])
+  for (const f of [{ min: 'abc' }, { max: '1.2.3' }, { min: '10,999' }, { min: '-5' }, { min: '50', max: '10' }, { from: '2026-02-01', to: '2026-01-01' }]) {
+    assert.ok(filterProblems({ ...EMPTY_FILTERS, ...f }).length > 0, JSON.stringify(f))
+    assert.deepEqual(ids(f), [], 'an invalid filter never matches silently: ' + JSON.stringify(f))
+  }
+  assert.deepEqual(filterProblems({ ...EMPTY_FILTERS, min: '10', max: '10' }), [])
+})
+
+test('Gate M1: CSV — prefissi formula anche dopo spazi e caratteri di controllo; importi numerici; BOM e righe multiple', async () => {
+  for (const [input, want] of [[' =1+1', "' =1+1"], ['  +1', "'  +1"], ['\u0000=cmd', "'\u0000=cmd"], [' @x', "' @x"],
+    ['　-1', "'　-1"], ['＝1+1', "'＝1+1"], ['﻿=1', "'﻿=1"], ['\t1', "'\t1"], ['\r=1', `"'\r=1"`],
+    ['a\n=1', '"a\n=1"'], ['Bar = 1', 'Bar = 1'], ['Caffè', 'Caffè']])
+    assert.equal(csvText(input), want, JSON.stringify(input))
+  const h = await readHistory()
+  const rows = h.movements.slice(0, 3).map((m, i) => ({ ...m, reason: [' =HYPERLINK("x")', '\u0007+1; "q"', 'riga\nnuova'][i] }))
+  const csv = toCsv(rows, h.names)
+  assert.ok(csv.startsWith('﻿'), 'BOM')
+  const body = csv.slice(1)
+  assert.ok(body.includes(`"' =HYPERLINK(""x"")"`), 'quoted, neutralised')
+  assert.ok(body.includes(`"'\u0007+1; ""q"""`), 'control, delimiter and quotes')
+  assert.ok(body.includes('"riga\nnuova"'), 'multi-line cell quoted')
+  for (const line of body.trim().split('\r\n').slice(1)) assert.match(line.match(/;(-?\d+,\d{2});/)?.[1] ?? '', /^-?\d+,\d{2}$/, 'amounts stay numeric')
 })
