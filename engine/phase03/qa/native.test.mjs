@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
+import { readFileSync } from 'node:fs'
 import { serveQA } from '../../qa/server.mjs'
 
 let site, browser
@@ -16,7 +17,8 @@ async function open(page) {
   await page.evaluate(async () => {
     const qa = { ...await import('../engine/accounts/fixtures.js'), ...await import('../engine/application/engine.js'),
       ...await import('../engine/persistence/indexed-db.js'), ...await import('../engine/phase03/index.js'),
-      ...await import('../engine/phase03/allocation.js'), ...await import('../engine/phase03/qa/bound.js') }
+      ...await import('../engine/phase03/allocation.js'), ...await import('../engine/phase03/qa/bound.js'),
+      ...await import('../engine/phase03/read.js'), ...await import('../engine/phase03/guard.js') }
     // Live Phase 03 commands carry the lifecycle contract and the D68 conditions the app adds (qa/bound.js).
     qa.p03 = port => qa.bound(qa.createEngine(port, { accountsEnabled: true, clock: qa.clock, phase03: qa.PHASE03 }), port)
     qa.v2 = port => qa.createEngine(port, { accountsEnabled: true, clock: qa.clock })
@@ -298,5 +300,86 @@ test('P03-N5: D76/D77 su IndexedDB nativo — copertura e associazione parziale 
     assert.deepEqual(result, { refused: 'OCCURRENCE_AMOUNT_DIFFERS', unchanged: true, raceOutcome: result.raceOutcome, state: 'partial', minor: '3000', expected: '8000', difference: 'partial',
       contract: 'd77', onlyOne: true, coverage: { since: '2026-01-01', until: null, gaps: [] }, restoredSame: true, afterRestore: 'partial', expectedVersion: true })
     assert.ok(['OCCURRENCE_ALREADY_DECIDED+OK', 'OK+STALE_CONTEXT'].includes(result.raceOutcome), result.raceOutcome)
+  } finally { await context.close() }
+})
+
+// Structural Hardening § 3 (D68 on dues) and § 4 (D83) with two real IndexedDB connections on the same database.
+test('P03-N6: due connessioni — condizioni mostrate superate da uno storno dell’altra connessione, conferme concorrenti sulla stessa scadenza', async () => {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async () => {
+      const { qa } = window
+      const name = 'p03-sh-native'
+      await qa.drop(name)
+      const a = await qa.openPhase03IndexedDB({ name }, qa.PHASE03), b = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const ea = qa.p03(a), eb = qa.p03(b)
+      await qa.seed(ea); await qa.categories(ea)
+      await qa.send(ea, qa.command('rec', 'meta.put', { kind: 'recurrence', key: 'gym', expectedVersion: 0, value: { label: 'gym', kind: 'subscription', minor: '4000', estimate: false,
+        schedule: { anchor: qa.date, frequency: 'monthly', interval: 1 }, accountId: 'bank', cardId: null, categoryId: 'home', until: null, state: 'active', endedOn: null } }))
+      const pay = (id, minor, extra = {}) => qa.command(id, 'plan.occurrence', { contract: 'd77', recurrenceId: 'gym', due: qa.date, decision: 'confirm', ...extra,
+        movement: { type: 'expense', date: qa.date, minor, accountId: 'bank', categoryId: 'home', reason: 'Palestra' } })
+      await qa.send(ea, pay('p1', '1000', { difference: 'partial' }))
+      const book = (await ea.context()).activeBookId
+      // Connection A shows the due (3000 still owed); connection B reverses the partial payment meanwhile.
+      const shown = await qa.conditionsFor(a, book, 'gym', qa.date)
+      await qa.send(eb, qa.command('r1', 'money.reverse', { originalId: 'p1', date: qa.date, reason: 'Storno' }))
+      const before = await ea.exportBackup()
+      let stale
+      try { await qa.send(ea, pay('p2', '3000', { confirmed: shown })) } catch (error) { stale = error.code }
+      const unchanged = await ea.exportBackup() === before
+      // Both connections confirm the full amount on the same conditions and context: exactly one payment is recorded.
+      const now = await qa.conditionsFor(b, book, 'gym', qa.date)
+      const ctx = await ea.context()
+      const race = await Promise.allSettled([ea.dispatch(pay('pa', '4000', { confirmed: now }), ctx), eb.dispatch(pay('pb', '4000', { confirmed: now }), ctx)])
+      const outcome = race.map(s => s.status === 'fulfilled' ? 'OK' : s.reason.code).sort().join('+')
+      const c = await qa.claim(a, 'occurrence', 'gym:' + qa.date)
+      const radar = await qa.readRadar(b, book)
+      await ea.verify()
+      return { shown, stale, unchanged, outcome, state: c.state, minor: c.minor, payments: c.payments.length, integrity: radar.decisions.gym[qa.date].integrity.residue.toString() }
+    })
+    assert.deepEqual({ ...result, outcome: undefined }, { shown: { obligation: '4000', covered: '1000', version: 1 }, stale: 'OCCURRENCE_CONDITIONS_CHANGED', unchanged: true,
+      outcome: undefined, state: 'confirmed', minor: '4000', payments: 1, integrity: '0' })
+    assert.ok(['OCCURRENCE_ALREADY_DECIDED+OK', 'OK+STALE_CONTEXT', 'OCCURRENCE_CONDITIONS_CHANGED+OK'].includes(result.outcome), result.outcome)
+  } finally { await context.close() }
+})
+
+test('P03-N7: D83 con due connessioni — libro incompatibile della build precedente protetto da guardie concorrenti; nessuna scrittura dopo, recupero esplicito', async () => {
+  const dump = JSON.parse(readFileSync(new URL('../fixtures/prev-27be097-out-of-order.json', import.meta.url)))
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async dump => {
+      const { qa } = window
+      const name = 'p03-d83-native'
+      await qa.drop(name)
+      const a = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      await a.transaction(Object.keys(dump.rows), 'readwrite', async tx => { for (const [s, rows] of Object.entries(dump.rows)) for (const r of rows) await tx.put(s, r) })
+      const b = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const clock = () => ({ today: dump.today, timestamp: dump.today + 'T11:00:00.000Z' })
+      const ra = qa.createEngine(a, { accountsEnabled: true, clock, phase03: qa.PHASE03 }), rb = qa.createEngine(b, { accountsEnabled: true, clock, phase03: qa.PHASE03 })
+      const journal = async () => (await a.transaction(['journal'], 'readonly', tx => tx.list('journal', []))).length
+      const events = await journal()
+      // Two tabs of this build open together: both guard before writing; the book is protected once.
+      const guards = await Promise.all([qa.guardBook(ra, a), qa.guardBook(rb, b)])
+      const writes = []
+      for (const [engine, id] of [[ra, 'wa'], [rb, 'wb']]) {
+        try { await qa.send(engine, qa.command(id, 'money.record', { movement: { type: 'expense', date: dump.today, minor: '100', accountId: 'bank', categoryId: 'subs', reason: 'x' } })); writes.push('OK') }
+        catch (error) { writes.push(error.code) }
+      }
+      const protections = (await a.transaction(['claims'], 'readonly', tx => tx.list('claims', []))).filter(c => c.type === 'command' && c.key === 'd83-protect').length
+      const sameEvents = await journal() === events
+      // Recovery from connection B: a new book; the protected one stays, retained.
+      const expected = await rb.context()
+      const oldBook = expected.activeBookId
+      const fresh = await rb.stageEmpty('book-new', 'Europe/Rome', expected)
+      await rb.activate(fresh.bookId, expected, fresh.checksum)
+      const retained = (await a.transaction(['books'], 'readonly', tx => tx.get('books', oldBook))).status
+      const afterRecovery = (await qa.guardBook(ra, a)).state
+      return { guards: guards.map(g => g.state), writes, protections, sameEvents, retained, afterRecovery }
+    }, dump)
+    assert.deepEqual(result, { guards: ['protected', 'protected'], writes: ['BOOK_PROTECTED', 'BOOK_PROTECTED'], protections: 1, sameEvents: true, retained: 'retained', afterRecovery: 'compatible' })
   } finally { await context.close() }
 })
