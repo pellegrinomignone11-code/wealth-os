@@ -34,9 +34,19 @@ export const COVERAGE_STATUS = Object.freeze(['confirmed', 'partial', 'unknown',
  * @param closed       closed months ['YYYY-MM']
  * @param incomplete   Map month → amount still to classify (reconciliation differences)
  */
+function mergeGaps(gaps) {
+  const merged = []
+  for (const g of [...gaps].sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0)) {
+    const last = merged.at(-1)
+    if (last && g.from <= shift(last.to, 1)) { if (g.to > last.to) last.to = g.to } else merged.push({ from: g.from, to: g.to })
+  }
+  return merged
+}
 export function coverage({ today, firstData = null, declaration = null, closed = [], incomplete = new Map() }) {
   const closedSet = new Set(closed)
-  const gaps = declaration?.gaps ?? []
+  // Finding 5 (Final Differential): excluded periods may overlap or touch; they are merged before counting, so a day is
+  // excluded once. Merged here, in the reading, so that declarations already recorded keep replaying as they are.
+  const gaps = mergeGaps(declaration?.gaps ?? [])
   const declared = d => declaration && d >= declaration.since && d <= (declaration.until ?? today) && !gaps.some(g => d >= g.from && d <= g.to)
   const confirmedDay = d => d <= today && (closedSet.has(d.slice(0, 7)) || declared(d))
   // Confirmed days of [from, to] (to ≤ today), counted by intervals, never day by day over long ranges.
