@@ -1,0 +1,14 @@
+// The structural probe and Codex's probes adapted to the Structural Hardening contract, run on this checkout (CI).
+// Each must end with every scenario PASS. The before evidence (baseline 27be097) is in docs/v5/evidence/sh-probe-*.log.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../..', import.meta.url))
+for (const probe of ['sh-probe.mjs', 'adapted/fd-probe-retest.mjs', 'adapted/fg-probes.mjs']) {
+  test('probe ' + probe, () => {
+    const out = execFileSync(process.execPath, [fileURLToPath(new URL(probe, import.meta.url)), root], { encoding: 'utf8' })
+    assert.doesNotMatch(out, /^(FAIL|KO)\b/m, out)
+  })
+}

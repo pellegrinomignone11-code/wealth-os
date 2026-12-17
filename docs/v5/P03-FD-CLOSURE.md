@@ -33,6 +33,8 @@ Ambienti: Node 24.24.0; Chromium Playwright con IndexedDB nativo. Safari/iPhone 
 
 - R5 · Una scadenza passata **mai decisa** più vecchia di 62 giorni non entra nel forecast: non è un debito noto,
   è una previsione non confermata. Le scadenze decise e aperte (parziali, da verificare) entrano sempre.
+  **Superato** dal mandato Structural Hardening § 1 (17/12/2026): ogni scadenza maturata e ancora dovuta resta
+  rilevabile indipendentemente dalla finestra. Vedi `P03-STRUCTURAL-HARDENING.md`.
 - R6 · L’esposizione dei conti in negativo considera solo i conti con accesso `available`, come la liquidità
   prudenziale; fido e credito carte restano esclusi (D25).
 
@@ -49,3 +51,6 @@ non eseguito su un libro reale). Nessun libro di produzione è coinvolto: Phase 
   storica, che resterebbe però accettabile solo per i comandi già registrati.
 
 Serve una decisione del PO; finché manca, il candidato applica A.
+
+**Decisa: D83 = opzione A** (mandato Structural Hardening § 4, 17/12/2026), con protezione dei libri incompatibili:
+vedi `PHASE03-DECISIONS.md` § D83 e `P03-STRUCTURAL-HARDENING.md` § 4.

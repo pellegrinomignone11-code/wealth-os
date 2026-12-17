@@ -180,3 +180,17 @@ Contratto condiviso `engine/phase03/coverage.js`, riusabile dalle fasi 04–07.
 ## D79 — Financial Date Integrity (Product Owner, 17/12/2026, definitiva)
 
 - Restano distinte la data prevista della scadenza, la data effettiva del pagamento e la data contabile del movimento. Il calendario mantiene l’identità della scadenza (sua data); dettaglio e storico mostrano «Pagato il …» quando diverge. Le analisi sui pagamenti osservati (abbonamenti, storico importi) usano la data del movimento. Le date sono nel claim (`paidOn`, `payments[].date`), quindi in backup, restore e replay.
+
+## D83 — Compatibilità di replay dei libri QA Phase 03 (Product Owner, 17/12/2026, definitiva)
+
+Testo del mandato «Phase 03 · Structural Hardening», § 4: «Mantieni l'opzione A per i libri esclusivamente sintetici
+della Phase 03 QA. Un libro incompatibile già attivo deve essere protetto prima di qualsiasi nuova scrittura, comprese
+quelle indirette e concorrenti. Prevedi un percorso esplicito di recupero. Nessuna cancellazione automatica, nessuna
+modifica silenziosa e nessun impatto sui libri di produzione.»
+
+- Opzione A (da `P03-FD-CLOSURE.md`, «Decisione aperta»): il contratto `d77` applica la regola corretta anche in
+  replay; nessun contratto `d77.1`. I libri delle build QA precedenti che il replay non riproduce vanno ricreati.
+- Implementazione: `engine/phase03/guard.js` (`guardBook`) all'avvio, prima di ogni scrittura dell'app; comando
+  tracciabile `book.protect` (capacità `d83-protection`, riga `protection:book`); da quel momento il planner rifiuta
+  ogni scrittura al libro con `BOOK_PROTECTED`, nella transazione stessa. Recupero esplicito: nuovo libro, il protetto
+  resta `retained` e intatto. Dettagli in `P03-STRUCTURAL-HARDENING.md` § 4.
