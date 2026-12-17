@@ -11,9 +11,11 @@ dal testo del mandato, come per la chiusura FG. La numerazione SH-F1…SH-F12 è
 la matrice va riallineata alla sua numerazione. Le probe originali disponibili (`probe.mjs`, `probe-retest.mjs`,
 `probe-browser.mjs`, `probe-browser-retest.mjs` della Final Differential) sono state rieseguite (§ 7).
 
-Nessun file di produzione V4.2 modificato. Nessun file protetto del motore finanziario modificato: `engine/domain`,
-`engine/application`, `engine/persistence`, `engine/accounts/{commands,domain,schema}.js` ed `engine/versions.js` sono
-invariati. Le modifiche stanno in `engine/phase03/` (QA, non in produzione) e nell'app QA `app/src/`.
+Nessun file di produzione V4.2 modificato. I commit di questo mandato non toccano i file protetti del motore
+finanziario (`engine/domain`, `engine/application`, `engine/persistence`, `engine/accounts/{commands,domain,schema}.js`,
+`engine/versions.js`): le modifiche stanno in `engine/phase03/` (QA, non in produzione) e nell'app QA `app/src/`.
+L'unica modifica a un file protetto nel candidato è `engine/application/snapshot.js`, del commit D83 `c3fdd5d`
+arrivato da un'altra sessione e unito (§ 4); è autorizzata da D83.
 
 ## 1. Ciclo di vita delle scadenze (§ 1)
 
