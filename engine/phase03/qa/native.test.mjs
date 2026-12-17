@@ -303,8 +303,32 @@ test('P03-N5: D76/D77 su IndexedDB nativo — copertura e associazione parziale 
   } finally { await context.close() }
 })
 
+test('P03-N6: D83 su IndexedDB nativo — un libro QA con la regola D77 precedente non entra: nessuna copia preparata, libro attivo invariato', async () => {
+  const raw = readFileSync(new URL('../fixtures/d83-gross-rule-85927fd.json', import.meta.url), 'utf8')
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async raw => {
+      const { qa } = window
+      const name = 'p03-d83-native'
+      await qa.drop(name)
+      const port = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const e = qa.p03(port); await qa.seed(e)
+      const before = await e.exportBackup(), ctx = await e.context()
+      const codes = []
+      try { await e.previewRestore(raw) } catch (error) { codes.push(error.code) }
+      try { await e.stageRestore({ raw, bookId: 'forced', expected: ctx, confirmation: '0'.repeat(64) }) } catch (error) { codes.push(error.code) }
+      port.close()
+      const again = qa.p03(await qa.openPhase03IndexedDB({ name }, qa.PHASE03))
+      return { codes, unchanged: await again.exportBackup() === before, books: (await again.catalog()).books.map(b => b.status) }
+    }, raw)
+    assert.deepEqual(result, { codes: ['BOOK_CONTRACT_INCOMPATIBLE', 'BOOK_CONTRACT_INCOMPATIBLE'], unchanged: true, books: ['active'] })
+  } finally { await context.close() }
+})
+
 // Structural Hardening § 3 (D68 on dues) and § 4 (D83) with two real IndexedDB connections on the same database.
-test('P03-N6: due connessioni — condizioni mostrate superate da uno storno dell’altra connessione, conferme concorrenti sulla stessa scadenza', async () => {
+test('P03-N7: due connessioni — condizioni mostrate superate da uno storno dell’altra connessione, conferme concorrenti sulla stessa scadenza', async () => {
   const context = await browser.newContext()
   try {
     const page = await context.newPage()
@@ -345,7 +369,7 @@ test('P03-N6: due connessioni — condizioni mostrate superate da uno storno del
   } finally { await context.close() }
 })
 
-test('P03-N7: D83 con due connessioni — libro incompatibile della build precedente protetto da guardie concorrenti; nessuna scrittura dopo, recupero esplicito', async () => {
+test('P03-N8: D83 con due connessioni — libro incompatibile della build precedente protetto da guardie concorrenti; nessuna scrittura dopo, recupero esplicito', async () => {
   const dump = JSON.parse(readFileSync(new URL('../fixtures/prev-27be097-out-of-order.json', import.meta.url)))
   const context = await browser.newContext()
   try {
@@ -353,7 +377,7 @@ test('P03-N7: D83 con due connessioni — libro incompatibile della build preced
     await open(page)
     const result = await page.evaluate(async dump => {
       const { qa } = window
-      const name = 'p03-d83-native'
+      const name = 'p03-d83-guard-native'
       await qa.drop(name)
       const a = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
       await a.transaction(Object.keys(dump.rows), 'readwrite', async tx => { for (const [s, rows] of Object.entries(dump.rows)) for (const r of rows) await tx.put(s, r) })

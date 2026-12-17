@@ -62,7 +62,7 @@ jobs:
           engine/qa/core.test.js engine/qa/adversarial.test.js
           engine/accounts/accounts.test.js engine/accounts/hardening.test.js engine/accounts/property.test.js engine/accounts/d36.test.js engine/accounts/d36-identity.test.js engine/accounts/f004-2.test.js
           engine/accounts/qa/runner/runtime.test.js
-          engine/phase03/phase03.test.js engine/phase03/generative.test.js engine/phase03/radar-import.test.js engine/phase03/insights.test.js engine/phase03/fg.test.js engine/phase03/fd.test.js engine/phase03/sh.test.js engine/phase03/sh-generative.test.js
+          engine/phase03/phase03.test.js engine/phase03/generative.test.js engine/phase03/radar-import.test.js engine/phase03/insights.test.js engine/phase03/fg.test.js engine/phase03/fd.test.js engine/phase03/d83.test.js engine/phase03/sh.test.js engine/phase03/sh-generative.test.js
           scripts/ci/ci.test.mjs scripts/probes/probes.test.mjs
       # Consolidation 001: required on the candidate. CAND00 fails if a candidate module is missing or not the pinned one.
       - run: node scripts/ci/run-suite.mjs "Integrazione V5" engine/integration/baseline-engine.test.js engine/integration/candidate.test.js

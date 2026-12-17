@@ -94,7 +94,14 @@ Regola unica: `engine/phase03/settlement.js`. Registrazione (`commands.js`), let
 - **Recupero esplicito.** Il foglio «Libro protetto» offre «Crea un nuovo libro dimostrativo» (in QA; altrimenti «Crea
   un nuovo libro») e «Consulta in sola lettura». La riga «Libro protetto» in Altro lo riapre. Il nuovo libro è
   attivato con `stageEmpty` + `activate`. Il libro protetto resta sul dispositivo `retained`, intatto e ancora
-  protetto (anche dopo backup e ripristino). Nulla viene cancellato o modificato.
+  protetto. Nulla viene cancellato o modificato.
+- **Rapporto con il commit D83 `c3fdd5d`.** Sul branch è arrivato, da un'altra sessione, il commit «D83 Pre-Production
+  Contract Correction». Nel replay trasforma il rifiuto di un comando con contratto economico in
+  `BOOK_CONTRACT_INCOMPATIBLE`, con la causa; verifica, copia e ripristino rifiutano quel libro. Le due parti sono
+  complementari e sono state unite (merge): `c3fdd5d` riconosce il libro incompatibile in verifica, copia e
+  ripristino; la guardia lo protegge prima di ogni scrittura quando è già attivo. Un libro incompatibile non si può
+  quindi copiare; un libro protetto ma riproducibile sì, e la protezione lo segue nel ripristino (SH-18). Il test
+  nativo di `c3fdd5d` resta P03-N6; quelli di questo mandato sono P03-N7 e P03-N8.
 - **Produzione.** V4.2 non carica `engine/` ed è invariata.
 
 ## 5. Date finanziarie (§ 5)

@@ -61,6 +61,7 @@ let blocked = false
 let lastExportDigest
 let downloadURL
 const errors = {
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.' } : {}),
   QUOTA: 'Spazio di salvataggio insufficiente. I dati precedenti sono conservati. Esporta una copia prima di riprovare.',
   CLOSED_CONNECTION: 'I dati sono aperti in un’altra versione. Riapri la pagina.',
   CONNECTION_CLOSED: 'I dati sono aperti in un’altra versione. Riapri la pagina.',
