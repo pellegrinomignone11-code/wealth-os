@@ -154,3 +154,29 @@ Applicazione a Phase 03:
 - la fluidità delle operazioni quotidiane è verificata in `EXCELLENCE-BACKLOG.md` § 1; l'unico costo che pesava su ogni conferma (EB-01) è stato corretto subito;
 - si prosegue con la certificazione funzionale M1 + M2, poi con M3 + M4;
 - controlli di integrità, sicurezza e correttezza contabile invariati; requisiti obbligatori di produzione invariati (F003-1, durabilità strict, certificazione fisica).
+
+## D76 — Financial Data Coverage (Product Owner, 17/12/2026, definitiva)
+
+Contratto condiviso `engine/phase03/coverage.js`, riusabile dalle fasi 04–07.
+
+- Stati: `confirmed` (periodo concluso, tutti i giorni confermati), `partial` (alcuni giorni confermati, o periodo in corso confermato fino a oggi), `unknown` (movimenti osservati, copertura non dimostrata), `none` (nessun dato), `future`, `incomplete` (differenze di riconciliazione ancora da classificare, da `suspenseDifferences`, la stessa fonte di `data.monthStatus`).
+- Un giorno è confermato solo se il suo mese è chiuso (periodo certificato) o se rientra nella dichiarazione della persona (record `coverage/book`: `since`, `until` facoltativo, fino a 50 periodi esclusi). Mai dopo oggi. L’assenza di movimenti non prova l’assenza di spese; nessuna inferenza sui mesi intermedi.
+- Apertura del libro, saldo iniziale e primo movimento non sono copertura: il primo movimento distingue solo `unknown` da `none`.
+- La dichiarazione si fa una volta (Analisi → Copertura dei dati); l’uso quotidiano non chiede conferme. È un comando del motore (`meta.put`, capability `d76-coverage`), validato, nel backup e nel replay.
+- I totali osservati restano visibili e si chiamano «osservati». Risparmio, tasso, confronti, medie, tendenze, stagionalità, abitudini, stile di vita e proiezione sono N/D se il periodo non è completo (tutti i giorni confermati e nessuna differenza aperta). Home, Movimenti, Analisi, Revisione mensile e CSV restano coerenti: stessi totali, stessa dichiarazione di incompletezza; il formato CSV non cambia.
+
+## D77 — Economic Association Integrity (Product Owner, 17/12/2026, definitiva)
+
+- Ogni associazione movimento↔scadenza (Radar, Smart Import C3) è validata dal motore: direzione e tipo (uscita: spesa o acquisto carta; entrata: entrata), conto o carta della scadenza, importo e direzione ricavati dal movimento registrato (netto dei rimborsi già registrati), identità e stato della scadenza, unicità (un movimento, una scadenza). Il valore inviato dall’interfaccia è ignorato.
+- Un importo diverso dal previsto richiede la scelta esplicita: `final` (importo reale della scadenza, la chiude) o `partial` (pagamento parziale: la scadenza resta aperta per il resto, più pagamenti si sommano). Nessuna uguaglianza assoluta richiesta.
+- Storni successivi: la scadenza torna aperta (stato «Da verificare» con motivo, nuova decisione consentita). Rimborsi successivi: copertura ridotta, segnalata. Mai riscritture silenziose.
+- Contratto `contract: 'd77'` obbligatorio per i comandi nuovi (`OCCURRENCE_CONTRACT_REQUIRED`, `IMPORT_CONTRACT_REQUIRED`); il replay dei comandi già registrati mantiene la semantica originale (compatibilità). Le associazioni incoerenti dei libri QA precedenti sono segnalate in lettura (`associationState`), mai corrette in silenzio.
+- Rifiuto = nessuna mutazione; C3 atomico (una riga incoerente rifiuta l’intero lotto); concorrenza e idempotenza come D36.
+
+## D78 — Initial Liquidity Awareness (Product Owner, 17/12/2026, definitiva)
+
+- La previsione parte dalla disponibilità effettiva di oggi. Stati: deficit già presente (`current`, con data di recupero se prevista), deficit futuro (`future`), nessun deficit nell’orizzonte (`none`, detto con l’orizzonte: «nessun deficit rilevato nei prossimi N giorni»), disponibilità sconosciuta (`unknown`, previsione N/D). Nessuna rassicurazione non supportata dai dati.
+
+## D79 — Financial Date Integrity (Product Owner, 17/12/2026, definitiva)
+
+- Restano distinte la data prevista della scadenza, la data effettiva del pagamento e la data contabile del movimento. Il calendario mantiene l’identità della scadenza (sua data); dettaglio e storico mostrano «Pagato il …» quando diverge. Le analisi sui pagamenti osservati (abbonamenti, storico importi) usano la data del movimento. Le date sono nel claim (`paidOn`, `payments[].date`), quindi in backup, restore e replay.

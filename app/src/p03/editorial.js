@@ -32,7 +32,8 @@ export const monthLabel = month => { const [y, m] = month.split('-'); return `${
 export const monthShort = month => SHORT[Number(month.slice(5, 7)) - 1]
 // Percent from basis points: "+12,4 %" (§ 9 format); null → N/D.
 export const percent = (bp, sign = true) => bp === null || bp === undefined ? 'N/D'
-  : `${bp > 0 && sign ? '+' : bp < 0 ? '−' : ''}${Math.floor(Math.abs(bp) / 100)},${String(Math.round(Math.abs(bp) % 100 / 10)).slice(0, 1)} %`
+  // Rounded to one decimal as a whole (6,99 % → 7,0 %), never by truncating the decimal digit.
+  : (t => `${bp > 0 && sign ? '+' : bp < 0 ? '−' : ''}${Math.floor(t / 10)},${t % 10} %`)(Math.round(Math.abs(bp) / 10))
 export const nd = minor => minor === null || minor === undefined ? '<span class="money nd">N/D</span>' : money(minor)
 
 // ---------- Structure ----------
@@ -56,7 +57,7 @@ export const chips = (action, items, on, key = '') => `<div class="ed-chips">${i
 export const section = (title, body, { count = null, aside = '' } = {}) => `<section class="ed-section"><div class="ed-section-head"><h2>${escape(title)}</h2>
   ${count !== null && count !== undefined ? `<span class="ed-count">${count}</span>` : aside}</div>${body}</section>`
 const STATUS_CLS = { Registrato: 'ok', Associato: 'ok', Pagato: 'ok', Attivo: 'ok', Previsto: 'plain', Oggi: 'gold', 'Da verificare': 'gold', 'Scaduto, da confermare': 'warn',
-  Saltato: 'off', Sospeso: 'off', Terminato: 'off', Stimato: 'plain', Annullata: 'off', Attiva: 'ok', Archiviata: 'off', Suggerita: 'plain', Nuovo: 'plain',
+  Saltato: 'off', 'Pagato in parte': 'gold', Sospeso: 'off', Terminato: 'off', Stimato: 'plain', Annullata: 'off', Attiva: 'ok', Archiviata: 'off', Suggerita: 'plain', Nuovo: 'plain',
   'Duplicato certo': 'off', 'Possibile duplicato': 'gold', 'Già registrato': 'ok', 'Ricorrenza prevista': 'ok', Giroconto: 'plain', Errore: 'warn' }
 export const status = text => `<span class="ed-status ${STATUS_CLS[text] ?? 'plain'}">${escape(text)}</span>`
 // Row: icon · two-level text (with optional status label) · trailing figure · chevron when it opens something.

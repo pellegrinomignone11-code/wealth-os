@@ -4,7 +4,7 @@ import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
 import { classifyFile, decide, dismiss, importCommand, learn, prepareFile, preview, profileFor, radarSummary, readPlans, runImport,
-  saveProfile, saveRecurrence, suggestions as findSuggestions, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
+  saveProfile, saveRecurrence, suggestions as findSuggestions, paymentHistory, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
 import * as V from './view.js'
 import { EDITORIAL_CSS } from '../p03/editorial.js'
 import { liquidityBreakdown } from '../../../engine/experimental/card-matching.js'
@@ -16,7 +16,9 @@ const id = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toStri
 const iso = date => date.split('-').reverse().join('/')
 const amountText = m => `${m / 100n},${String(m % 100n).padStart(2, '0')}`
 const MESSAGES = { OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza è già stata decisa (registrata, associata o saltata).', OCCURRENCE_INVALID: 'Data o movimento non validi per questa scadenza.',
-  OCCURRENCE_FUTURE_PAYMENT: 'La data del pagamento non può essere futura: una scadenza non ancora pagata resta una previsione.',
+  OCCURRENCE_LINK_DIRECTION: 'Il movimento non è compatibile con la scadenza (direzione o tipo diversi).', OCCURRENCE_LINK_ACCOUNT: 'Il movimento non riguarda il conto o la carta della scadenza.',
+  OCCURRENCE_AMOUNT_DIFFERS: 'Importo diverso dal previsto: scegli se è l’importo reale o un pagamento parziale.', OCCURRENCE_PARTIAL: 'La scadenza è pagata in parte: registra o associa il resto.',
+  IMPORT_LINK_MISMATCH: 'Una riga da associare non corrisponde più al movimento registrato (importo o data): rianalizza il file.', OCCURRENCE_FUTURE_PAYMENT: 'La data del pagamento non può essere futura: una scadenza non ancora pagata resta una previsione.',
   PLAN_NOT_FOUND: 'Ricorrenza non trovata.', META_VERSION_CONFLICT: 'Il dato è cambiato nel frattempo: riapri e riprova.', META_INVALID: 'Controlla i campi della ricorrenza.',
   CATEGORY_ARCHIVED: 'La categoria è archiviata: scegline un’altra o ripristinala.',
   IMPORT_DUPLICATE_SOURCE: 'Alcune righe risultano già importate: rianalizza il file.', IMPORT_TOO_LARGE: `Al massimo ${IMPORT_LIMIT} righe per importazione: dividi il file.`,
@@ -91,7 +93,7 @@ async function radarState() {
   const today = data.now().date
   const summary = radarSummary(plans, prudential, view, today, m34.days)
   const subs = plans.recurrences.filter(r => r.kind === 'subscription').map(r => {
-    const history = Object.entries(plans.decisions[r.id] ?? {}).filter(([, d]) => d?.minor).sort(([a], [b]) => a < b ? -1 : 1).map(([date, d]) => ({ date, minor: d.minor }))
+    const history = paymentHistory(plans, r.id) // D79: observed payments by payment date
     const next = occurrences(r.schedule, today, data.shiftDate(today, 400), { until: r.until, limit: 1 })[0]?.due ?? null
     return { ...subscriptionView(r, history), next: r.state === 'active' ? next : null }
   })
@@ -132,9 +134,13 @@ export function validateOccurrence(p) {
   const today = data.now().date
   p.error = minor === null || minor <= 0n ? 'Scrivi un importo, per esempio 12,50.' : !p.dateText?.trim() ? 'Scrivi la data effettiva del pagamento.' : !date ? 'Data non valida: gg/mm/aaaa.'
     : date > today ? 'La data del pagamento non può essere futura: una scadenza non ancora pagata resta una previsione.'
-    : p.item.due > today && !p.happened ? 'Conferma che il pagamento è già avvenuto.' : null
+    : p.item.due > today && !p.happened ? 'Conferma che il pagamento è già avvenuto.'
+    : minor !== p.item.amount && !p.difference ? 'Importo diverso dal previsto: scegli se è l’importo reale della scadenza o un pagamento parziale.'
+    : p.difference === 'partial' && minor >= p.item.amount ? 'Un pagamento parziale è inferiore all’importo ancora dovuto.' : null
   p.valid = !p.error
 }
+// D77: amount differing from the due (an estimated bill, a partial payment) is accepted only with an explicit choice.
+const differenceOf = (p, amount) => amount === p.item.amount ? undefined : p.difference
 function validateRecurrence(p) {
   const v = p.value
   const minor = euroToMinor(p.text), anchor = italianDate(p.anchorText), until = p.untilText ? italianDate(p.untilText) : null
@@ -167,16 +173,22 @@ async function openOccurrence(recurrenceId, due) {
   // Candidates to associate: movements of the same account or card, same direction, ±7 days, amount within 20 %, not
   // already bound to another due; the closest dates first (never a 1,50 € coffee for a 39 € subscription).
   const h = await import('../history/source.js').then(m => m.readHistory())
-  const bound = new Set(Object.values(st.plans.decisions).flatMap(x => Object.values(x ?? {})).map(d => d?.eventId).filter(Boolean))
-  const candidates = h.movements.filter(m => !m.reversedBy && !bound.has(m.id) && ['expense', 'cardPurchase', 'income'].includes(m.kind) &&
-    (r.cardId ? m.cardId === r.cardId : m.money.some(a => a.id === r.accountId)) && Math.abs(new Date(m.date) - new Date(item.date)) <= 7 * 86400000 &&
+  const bound = new Set(Object.values(st.plans.decisions).flatMap(x => Object.values(x ?? {})).flatMap(d => (d?.payments ?? [d]).map(q => q?.eventId)).filter(Boolean))
+  // The same rules as the engine (D77): direction and type, account or card; the engine checks them again.
+  const kinds = item.sign > 0n ? ['income'] : r.cardId ? ['cardPurchase'] : ['expense']
+  const candidates = h.movements.filter(m => !m.reversedBy && !bound.has(m.id) && kinds.includes(m.kind) &&
+    (r.cardId ? m.cardId === r.cardId : !r.accountId || m.money.some(a => a.id === r.accountId)) && Math.abs(new Date(m.date) - new Date(item.date)) <= 7 * 86400000 &&
     (m.effect > 0n) === (item.sign > 0n)).map(m => ({ id: m.id, date: m.date, reason: m.reason, amount: m.effect < 0n ? -m.effect : m.effect }))
-    .filter(c => (c.amount > item.amount ? c.amount - item.amount : item.amount - c.amount) * 5n <= item.amount)
-    .sort((a, b) => Math.abs(new Date(a.date) - new Date(item.date)) - Math.abs(new Date(b.date) - new Date(item.date))).slice(0, 4)
+    // Similar amount (±20 %), or lower: a possible partial payment, which the person must then state (D77).
+    .filter(c => c.amount <= item.amount || (c.amount - item.amount) * 5n <= item.amount)
+    .sort((a, b) => { const da = a.amount > item.amount ? a.amount - item.amount : item.amount - a.amount, db = b.amount > item.amount ? b.amount - item.amount : item.amount - b.amount
+      return da !== db ? (da < db ? -1 : 1) : Math.abs(new Date(a.date) - new Date(item.date)) - Math.abs(new Date(b.date) - new Date(item.date)) }).slice(0, 4)
   // F-2: the date proposed is the due date when it has passed, otherwise empty — a future due is registered only with
   // the explicit actual payment date and the confirmation that it happened.
   const p = { name: 'occurrence', item, recurrence: r, today, text: amountText(item.amount), dateText: item.due <= today ? iso(item.date > today ? today : item.date) : '',
-    postponeText: '', happened: false, candidates, link: null, mode: 'view', commandId: id('p03-occ'), busy: false }
+    postponeText: '', happened: false, candidates, link: null, mode: 'view', difference: null,
+    // An association to verify can be decided again only once its payment is reversed (D77); otherwise it is reported.
+    locked: item.status === 'verify' && !/stornato/.test(item.reason ?? ''), commandId: id('p03-occ'), busy: false }
   validateOccurrence(p)
   push(p)
 }
@@ -256,13 +268,19 @@ export const m34Actions = {
   },
   'radar-mode': (s, el) => { const p = top(); p.mode = el.dataset.id; p.error = null },
   'radar-happened': () => { const p = top(); p.happened = !p.happened; validateOccurrence(p) },
-  'radar-link-pick': (s, el) => { const p = top(); p.link = p.link === el.dataset.id ? null : el.dataset.id },
+  'radar-link-pick': (s, el) => { const p = top(); p.link = p.link === el.dataset.id ? null : el.dataset.id; p.error = null },
+  'radar-difference': (s, el) => { const p = top(); p.difference = p.difference === el.dataset.id ? null : el.dataset.id; p.commandId = id('p03-occ')
+    // The confirm form is validated on its own amount; in link mode the amount is the movement's (checked again by the engine).
+    if (p.mode === 'link') p.error = null; else validateOccurrence(p) },
   'radar-link': async () => {
     const p = top()
     if (!p.link || p.busy) return
     p.busy = true
     try {
-      await decide(p.commandId, { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'link', eventId: p.link, minor: String(p.candidates.find(c => c.id === p.link).amount) }, await data.currentScope())
+      const amount = p.candidates.find(c => c.id === p.link).amount
+      if (amount !== p.item.amount && !p.difference) { p.error = 'Importo diverso dal previsto: scegli se è l’importo reale della scadenza o un pagamento parziale.'; return }
+      const difference = differenceOf(p, amount)
+      await decide(p.commandId, { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'link', eventId: p.link, ...(difference ? { difference } : {}) }, await data.currentScope())
       invalidateHistory(); m34.stack.pop()
     } catch (e) { p.error = say(e) } finally { p.busy = false }
   },
@@ -274,7 +292,8 @@ export const m34Actions = {
     try {
       const pay = r.cardId ? { cardId: r.cardId } : { accountId: r.accountId }
       const movement = { type: i.sign > 0n ? 'income' : 'expense', date: p.date, minor: String(p.minor), ...pay, categoryId: r.categoryId, reason: r.label }
-      await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement }, await data.currentScope())
+      const difference = differenceOf(p, p.minor)
+      await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement, ...(difference ? { difference } : {}) }, await data.currentScope())
       invalidateHistory(); m34.stack.pop()
     } catch (e) { p.error = say(e) } finally { p.busy = false }
   },
@@ -314,7 +333,12 @@ export const m34Actions = {
       if (rows.length > IMPORT_LIMIT) { st.error = MESSAGES.IMPORT_TOO_LARGE; return }
       st.historyById = new Map((await import('../history/source.js').then(m => m.readHistory())).movements.map(m => [m.id, m]))
       for (const r of rows) if (r.status === 'manual') r.linkTo = r.candidates[0].id
-      for (const r of rows) if (r.status === 'recurrence') r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due }
+      for (const r of rows) if (r.status === 'recurrence') {
+        r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due }
+        // D77: an imported amount different from the due needs the person's choice (real amount, partial, no due).
+        const paid = r.minor < 0n ? -r.minor : r.minor
+        if (paid !== r.candidates[0].amount) { r.expectedAmount = r.candidates[0].amount; r.decision = 'review'; r.reasons.push(`Importo diverso dal previsto (${(Number(r.candidates[0].amount) / 100).toFixed(2).replace('.', ',')} €): scegli`) }
+      }
       // A transfer with one mirror movement on another own account: recorded as a transfer (never twice as expense and
       // income). With several candidates the person chooses; until then the row stays to review.
       for (const r of rows) if (r.status === 'transfer') {
@@ -329,6 +353,12 @@ export const m34Actions = {
   'import-row': (s, el) => { const sel = m34.imp.selected, i = Number(el.dataset.id); if (sel.has(i)) sel.delete(i); else sel.add(i) },
   'import-decide': (s, el) => {
     const [i, d] = el.dataset.id.split(':'); const r = m34.imp.rows[Number(i)]
+    if (d.startsWith('occ-')) {
+      const choice = d.slice(4)
+      if (choice === 'none') { delete r.occurrence } else { r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due, difference: choice } }
+      r.occurrenceChoice = choice; r.decision = 'create'
+      m34.imp.summary = preview(m34.imp.rows); m34.imp.commandId = id('p03-import'); return
+    }
     if (r.status === 'transfer' && d === 'create' && !r.transferTo) { m34.imp.notice = 'Scegli prima il movimento corrispondente sull’altro conto.'; return }
     r.decision = d; if (d === 'link' && !r.linkTo) r.linkTo = r.candidates.find(c => c.type === 'movement')?.id
     m34.imp.summary = preview(m34.imp.rows); m34.imp.commandId = id('p03-import'); m34.imp.notice = null

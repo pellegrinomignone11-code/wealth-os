@@ -14,10 +14,10 @@ export const P03_STORE_NAMES = /* @__PURE__ */ Object.freeze(['records'])
 
 // Monotonic registry: order is the order of assignment. A capability is never renamed, removed or given a new meaning.
 export const CAPABILITIES = /* @__PURE__ */ Object.freeze(['d36-plans', 'c1-metadata', 'c2-split', 'd65-refund-reversal',
-  'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence'])
+  'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence', 'd76-coverage', 'd77-association'])
 // Capabilities that require dataset 3 / envelope 4. D36 plans alone keep the legacy envelope 3.
 export const P03_CAPABILITIES = /* @__PURE__ */ Object.freeze(['c1-metadata', 'c2-split', 'd65-refund-reversal',
-  'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence'])
+  'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence', 'd76-coverage', 'd77-association'])
 
 export function canonicalCapabilities(list) {
   requireThat(Array.isArray(list) && list.length <= CAPABILITIES.length, 'INVALID_CAPABILITY')

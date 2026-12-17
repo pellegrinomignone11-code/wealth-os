@@ -27,16 +27,19 @@ test('M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimen
   await homeFigures(page)
   await tap(page, '[data-action=analysis]')
   const an = await text(page)
-  const anOut = euro(an.split('Spese effettive · periodo in corso')[1]), anSaving = euro(an.split('Risparmio')[1])
+  // D76: no coverage declared and differences to classify → observed totals, clearly named; saving and comparison N/D.
+  const anOut = euro(an.split('Spese osservate · periodo in corso')[1])
   assert.equal(anOut, homeOut); assert.equal(anOut, movOut)
-  assert.equal(anSaving, movNet); assert.equal(csvNet, movNet, 'CSV effects add up to the same net flow')
-  assert.match(an, /rispetto a Novembre 2026 · periodo in corso, 10 giorni su 31: confronto con l’intero periodo precedente/)
+  assert.equal(csvNet, movNet, 'CSV effects add up to the same net flow')
+  assert.match(an, /Risparmio\s*N\/D\s*N\/D: differenze da classificare/)
+  assert.match(an, /Nessun confronto: copertura del periodo non confermata/)
+  assert.equal(an.match(/Incompleto/g).length, 1, "incompleteness stated once")
+  assert.match(an, /L’assenza di movimenti non prova l’assenza di spese/)
   // Incomplete figures: the same statement (data.monthStatus) in Home, Movimenti and Analisi.
   const flags = [/Incompleto/.test(homeAll), /Incompleto/.test(mov), /Incompleto/.test(an)]
   const gap = t => t.match(/Incompleto · ([\d.]+,\d{2})/)?.[1] ?? null
   assert.ok(gap(homeAll) === gap(mov) && gap(mov) === gap(an), 'same amount to classify: ' + [gap(homeAll), gap(mov), gap(an)])
   assert.ok(flags.every(f => f === flags[0]), JSON.stringify(flags))
-  assert.match(an, /Tasso N\/D: nessuna entrata/)
   assert.ok(await clearOfNavigation(page))
   await shot(page, 'p03-analysis')
   // Drill-down: the movements behind a category, same total.
@@ -54,17 +57,28 @@ test('M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimen
   await tap(page, '[data-action=m34-back-m5]')
   // Periods: quarter, year, custom range; partial flagged.
   await tap(page, '[data-action=m5-kind][data-id=quarter]')
-  assert.match(await text(page), /Q4 2026 Spese effettive · periodo in corso/)
+  assert.match(await text(page), /Q4 2026 Spese osservate · periodo in corso/)
   await tap(page, '[data-action=m5-kind][data-id=year]')
-  assert.match(await text(page), /2026 Spese effettive · periodo in corso/)
+  assert.match(await text(page), /2026 Spese osservate · periodo in corso/)
   await tap(page, '[data-action=m5-kind][data-id=custom]')
   await page.fill('[data-field=m5-from]', '01/11/2026'); await page.fill('[data-field=m5-to]', '30/11/2026'); await tap(page, '[data-action=m5-custom]')
-  assert.match(await text(page), /1 nov 2026 – 30 nov 2026 Spese effettive [\d.]+,\d{2} €/)
+  assert.match(await text(page), /1 nov 2026 – 30 nov 2026 Spese osservate [\d.]+,\d{2} € .*Copertura non confermata .*Risparmio N\/D/)
+  // D76: the person declares once since when every movement is recorded; November (no differences) becomes confirmed,
+  // December stays incomplete (differences to classify). A wrong declaration is refused with a reason.
+  await tap(page, '[data-action=m5-coverage]')
+  await shot(page, 'p03-coverage')
+  await page.fill('[data-field=cov-since]', '01/01/2030'); await tap(page, '[data-action=m5-coverage-save]')
+  assert.match(await text(page), /La data non può essere futura/)
+  await page.fill('[data-field=cov-since]', '01/11/2026'); await tap(page, '[data-action=m5-coverage-save]')
+  const nov = await text(page)
+  assert.match(nov, /Copertura registrata/)
+  assert.match(nov, /1 nov 2026 – 30 nov 2026 Spese effettive [\d.]+,\d{2} € .*Copertura confermata .*Entrate effettive 2\.450,00 € Risparmio \+1\.273,52 € Tasso 52,0 %/)
   await tap(page, '[data-action=m5-kind][data-id=month]')
-  for (const [id, re] of [['trends', /Media mensile delle spese N\/D Servono almeno 3 mesi completi/], ['anomalies', /Segnalazioni statistiche calcolate sul dispositivo, non frodi accertate/],
-    ['merchants', /Esselunga \d+ acquisti · media/], ['patterns', /Acquisti a settimana .* Per giorno della settimana/], ['structure', /Fisse e variabili .* Essenziali e discrezionali/],
+  assert.match(await text(page), /Spese osservate · periodo in corso .*Incompleto .*Risparmio N\/D N\/D: differenze da classificare/)
+  for (const [id, re] of [['trends', /Media mensile delle spese N\/D Servono almeno 3 mesi/], ['anomalies', /Segnalazioni statistiche calcolate sul dispositivo, non frodi accertate/],
+    ['merchants', /Esselunga \d+ acquisti · media/], ['patterns', /Servono almeno 30 acquisti in 8 settimane \(ora \d+ in 5 settimane con copertura confermata\)/], ['structure', /Fisse e variabili .* Essenziali e discrezionali/],
     ['lifestyle', /Servono 12 mesi completi/], ['opportunities', /Ipotesi, non risparmi garantiti/], ['projection', /Spese previste nel 2026 N\/D .* Consuntivo/],
-    ['review', /Revisione mensile Dicembre 2026 Mese in corso .* sul mese precedente \(mese in corso, 10 giorni su 31\) .* La revisione non chiude il periodo contabile/]]) {
+    ['review', /Revisione mensile Dicembre 2026 Mese in corso .*Risparmio N\/D .*Incompleto .* La revisione non chiude il periodo contabile/]]) {
     await tap(page, `[data-action=m5-go][data-id=${id}]`)
     assert.match(await text(page), re, id)
     assert.ok(await clearOfNavigation(page), id + ' under the navigation')
@@ -73,7 +87,7 @@ test('M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimen
   }
   await tap(page, '[data-action=m5-go][data-id=review]')
   await tap(page, '[data-action=m5-review-shift][data-id="-1"]')
-  assert.match(await text(page), /Novembre 2026 Mese concluso Il periodo contabile resta aperto/)
+  assert.match(await text(page), /Novembre 2026 Mese concluso Il periodo contabile resta aperto .*Risparmio \+1\.273,52 € .*Copertura confermata/)
   assert.deepEqual(errors, [])
   await ctx.close()
 })

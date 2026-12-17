@@ -5,6 +5,7 @@ import { escape, ICON, money, plain } from '../ui/components.js'
 import { glyph } from '../ui/glyphs.js'
 import * as E from '../p03/editorial.js'
 import { CATEGORY_GLYPH } from '../ui/glyphs.js'
+import { COVERAGE_LABEL } from '../p03/coverage.js'
 
 const { day, percent, monthLabel, monthShort } = E
 const sign = minor => money(minor, { sign: true })
@@ -13,9 +14,14 @@ const NATURE = { fixed: 'Fissa', variable: 'Variabile' }, NEED = { essential: 'E
 export const periodLabel = p => p.kind === 'month' ? monthLabel(p.value) : p.kind === 'quarter' ? `${p.value.slice(5)} ${p.value.slice(0, 4)}` : p.kind === 'year' ? p.value : `${day(p.from)} – ${day(p.to)}`
 // A partial period is compared with the whole previous one: the percentage always says so, with the days elapsed.
 export const partialNote = p => `periodo in corso, ${p.elapsed} ${p.elapsed === 1 ? 'giorno' : 'giorni'} su ${p.length}: confronto con l’intero periodo precedente`
-const changeLine = (o, field) => !o.change ? 'Periodo precedente senza dati: nessun confronto'
+const changeLine = (o, field) => !o.change ? (o.coverage.complete ? `Nessun confronto: periodo precedente ${o.previousCoverage.status === 'none' ? 'senza dati' : o.previousCoverage.status === 'incomplete' ? 'incompleto' : 'non coperto'}` : 'Nessun confronto: copertura del periodo non confermata')
   : `${sign(o.change[field])} (${percent(o.change[field + 'Bp'])}) rispetto a ${periodLabel(o.previous)}${o.partial ? ' · ' + partialNote(o.period) : ''}`
 // The same statement as Home and Movimenti when differences remain to be classified (metric-quality).
+// D76: the coverage of a figure, said with its reason; observed totals stay visible, completeness-dependent ones N/D.
+export const coverageLine = c => c.status === 'incomplete' ? '' : `<p class="ed-coverage ${c.status}" role="note">${E.status(COVERAGE_LABEL[c.status])}${c.reason !== COVERAGE_LABEL[c.status] ? `<span class="caption">${escape(c.reason)}</span>` : ''}</p>`
+const savingValue = o => o.saving === null ? '<span class="money nd">N/D</span>' : sign(o.saving)
+const savingNote = o => o.saving === null ? (o.coverage.status === 'incomplete' ? 'N/D: differenze da classificare' : `N/D: ${COVERAGE_LABEL[o.coverage.status].toLowerCase()}`)
+  : o.rateBp === null ? 'Tasso N/D: nessuna entrata' : `Tasso ${percent(o.rateBp, false)}${o.partial ? ' · periodo in corso' : ''}`
 export const qualityFlag = q => q?.quality === 'incomplete' ? `<p class="flag history-quality">Incompleto · ${plain(q.gap)} di differenze da classificare${q.months.length > 1 ? ` in ${q.months.length} mesi` : ''}</p>` : ''
 
 // ---------- Home link (inside .home-links, Home identity unchanged) ----------
@@ -31,10 +37,12 @@ export function overviewView(st, n) {
     ${custom ? `<div class="ed-split">${E.field('Dal (gg/mm/aaaa)', 'm5-from', st.fromText, 'inputmode="numeric"')}${E.field('Al (gg/mm/aaaa)', 'm5-to', st.toText, 'inputmode="numeric"')}</div>${E.formError(st.error)}${E.secondary('m5-custom', 'Applica')}<p class="ed-context ed-gap">${escape(periodLabel(o.period))}</p>`
       : `<div class="ed-month"><button class="icon-button" data-action="m5-shift" data-id="-1" aria-label="Periodo precedente">${glyph('chevron', ICON, 'flip')}</button>
       <h2>${escape(periodLabel(o.period))}</h2><button class="icon-button" data-action="m5-shift" data-id="1" aria-label="Periodo successivo">${glyph('chevron', ICON)}</button></div>`}
-    ${E.hero({ label: o.partial ? 'Spese effettive · periodo in corso' : 'Spese effettive', value: money(o.expenses), context: changeLine(o, 'expenses') })}
+    ${E.hero({ label: `${o.coverage.complete ? 'Spese effettive' : 'Spese osservate'}${o.partial ? ' · periodo in corso' : ''}`, value: money(o.expenses), context: changeLine(o, 'expenses') })}
+    ${coverageLine(o.coverage)}
     ${qualityFlag(st.quality)}
-    ${E.pair([{ label: 'Entrate effettive', value: money(o.income) }, { label: 'Risparmio', value: sign(o.saving), note: o.rateBp === null ? 'Tasso N/D: nessuna entrata' : `Tasso ${percent(o.rateBp, false)}` }])}
-    ${E.section('Ultimi 12 mesi', E.columns(series, { label: 'Spese per mese' }) + '<p class="caption ed-foot">Mesi senza dati: trattino, mai zero. Mese in corso tratteggiato.</p>')}
+    ${E.pair([{ label: o.coverage.complete ? 'Entrate effettive' : 'Entrate osservate', value: money(o.income) }, { label: 'Risparmio', value: savingValue(o), note: savingNote(o) }])}
+    ${st.declared ? '' : `${E.note('L’assenza di movimenti non prova l’assenza di spese. Dichiara da quando registri tutti i movimenti: risparmio, confronti, tendenze e proiezioni useranno solo i periodi confermati.', 'info')}${E.secondary('m5-coverage', 'Dichiara la copertura')}`}
+    ${E.section('Ultimi 12 mesi', E.columns(series, { label: 'Spese per mese' }) + '<p class="caption ed-foot">Mesi senza dati: trattino, mai zero. Tratteggiati: mese in corso o copertura non confermata (cifre osservate).</p>')}
     ${E.section('Per categoria', o.top.length ? E.bars([...o.byGroup].filter(([, v]) => v !== 0n).sort((a, b) => (b[1] > a[1] ? 1 : -1)).map(([id, minor]) => ({ id, label: n.category(id), minor,
       shareBp: o.expenses > 0n ? Number(minor * 10000n / o.expenses) : 0, detail: o.expenses > 0n ? `${percent(Number(minor * 10000n / o.expenses), false)} delle spese` : '' })), 'm5-drill')
       : '<p class="caption">Nessuna spesa nel periodo.</p>')}
@@ -47,7 +55,8 @@ export function overviewView(st, n) {
       E.row({ icon: 'layers', label: 'Struttura delle spese', detail: 'Fisse e variabili, essenziali e discrezionali', action: 'm5-go', id: 'structure' }),
       E.row({ icon: 'scale', label: 'Stile di vita', detail: 'Entrate, spese e risparmio nel tempo', action: 'm5-go', id: 'lifestyle' }),
       E.row({ icon: 'coins', label: 'Opportunità di risparmio', detail: st.opportunities.length ? `${st.opportunities.length} ipotesi da valutare` : 'Nessuna ipotesi supportata dai dati', action: 'm5-go', id: 'opportunities' }),
-      E.row({ icon: 'percent', label: 'Proiezione annuale', detail: 'Consuntivo, previsione e scenario', action: 'm5-go', id: 'projection' })])}
+      E.row({ icon: 'percent', label: 'Proiezione annuale', detail: 'Consuntivo, previsione e scenario', action: 'm5-go', id: 'projection' }),
+      E.row({ icon: 'shield', label: 'Copertura dei dati', detail: st.declared ? 'Periodi in cui registri tutti i movimenti' : 'Non dichiarata', action: 'm5-coverage' })])}
     <p class="caption ed-foot">Analisi locali e ripetibili, sui movimenti registrati. Trasferimenti, saldi carta e rettifiche storiche esclusi dai consumi.</p>` })
 }
 // Drill-down: the movements behind a figure, with the same total.
@@ -116,7 +125,7 @@ export function merchantView(m, n, base) {
 // ---------- Patterns ----------
 export function patternsView(st, n, base) {
   const p = st.patterns
-  if (!p.sufficient) return E.page({ cls: 'analysis', title: 'Abitudini', back: 'm34-back-m5', body: E.empty(`Servono almeno 30 acquisti in 8 settimane (ora ${p.purchases} in ${p.weeks}). Nessuna statistica senza dati sufficienti.`, 'clock') })
+  if (!p.sufficient) return E.page({ cls: 'analysis', title: 'Abitudini', back: 'm34-back-m5', body: E.empty(`Servono almeno 30 acquisti in 8 settimane (ora ${p.purchases} in ${p.weeks} settimane con copertura confermata). Nessuna statistica senza dati sufficienti.`, 'clock') })
   const maxDay = p.weekdays.reduce((m, d) => d.minor > m ? d.minor : m, 0n) || 1n
   return E.page({ cls: 'analysis', title: 'Abitudini', back: 'm34-back-m5', body: `
     ${E.hero({ label: 'Acquisti a settimana', value: String(p.perWeek).replace('.', ','), context: `${p.purchases} acquisti in ${p.weeks} settimane` })}
@@ -192,8 +201,8 @@ export function projectionView(st) {
   const y = st.projection
   return E.page({ cls: 'analysis', title: 'Proiezione annuale', back: 'm34-back-m5', body: `
     ${E.hero({ label: `Spese previste nel ${y.year}`, value: y.sufficient ? money(y.forecast) : '<span class="money nd">N/D</span>', estimate: y.sufficient,
-      context: y.sufficient ? 'Arrotondata a 10,00 €: non è una cifra certa' : `Servono almeno 3 mesi completi con dati (ora ${y.months}).` })}
-    ${E.pair([{ label: 'Consuntivo', value: money(y.actual), note: 'Spese registrate fino a oggi' }, { label: 'Ricorrenze confermate', value: money(y.recurrent), note: 'Scadenze rimanenti dell’anno' }])}
+      context: y.sufficient ? 'Arrotondata a 10,00 €: non è una cifra certa' : y.reason === 'coverage' ? 'Copertura dei dati dall’1 gennaio non confermata: nessuna proiezione.' : `Servono almeno 3 mesi completi confermati (ora ${y.months}).` })}
+    ${E.pair([{ label: y.actualComplete ? 'Consuntivo' : 'Spese osservate', value: money(y.actual), note: y.actualComplete ? 'Spese registrate fino a oggi' : 'Copertura non confermata' }, { label: 'Ricorrenze confermate', value: money(y.recurrent), note: 'Scadenze rimanenti dell’anno' }])}
     ${y.sufficient ? `<div class="ed-rows ed-gap">${E.kv('Spesa variabile media', `${money(y.variableMonthly)} <span class="caption">al mese</span>`)}${E.kv('Mesi rimanenti', String(y.remainingMonths).replace('.', ','))}</div>
       <p class="label ed-gap">Scenario ipotetico sulla spesa variabile</p>${E.segmented('m5-scenario', [['0', 'Nessuno'], ['500', '−5 %'], ['1000', '−10 %'], ['2000', '−20 %']], id => Number(id) === st.scenarioBp)}
       ${st.scenarioBp ? E.kv('Scenario', `${money(y.scenario)} <span class="ed-tag">Ipotesi</span>`) : ''}` : ''}
@@ -208,9 +217,10 @@ export function reviewView(st, n, base) {
     <div class="ed-month"><button class="icon-button" data-action="m5-review-shift" data-id="-1" aria-label="Mese precedente">${glyph('chevron', ICON, 'flip')}</button>
       <h2>${escape(monthLabel(r.month))}</h2><button class="icon-button" data-action="m5-review-shift" data-id="1" aria-label="Mese successivo">${glyph('chevron', ICON)}</button></div>
     <p class="ed-context">${E.status(REVIEW_STATUS[r.status])} ${r.status === 'closed' ? 'Cifre del rendiconto certificato, riproducibili' : r.status === 'current' ? 'Valori parziali, il mese non è finito' : 'Il periodo contabile resta aperto'}</p>
-    ${E.hero({ label: 'Risparmio', value: sign(o.saving), context: o.rateBp === null ? 'Tasso N/D' : `Tasso di risparmio ${percent(o.rateBp, false)}` })}
+    ${E.hero({ label: 'Risparmio', value: savingValue(o), context: savingNote(o) })}
+    ${coverageLine(o.coverage)}
     ${qualityFlag(st.quality)}
-    ${E.pair([{ label: 'Entrate', value: money(o.income) }, { label: 'Spese', value: money(o.expenses), note: o.change ? `${percent(o.change.expensesBp)} sul mese precedente${o.partial ? ` (mese in corso, ${o.period.elapsed} giorni su ${o.period.length})` : ''}` : 'Nessun confronto' }])}
+    ${E.pair([{ label: o.coverage.complete ? 'Entrate' : 'Entrate osservate', value: money(o.income) }, { label: o.coverage.complete ? 'Spese' : 'Spese osservate', value: money(o.expenses), note: o.change ? `${percent(o.change.expensesBp)} sul mese precedente${o.partial ? ` (mese in corso, ${o.period.elapsed} giorni su ${o.period.length})` : ''}` : 'Nessun confronto' }])}
     ${E.section('Principali categorie', o.top.length ? E.bars(o.top.map(t => ({ id: t.id, label: n.category(t.id), minor: t.minor, shareBp: t.shareBp ?? 0, detail: percent(t.shareBp, false) })), 'm5-drill') : '<p class="caption">Nessuna spesa.</p>')}
     ${E.section('Variazioni significative', r.variations.length ? E.rows(r.variations.map(v => E.row({ icon: v.delta > 0n ? 'trend' : 'down', label: n.category(v.id), detail: `${plain(v.before)} → ${plain(v.now)}`, trailing: sign(v.delta) })))
       : '<p class="caption">Nessuna variazione di almeno 50,00 € per categoria.</p>')}
@@ -219,6 +229,19 @@ export function reviewView(st, n, base) {
     ${E.section('Opportunità', r.opportunities.length ? E.rows(r.opportunities.map(x => E.row({ icon: 'coins', label: oppLabel(x, n, base), detail: x.reason, trailing: `${money(x.monthly)}<span class="caption">/mese</span>` }))) : '<p class="caption">Nessuna.</p>')}
     ${E.section('Da verificare', r.toVerify.length ? E.rows(r.toVerify.map(i => E.row({ icon: 'calendar', label: i.label, detail: `Scadenza del ${day(i.date)} non confermata`, statusText: 'Scaduto, da confermare', trailing: money(i.amount) }))) : '<p class="caption">Nulla da verificare.</p>', { count: r.toVerify.length || null })}
     ${E.note('La revisione non chiude il periodo contabile e non registra nulla.')}` })
+}
+
+// ---------- D76 · coverage declaration ----------
+export function coverageView(p) {
+  return E.page({ cls: 'analysis', title: 'Copertura dei dati', back: 'm34-back-m5', body: `
+    ${E.note('Dichiara da quando registri tutti i movimenti, in Wealth OS o con le importazioni. Una sola volta: l’uso quotidiano non chiede conferme. I periodi chiusi valgono già come confermati.', 'shield')}
+    ${E.field('Registro tutti i movimenti dal (gg/mm/aaaa)', 'cov-since', p.sinceText, 'inputmode="numeric"')}
+    ${E.field('Fino al (facoltativo, gg/mm/aaaa)', 'cov-until', p.untilText, 'inputmode="numeric"')}
+    ${E.section('Periodi esclusi', `${p.gaps.map((g, i) => `<div class="ed-split">${E.field('Dal', 'cov-gap-from', g.fromText, `inputmode="numeric" data-id="${i}"`)}${E.field('Al', 'cov-gap-to', g.toText, `inputmode="numeric" data-id="${i}"`)}</div>
+      ${E.secondary('m5-gap-remove', 'Togli questo periodo', String(i))}`).join('')}${E.secondary('m5-gap-add', 'Aggiungi un periodo non registrato')}`)}
+    ${E.formError(p.error)}
+    ${E.primary('m5-coverage-save', 'Salva la copertura', { disabled: p.busy })}
+    ${E.note('Prima della data indicata e nei periodi esclusi le cifre restano osservate: risparmio, confronti, tendenze, stagionalità e proiezioni risultano N/D.')}` })
 }
 
 // ---------- Catalog: categories (T2/T3), merchants and rules (T1) ----------
@@ -284,6 +307,7 @@ export function ruleForm(p, st, n) {
 }
 
 export const M5_CSS = `
+.ed-coverage { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
 .ed-child .ed-row { padding-left: var(--s6); grid-template-columns: var(--icon) minmax(0, 1fr) auto var(--icon); }
 .ed-icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--s2); margin-top: var(--s2); }
 .ed-icon { display: grid; place-items: center; min-height: var(--target); border: 1px solid var(--line); border-radius: var(--radius-small); }

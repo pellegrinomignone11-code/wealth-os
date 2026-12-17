@@ -110,7 +110,7 @@ async function draw() {
     dispatchEvent(new Event('wealth:idle'))
     return
   }
-  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (await homeRadar()) + homeAnalysis() : null })
+  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (await homeRadar()) + (await homeAnalysis()) : null })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
   app.innerHTML = view + nav(ui.tab)

@@ -57,6 +57,13 @@ const days = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a +
 const median = list => { if (!list.length) return null; const s = [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2n }
 const sum = list => list.reduce((a, b) => a + b, 0n)
 
+// ---------- D76 · coverage ----------
+// Every completeness-dependent figure reads the shared coverage contract (coverage.js). Without a coverage given, the
+// strict default applies: no day is confirmed (observed totals only; saving, comparisons, trends, projections N/D).
+import { coverage as coverageOf } from './coverage.js'
+export { coverageOf as coverage }
+const covOf = (all, today, opts) => opts?.coverage ?? coverageOf({ today, firstData: dataStart(all) })
+
 // ---------- Lines ----------
 /**
  * @param movements  history movements (model.js buildHistory)
@@ -122,15 +129,18 @@ export function totals(all, p) {
   const saving = income - expenses
   return { income, expenses, saving, rateBp: income > 0n ? Number(divRound(saving * 10000n, income)) : null, byCategory, byGroup, movementIds: [...ids] }
 }
-export function overview(all, spec, today) {
+export function overview(all, spec, today, opts = {}) {
+  const c = covOf(all, today, opts)
   const p = period(spec, today)
   const before = previous(p, today)
-  const start = dataStart(all)
   const now = totals(all, p)
-  // The previous period counts only if data covers it entirely; a partial period is compared and said to be partial.
-  const prev = start !== null && start <= before.from ? totals(all, before) : null
+  const cover = c.range(p.from, p.to), previousCover = c.range(before.from, before.to)
+  // Observed totals are always shown (with their coverage); saving and rate need the period covered up to today; a
+  // comparison needs both periods covered (the previous one over), a period in progress being said to be partial.
+  const prev = previousCover.complete && previousCover.ended && cover.complete ? totals(all, before) : null
   const groups = [...now.byGroup].filter(([, v]) => v !== 0n).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : a[0] < b[0] ? -1 : 1))
-  return { period: p, previous: before, partial: !p.complete, previousAvailable: prev !== null, ...now,
+  return { period: p, previous: before, partial: !p.complete, coverage: cover, previousCoverage: previousCover, previousAvailable: prev !== null, ...now,
+    saving: cover.complete ? now.saving : null, rateBp: cover.complete ? now.rateBp : null, observedSaving: now.saving,
     change: prev ? { income: now.income - prev.income, expenses: now.expenses - prev.expenses, saving: now.saving - prev.saving,
       incomeBp: changeBp(now.income, prev.income), expensesBp: changeBp(now.expenses, prev.expenses) } : null,
     previousTotals: prev, top: groups.slice(0, 5).map(([id, minor]) => ({ id, minor, shareBp: now.expenses > 0n ? Number(divRound(minor * 10000n, now.expenses)) : null })) }
@@ -142,31 +152,36 @@ export function movementsOf(all, p, { groupId, categoryId, cls, merchant } = {})
 }
 
 // ---------- 2.2 Trends ----------
-export function monthly(all, today, count = 12) {
-  const start = dataStart(all)
+export function monthly(all, today, count = 12, opts = {}) {
+  const c = covOf(all, today, opts)
   const current = monthOf(today)
   const months = monthsBetween(addMonths(current, -(count - 1)), current)
   return months.map(month => {
     const p = period({ kind: 'month', value: month }, today)
-    const covered = start !== null && start <= p.to
-    const t = covered ? totals(all, p) : null
-    // A month only partly covered by data (the first one) or not finished is flagged; no data is null, never 0.
-    return { month, complete: p.complete, partial: !p.complete || (covered && start > p.from), available: covered,
+    const cover = c.month(month)
+    const available = !['none', 'future'].includes(cover.status)
+    const t = available ? totals(all, p) : null
+    // No data or a future month: null, never 0. A month without confirmed coverage keeps its observed figures, flagged.
+    return { month, complete: p.complete, partial: cover.status !== 'confirmed', available, coverage: cover,
       income: t?.income ?? null, expenses: t?.expenses ?? null, saving: t?.saving ?? null, byGroup: t?.byGroup ?? new Map() }
   })
 }
-const usable = series => series.filter(s => s.available && s.complete && !s.partial)
-export function trends(all, today) {
-  const series = monthly(all, today, 36)
-  const full = usable(series)
-  const last12 = full.slice(-12)
-  const average = full.length >= THRESHOLDS.averageMonths ? divRound(sum(last12.map(s => s.expenses)), BigInt(last12.length)) : null
-  const lastFull = full.at(-1) ?? null
-  const sameLastYear = lastFull ? series.find(s => s.month === addMonths(lastFull.month, -12) && s.available && s.complete && !s.partial) ?? null : null
-  // Categories growing or declining: the last 3 complete months against the 3 before them.
+// Usable for averages and comparisons: a month over, with confirmed coverage and no difference to classify.
+const usable = series => series.filter(s => s.coverage.status === 'confirmed')
+// The last n months that are over (calendar order), only if all of them are usable: never a gap filled by inference.
+const lastConfirmed = (series, n) => { const over = series.filter(s => s.complete).slice(-n); return over.length === n && over.every(s => s.coverage.status === 'confirmed') ? over : null }
+export function trends(all, today, opts = {}) {
+  const series = monthly(all, today, 36, opts)
+  const last12 = usable(series.filter(s => s.complete).slice(-12))
+  const average = last12.length >= THRESHOLDS.averageMonths ? divRound(sum(last12.map(s => s.expenses)), BigInt(last12.length)) : null
+  const lastOver = series.filter(s => s.complete).at(-1) ?? null
+  const lastFull = lastOver?.coverage.status === 'confirmed' ? lastOver : null
+  const sameLastYear = lastFull ? series.find(s => s.month === addMonths(lastFull.month, -12) && s.coverage.status === 'confirmed') ?? null : null
+  // Categories growing or declining: the last 3 complete months against the 3 before them, all six confirmed.
   const moving = []
-  if (full.length >= THRESHOLDS.trendMonths) {
-    const recent = full.slice(-3), before = full.slice(-6, -3)
+  const six = lastConfirmed(series, THRESHOLDS.trendMonths)
+  if (six) {
+    const recent = six.slice(-3), before = six.slice(0, 3)
     const groups = new Set([...recent, ...before].flatMap(s => [...s.byGroup.keys()]))
     for (const id of [...groups].sort()) {
       const a = divRound(sum(recent.map(s => s.byGroup.get(id) ?? 0n)), 3n), b = divRound(sum(before.map(s => s.byGroup.get(id) ?? 0n)), 3n)
@@ -178,8 +193,8 @@ export function trends(all, today) {
   }
   // Seasonality: with two complete years, the calendar months that are ≥ 20 % above the two-year monthly average.
   let seasonal = null
-  if (full.length >= THRESHOLDS.seasonalMonths) {
-    const two = full.slice(-24)
+  const two = lastConfirmed(series, THRESHOLDS.seasonalMonths)
+  if (two) {
     const avg = divRound(sum(two.map(s => s.expenses)), 24n)
     const byCalendar = new Map()
     for (const s of two) byCalendar.set(s.month.slice(5), [...(byCalendar.get(s.month.slice(5)) ?? []), s.expenses])
@@ -195,7 +210,7 @@ export function trends(all, today) {
 // ---------- 2.3 Anomalies ----------
 // Each: stable key (for «Ignora»), observed value, historical reference, reason, the movements to verify. A statistical
 // signal, never a fraud verdict.
-export function anomalies(all, today, { dismissed = new Set(), within: days90 = THRESHOLDS.signalDays, from = null, to = null } = {}) {
+export function anomalies(all, today, { dismissed = new Set(), within: days90 = THRESHOLDS.signalDays, from = null, to = null, coverage = undefined } = {}) {
   const out = []
   // Candidates: the last 90 days by default, or the dates [from, to] (a month in the review). Each is compared with
   // its own history only: indexed by category group and date (no scan of the whole book per candidate).
@@ -234,7 +249,7 @@ export function anomalies(all, today, { dismissed = new Set(), within: days90 = 
         reason: `Pagamento periodico aumentato rispetto ai ${prior.length} precedenti, stabili.`, movementIds: [last.id, ...list.slice(-4, -1).map(x => x.id)] })
   }
   // (c) significant category variation in the last complete month
-  const series = usable(monthly(all, today, 13))
+  const series = usable(monthly(all, today, 13, { coverage }))
   if (series.length > THRESHOLDS.averageMonths) {
     const last = (from ? series.filter(x => x.month === monthOf(from)).at(-1) : null) ?? series.at(-1)
     const before = series.filter(x => x.month < last.month).slice(-6)
@@ -292,10 +307,12 @@ export function merchants(all, today) {
 
 // ---------- 2.5 Patterns (only what passes its threshold is returned) ----------
 const WEEKDAYS = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato']
-export function patterns(all, today) {
-  const purchases = all.filter(l => l.class === 'expense' && l.purchase && l.minor > 0n)
-  const start = dataStart(purchases)
-  const weeks = start ? Math.floor((days(start, today) + 1) / 7) : 0
+export function patterns(all, today, opts = {}) {
+  const c = covOf(all, today, opts)
+  // Only confirmed days: a habit is never read from days whose movements may be missing.
+  const purchases = all.filter(l => l.class === 'expense' && l.purchase && l.minor > 0n && c.isConfirmed(l.date))
+  const start = dataStart(all.filter(l => c.isConfirmed(l.date))) ?? c.declaration?.since ?? null
+  const weeks = start ? Math.floor(c.range(start, today).confirmedDays / 7) : 0
   const out = { sufficient: purchases.length >= THRESHOLDS.patternExpenses && weeks >= THRESHOLDS.patternWeeks, weeks, purchases: purchases.length }
   if (!out.sufficient) return out
   const byDay = Array.from({ length: 7 }, () => ({ minor: 0n, count: 0 }))
@@ -307,7 +324,7 @@ export function patterns(all, today) {
   out.weekendBp = changeBp(out.weekendPerDay, out.weekdayPerDay)
   out.perWeek = Math.round(purchases.length / weeks * 10) / 10
   // Small repeated purchases: ≤ 10 €, ≥ 4 a month at one merchant over the last 3 complete months.
-  const months = usable(monthly(all, today, 4)).slice(-3).map(s => s.month)
+  const months = (lastConfirmed(monthly(all, today, 4, opts), 3) ?? []).map(s => s.month)
   out.small = []
   if (months.length === 3) {
     const byMerchant = new Map()
@@ -344,9 +361,10 @@ export function structure(all, p) {
 // ---------- 2.6 Lifestyle inflation ----------
 // Excludes transfers, technical corrections and patrimonial operations by construction (lines hold only income and
 // expense categories). Describes changes; never attributes intentions or causes.
-export function lifestyle(all, today) {
-  const full = usable(monthly(all, today, 24))
-  if (full.length < THRESHOLDS.lifestyleMonths) return { sufficient: false, months: full.length, required: THRESHOLDS.lifestyleMonths }
+export function lifestyle(all, today, opts = {}) {
+  const series = monthly(all, today, 24, opts)
+  const full = lastConfirmed(series, THRESHOLDS.lifestyleMonths)
+  if (!full) return { sufficient: false, months: usable(series.filter(s => s.complete).slice(-THRESHOLDS.lifestyleMonths)).length, required: THRESHOLDS.lifestyleMonths }
   const recent = full.slice(-6), before = full.slice(-12, -6)
   const avg = (list, f) => divRound(sum(list.map(f)), BigInt(list.length))
   const discretionary = s => sum(all.filter(l => l.month === s.month && l.class === 'expense' && l.need === 'discretionary' && l.needConfirmed).map(l => l.minor))
@@ -372,7 +390,8 @@ export function lifestyle(all, today) {
 }
 
 // ---------- 2.8 Savings opportunities (hypotheses, never promises; nothing is written) ----------
-export function opportunities(all, today, { subscriptions = [], dismissed = new Set(), reductionBp = 2000 } = {}) {
+export function opportunities(all, today, { subscriptions = [], dismissed = new Set(), reductionBp = 2000, coverage = undefined } = {}) {
+  const opts = { coverage }
   const out = []
   const pct = BigInt(reductionBp)
   for (const s of subscriptions) {
@@ -383,21 +402,21 @@ export function opportunities(all, today, { subscriptions = [], dismissed = new 
       reason: 'Abbonamento aumentato: verificare se il piano è ancora quello desiderato.', monthly, annual: monthly * 12n,
       assumption: 'Ipotesi: rinuncia all’abbonamento, al costo mensile attuale.', movementIds: [] })
   }
-  const p = patterns(all, today)
+  const p = patterns(all, today, opts)
   for (const s of p.small ?? []) {
     const monthly = divRound(s.monthly * pct, 10000n)
     out.push({ key: `small:${s.merchant}`, type: 'small', label: s.merchant, evidence: `${s.count} acquisti fino a 10,00 € in 3 mesi (${s.perMonth} al mese).`,
       reason: 'Piccole spese frequenti allo stesso esercente.', monthly, annual: monthly * 12n, base: s.monthly, reductionBp,
       assumption: `Ipotesi: riduzione del ${reductionBp / 100} % della spesa media mensile (${eur(s.monthly)}).`, movementIds: s.movementIds })
   }
-  const t = trends(all, today)
+  const t = trends(all, today, opts)
   for (const m of t.moving.filter(x => x.direction === 'up')) {
     const monthly = divRound(m.delta * pct, 10000n)
     out.push({ key: `growing:${m.id}`, type: 'growing', label: m.id, evidence: `Media degli ultimi 3 mesi ${eur(m.recent)} contro ${eur(m.before)} dei 3 precedenti.`,
       reason: 'Categoria in crescita.', monthly, annual: monthly * 12n, base: m.delta, reductionBp,
       assumption: `Ipotesi: riduzione del ${reductionBp / 100} % dell’aumento mensile osservato.`, movementIds: [] })
   }
-  const full = usable(monthly(all, today, 4)).slice(-3)
+  const full = lastConfirmed(monthly(all, today, 4, opts), 3) ?? []
   if (full.length === 3) {
     const disc = new Map()
     for (const l of all) if (l.class === 'expense' && l.need === 'discretionary' && l.needConfirmed && full.some(s => s.month === l.month)) disc.set(l.groupId, (disc.get(l.groupId) ?? 0n) + l.minor)
@@ -419,14 +438,18 @@ export const simulate = (base, reductionBp) => { const monthly = divRound(base *
 // actual (consuntivo) = recorded expenses of the year until today; forecast = confirmed recurrences still due this year
 // + the historical monthly average of the spending NOT covered by a recurrence, for the remaining months; scenario =
 // forecast with an explicit hypothesis. Rounded to 10 € (never artificially precise); N/D with too little history.
-export function projection(all, today, { recurring = [], coveredMerchants = new Set(), coveredIds = new Set(), scenarioBp = 0 } = {}) {
+export function projection(all, today, { recurring = [], coveredMerchants = new Set(), coveredIds = new Set(), scenarioBp = 0, coverage = undefined } = {}) {
+  const c = covOf(all, today, { coverage })
   const year = today.slice(0, 4)
   const actual = sum(all.filter(l => l.class === 'expense' && l.date.slice(0, 4) === year && l.date <= today).map(l => l.minor))
-  const full = usable(monthly(all, today, 13)) // the last 12 complete months
+  const full = usable(monthly(all, today, 13, { coverage }).filter(s => s.complete)) // confirmed months among the last 12 over
+  // The actual figure of the year counts only if every day from 1 January is covered; otherwise it is observed only.
+  const ytd = c.range(year + '-01-01', today)
   const recurrent = sum(recurring.filter(i => i.date > today && i.date.slice(0, 4) === year && i.sign < 0n).map(i => i.amount))
   const thisMonthLeft = days(today, lastDay(monthOf(today))) / (days(monthOf(today) + '-01', lastDay(monthOf(today))) + 1)
   const remainingMonths = 12 - Number(today.slice(5, 7)) + thisMonthLeft
-  if (full.length < THRESHOLDS.projectionMonths) return { year, actual, recurrent, sufficient: false, months: full.length, required: THRESHOLDS.projectionMonths }
+  if (!ytd.complete) return { year, actual, actualComplete: false, recurrent, sufficient: false, reason: 'coverage', coverage: ytd, months: full.length, required: THRESHOLDS.projectionMonths }
+  if (full.length < THRESHOLDS.projectionMonths) return { year, actual, actualComplete: true, recurrent, sufficient: false, reason: 'history', months: full.length, required: THRESHOLDS.projectionMonths }
   // Variable part: average monthly spending of the complete months excluding recurrence-covered lines (no double count).
   const variable = divRound(sum(full.map(s => sum(all.filter(l => l.month === s.month && l.class === 'expense' && !coveredIds.has(l.rootId) &&
     !(l.merchant && coveredMerchants.has(l.merchant))).map(l => l.minor)))), BigInt(full.length))
@@ -434,13 +457,13 @@ export function projection(all, today, { recurring = [], coveredMerchants = new 
   const round10 = x => divRound(x, 1000n) * 1000n
   const forecast = round10(actual + recurrent + estimate)
   const scenario = scenarioBp ? round10(actual + recurrent + estimate - divRound(estimate * BigInt(scenarioBp), 10000n)) : null
-  return { year, actual, recurrent, variableMonthly: variable, remainingMonths: Math.round(remainingMonths * 10) / 10, forecast, scenario, scenarioBp, sufficient: true, months: full.length }
+  return { year, actual, actualComplete: true, recurrent, variableMonthly: variable, remainingMonths: Math.round(remainingMonths * 10) / 10, forecast, scenario, scenarioBp, sufficient: true, months: full.length }
 }
 
 // ---------- 2.10 Monthly review ----------
-export function review(all, month, today, { subscriptions = [], dismissedAnomalies = new Set(), dismissedOpportunities = new Set(), overdue = [], closedThrough = null } = {}) {
-  const ov = overview(all, { kind: 'month', value: month }, today)
-  const flagged = anomalies(all, today, { dismissed: dismissedAnomalies, from: month + '-01', to: lastDay(month) }).filter(a => monthOf(a.date) === month)
+export function review(all, month, today, { subscriptions = [], dismissedAnomalies = new Set(), dismissedOpportunities = new Set(), overdue = [], closedThrough = null, coverage = undefined } = {}) {
+  const ov = overview(all, { kind: 'month', value: month }, today, { coverage })
+  const flagged = anomalies(all, today, { dismissed: dismissedAnomalies, from: month + '-01', to: lastDay(month), coverage }).filter(a => monthOf(a.date) === month)
   const variations = ov.previousTotals ? [...new Set([...ov.byGroup.keys(), ...ov.previousTotals.byGroup.keys()])].map(id => {
     const now = ov.byGroup.get(id) ?? 0n, before = ov.previousTotals.byGroup.get(id) ?? 0n
     return { id, now, before, delta: now - before, bp: changeBp(now, before) }
@@ -449,7 +472,7 @@ export function review(all, month, today, { subscriptions = [], dismissedAnomali
   return { month, status: closedThrough && month <= closedThrough ? 'closed' : ov.period.complete ? 'concluded' : 'current',
     overview: ov, variations, subscriptions: { count: subs.length, monthly: sum(subs.map(s => s.monthly)),
       increases: subs.filter(s => s.increases?.some(i => monthOf(i.date) === month)) },
-    anomalies: flagged, opportunities: opportunities(all, today, { subscriptions }).filter(o => !(typeof dismissedOpportunities === 'function' ? dismissedOpportunities(o.key) : dismissedOpportunities.has(o.key))).slice(0, 3),
+    anomalies: flagged, opportunities: opportunities(all, today, { subscriptions, coverage }).filter(o => !(typeof dismissedOpportunities === 'function' ? dismissedOpportunities(o.key) : dismissedOpportunities.has(o.key))).slice(0, 3),
     toVerify: overdue.filter(o => monthOf(o.date) <= month) }
 }
 

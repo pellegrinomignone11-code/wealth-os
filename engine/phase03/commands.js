@@ -14,6 +14,7 @@ import { identifier, record } from '../domain/ledger.js'
 import { integer, requireThat } from '../domain/money.js'
 import { allocateRefund, effectiveParts, explicitRefund, residuals, text } from './allocation.js'
 import { normalizeMerchant } from './metadata.js'
+import { validDeclaration } from './coverage.js'
 
 export const P03_ACTIONS = new Set(['meta.put', 'meta.retire', 'money.correct', 'money.reclassify', 'plan.occurrence', 'import.batch', 'import.undo'])
 const POSTING_CLAIMS = new Set(['posted', 'refund-total', 'source', 'opening', 'reclassification'])
@@ -79,10 +80,10 @@ async function stateOf(reader, event) {
 }
 
 // ---- C1 · metadata (records store, typed, versioned) ----
-const META_KINDS = ['movement', 'merchant', 'recurrence', 'rule', 'profile', 'dismissal', 'category', 'structure']
+const META_KINDS = ['movement', 'merchant', 'recurrence', 'rule', 'profile', 'dismissal', 'category', 'structure', 'coverage']
 // Capability of each kind: C1 metadata; M3 Financial Radar plans; M4 import configuration (rules, profiles).
 const KIND_CAPABILITY = { movement: 'c1-metadata', merchant: 'c1-metadata', recurrence: 'm3-radar', dismissal: 'm3-radar',
-  rule: 'c3-import', profile: 'c3-import', category: 'm5-intelligence', structure: 'm5-intelligence' }
+  rule: 'c3-import', profile: 'c3-import', category: 'm5-intelligence', structure: 'm5-intelligence', coverage: 'd76-coverage' }
 // M5 / P03-T2: icons a category may use (the app's own glyphs; never a third-party mark).
 export const CATEGORY_ICONS = ['restaurants', 'groceries', 'shopping', 'transport', 'fuel', 'subscriptions', 'health', 'leisure', 'salary',
   'refund', 'sale', 'bank', 'cash', 'coins', 'shield', 'scale', 'bed', 'percent', 'clock', 'repeat', 'calendar', 'bar', 'info']
@@ -111,6 +112,9 @@ async function metadata(meta, command, clock, reader) {
     const value = command.value
     requireThat(canonical(value).length <= 4096, 'META_TOO_LARGE')
     if (['recurrence', 'rule', 'profile', 'dismissal', 'category', 'structure'].includes(command.kind)) await planValue(command.kind, value, reader, key)
+    // D76: the person's coverage declaration (one record per book): since, optional until, excluded gaps.
+    else if (command.kind === 'coverage') requireThat(key === 'book' && validDeclaration(value, clock.today) && civil(value.since) &&
+      (value.until === null || civil(value.until)) && value.gaps.every(g => civil(g.from) && civil(g.to)), 'META_INVALID')
     else if (command.kind === 'movement') {
       record(value, ['note', 'tags', 'merchantId'])
       const target = await reader.getEvent(key)
@@ -464,8 +468,29 @@ async function correct(meta, command, clock, reader, live) {
 // Claim `occurrence` (recurrenceId:due) makes a second registration impossible; `occurrence-event` binds a movement to one
 // occurrence only. Idempotent by command id like every command; atomic with its movement.
 const occurrenceKey = (recurrenceId, due) => recurrenceId + ':' + due
-async function decideOccurrence(input, reader, eventFor, claims, today) {
-  record(input, ['recurrenceId', 'due', 'decision', 'eventId', 'date', 'minor'])
+// D77 — economic association integrity. Every confirmation or association of a due with a movement is validated by
+// the engine on the movement actually recorded, never on values sent by the interface:
+//   · direction and type: an expense due takes an expense or card purchase; an income due an income (never a transfer,
+//     settlement, refund, reversal, opening, adjustment or reclassification);
+//   · account or card: the due's account must be moved by the movement, the due's card must be the card of the purchase;
+//   · amount: derived from the movement's economic postings, net of refunds already recorded; it may differ from the
+//     due's amount (an estimated bill) only with an explicit choice: difference «final» (the real amount of this due)
+//     or «partial» (a partial payment: the due stays open for the rest, never silently covered);
+//   · identity and state of the due, uniqueness of the movement (one due per movement), context (CAS of the dispatch).
+// A due whose payment is later reversed is open again (the next decision is accepted); refunds lower the covered
+// amount when the app reads the association (associationState). Commands recorded before D77 are replayed with their
+// original semantics (books of earlier QA builds stay readable); the app reports their incoherent associations.
+const DIRECTION_KINDS = { out: new Set(['expense', 'cardPurchase']), in: new Set(['income']) }
+export const INCOME_DUE_KINDS = new Set(['income', 'salary', 'pension'])
+export async function paidAmount(reader, event, direction) {
+  const classOf = await classes(reader, event.postings.map(line => line.accountId))
+  const cls = direction === 'in' ? 'income' : 'expense'
+  const gross = event.postings.reduce((t, line) => classOf(line.accountId) === cls ? t + (direction === 'in' ? -integer(line.minor) : integer(line.minor)) : t, 0n)
+  const refunded = Object.values(await reader.getClaim('refund-total', event.id) ?? {}).reduce((t, v) => t + integer(v), 0n)
+  return { gross, net: gross - refunded }
+}
+async function decideOccurrence(input, reader, eventFor, claims, today, strict = false) {
+  record(input, strict ? ['recurrenceId', 'due', 'decision', 'eventId', 'date', 'minor', 'difference'] : ['recurrenceId', 'due', 'decision', 'eventId', 'date', 'minor'])
   const rec = await reader.getExtra('records', 'recurrence:' + identifier(input.recurrenceId))
   requireThat(rec && rec.state === 'active', 'PLAN_NOT_FOUND')
   const value = rec.value
@@ -473,11 +498,15 @@ async function decideOccurrence(input, reader, eventFor, claims, today) {
     (value.state !== 'ended' || input.due <= value.endedOn), 'OCCURRENCE_INVALID')
   const key = occurrenceKey(input.recurrenceId, input.due)
   const previous = claims.get('occurrence|' + key) ?? await reader.getClaim('occurrence', key)
-  requireThat(!previous || ['postponed', 'reopened'].includes(previous.state), 'OCCURRENCE_ALREADY_DECIDED')
+  // A decided due is open again only if every payment it relied on has since been reversed (D77).
+  const payments = previous?.payments ?? (previous?.eventId ? [{ eventId: previous.eventId, minor: previous.minor }] : [])
+  const voided = strict && payments.length > 0 && (await Promise.all(payments.map(p => reader.getClaim('reversal', p.eventId)))).every(Boolean)
+  requireThat(!previous || ['postponed', 'reopened'].includes(previous.state) || (strict && previous.state === 'partial') || voided, 'OCCURRENCE_ALREADY_DECIDED')
   let claim
-  if (input.decision === 'skip') claim = { state: 'skipped' }
+  if (input.decision === 'skip') { requireThat(!(strict && previous?.state === 'partial'), 'OCCURRENCE_PARTIAL'); claim = { state: 'skipped' } }
   else if (input.decision === 'postpone') {
     requireThat(DATE.test(input.date) && civil(input.date) && input.date >= today, 'OCCURRENCE_INVALID')
+    requireThat(!(strict && previous?.state === 'partial'), 'OCCURRENCE_PARTIAL')
     claim = { state: 'postponed', date: input.date }
   } else {
     requireThat(['confirm', 'link'].includes(input.decision), 'OCCURRENCE_INVALID')
@@ -485,31 +514,63 @@ async function decideOccurrence(input, reader, eventFor, claims, today) {
     const event = eventFor ? await eventFor(eventId) : await reader.getEvent(eventId)
     requireThat(event && !['reversal', 'refund', 'opening', 'reclassification'].includes(event.kind) && !await reader.getClaim('reversal', eventId), 'OCCURRENCE_INVALID')
     requireThat(!claims.has('occurrence-event|' + eventId) && !await reader.getClaim('occurrence-event', eventId), 'OCCURRENCE_ALREADY_DECIDED')
-    claims.set('occurrence-event|' + eventId, key)
-    claim = { state: input.decision === 'confirm' ? 'confirmed' : 'linked', eventId, minor: minor(input.minor, { positive: true }).toString() }
+    if (!strict) {
+      claims.set('occurrence-event|' + eventId, key)
+      claim = { state: input.decision === 'confirm' ? 'confirmed' : 'linked', eventId, minor: minor(input.minor, { positive: true }).toString() }
+    } else {
+      const direction = INCOME_DUE_KINDS.has(value.kind) ? 'in' : 'out'
+      requireThat(DIRECTION_KINDS[direction].has(event.kind), 'OCCURRENCE_LINK_DIRECTION')
+      if (value.cardId) requireThat((await reader.getClaim('card-event', eventId))?.cardId === value.cardId, 'OCCURRENCE_LINK_ACCOUNT')
+      else if (value.accountId) requireThat(event.kind !== 'cardPurchase' && event.postings.some(line => line.accountId === value.accountId &&
+        (direction === 'in' ? integer(line.minor) > 0n : integer(line.minor) < 0n)), 'OCCURRENCE_LINK_ACCOUNT')
+      const { net } = await paidAmount(reader, event, direction)
+      requireThat(net > 0n, 'OCCURRENCE_LINK_DIRECTION')
+      const expected = integer(value.minor)
+      const before = previous?.state === 'partial' && !voided ? previous.payments : []
+      const paid = before.reduce((t, p) => t + integer(p.minor), 0n) + net
+      const difference = input.difference ?? null
+      requireThat([null, 'final', 'partial'].includes(difference), 'OCCURRENCE_INVALID')
+      if (paid !== expected) requireThat(difference !== null, 'OCCURRENCE_AMOUNT_DIFFERS')
+      if (difference === 'partial') requireThat(paid < expected, 'OCCURRENCE_INVALID')
+      claims.set('occurrence-event|' + eventId, key)
+      const list = [...before, { eventId, minor: net.toString(), date: event.date }]
+      claim = { state: difference === 'partial' ? 'partial' : input.decision === 'confirm' ? 'confirmed' : 'linked', eventId, minor: paid.toString(),
+        expected: expected.toString(), difference: paid === expected ? 'none' : difference, payments: list, paidOn: event.date, contract: 'd77' }
+    }
   }
   claims.set('occurrence|' + key, claim)
 }
+// The reader as seen after a planned aggregate (its claims, e.g. the card claim of a new card purchase).
+function overlayFor(reader, aggregate) {
+  const added = new Map((aggregate.claims ?? []).map(c => [c.type + '|' + c.key, c.value]))
+  return { ...reader, getClaim: async (type, key) => added.has(type + '|' + key) ? added.get(type + '|' + key) : reader.getClaim(type, key) }
+}
 const claimRows = map => [...map].map(([k, value]) => { const i = k.indexOf('|'); return { type: k.slice(0, i), key: k.slice(i + 1), value } })
 async function occurrence(meta, command, clock, reader, live) {
-  record(command, ['id', 'action', 'recurrenceId', 'due', 'decision', 'movement', 'eventId', 'date', 'minor'])
+  // D77: a live decision carries contract «d77» and is validated semantically; one recorded before D77 replays as it was.
+  const strict = command?.contract === 'd77'
+  requireThat(strict || !live || reader.replaying, 'OCCURRENCE_CONTRACT_REQUIRED')
+  record(command, strict ? ['id', 'action', 'recurrenceId', 'due', 'decision', 'movement', 'eventId', 'date', 'minor', 'difference', 'contract']
+    : ['id', 'action', 'recurrenceId', 'due', 'decision', 'movement', 'eventId', 'date', 'minor'])
   const id = identifier(command.id)
   const claims = new Map()
   let aggregate = null
-  const { id: _, action: __, movement, ...input } = command
+  const { id: _, action: __, movement, contract: ___, ...input } = command
   if (command.decision === 'confirm') {
     requireThat(movement && movement.type !== 'refund' && movement.type !== 'transfer' && movement.type !== 'settlement', 'OCCURRENCE_INVALID')
     // F-2 (PO, 16/12/2026): a due can be registered early only for a payment that really happened. The movement's date
     // is the actual payment date, never later than today; a future payment stays a forecast.
     requireThat(typeof movement.date === 'string' && movement.date <= clock.today, 'OCCURRENCE_FUTURE_PAYMENT')
     aggregate = await planPhase03(meta, { id, action: 'money.record', movement }, clock, { ...reader, p03: undefined }, live)
-    await decideOccurrence({ ...input, eventId: id, minor: movement.minor }, reader, async eventId => aggregate.events.find(e => e.id === eventId), claims, clock.today)
+    const created = aggregate.events.find(e => e.id === id)
+    await decideOccurrence({ ...input, eventId: id, minor: movement.minor }, strict ? overlayFor(reader, aggregate) : reader, async eventId => aggregate.events.find(e => e.id === eventId), claims, clock.today, strict)
+    void created
   } else {
     requireThat(movement === undefined, 'OCCURRENCE_INVALID')
-    await decideOccurrence(input, reader, null, claims, clock.today)
+    await decideOccurrence(input, reader, null, claims, clock.today, strict)
   }
   return finish(meta, command, clock, aggregate, { claims: claimRows(claims), changes: aggregate?.changes ?? [],
-    capabilities: ['m3-radar', ...(aggregate?.capabilities ?? [])] })
+    capabilities: ['m3-radar', ...(strict ? ['d77-association'] : []), ...(aggregate?.capabilities ?? [])] })
 }
 
 // ---- M4 · C3 atomic import ----
@@ -537,7 +598,10 @@ function absorb(overlay, change) {
   for (const { store, row } of change.changes ?? []) overlay.extras.set(store + '|' + row.id, row)
 }
 async function importBatch(meta, command, clock, base, live) {
-  record(command, ['id', 'action', 'batch', 'rows'])
+  // D77: a live import carries contract «d77»: links and dues are validated on the recorded movements.
+  const strict = command?.contract === 'd77'
+  requireThat(strict || !live || base.replaying, 'IMPORT_CONTRACT_REQUIRED')
+  record(command, strict ? ['id', 'action', 'batch', 'rows', 'contract'] : ['id', 'action', 'batch', 'rows'])
   const id = identifier(command.id)
   requireThat(id.length <= 60, 'INVALID_ID')
   const batch = command.batch
@@ -558,7 +622,7 @@ async function importBatch(meta, command, clock, base, live) {
   let m = meta
   const created = [], linked = [], sources = [], replaced = [], refs = new Set(), capabilities = new Set(['c3-import'])
   for (const row of command.rows) {
-    record(row, ['ref', 'op', 'movement', 'eventId', 'source', 'occurrence', 'replaces'])
+    record(row, strict ? ['ref', 'op', 'movement', 'eventId', 'source', 'occurrence', 'replaces', 'expect'] : ['ref', 'op', 'movement', 'eventId', 'source', 'occurrence', 'replaces'])
     requireThat(Number.isSafeInteger(row.ref) && row.ref >= 0 && !refs.has(row.ref), 'IMPORT_INVALID')
     refs.add(row.ref)
     record(row.source, ['key'])
@@ -603,14 +667,26 @@ async function importBatch(meta, command, clock, base, live) {
       eventId = identifier(row.eventId)
       const event = await reader.getEvent(eventId)
       requireThat(event && !await reader.getClaim('reversal', eventId) && (await reader.getClaim('import-link', eventId))?.state !== 'active', 'IMPORT_LINK_INVALID')
+      if (strict) {
+        // The statement line and the recorded movement must be the same money: the same signed amount on the target
+        // account (or card) and dates at most 7 days apart. Never trusted from the interface alone.
+        record(row.expect, ['minor', 'date'])
+        const signed = integer(row.expect.minor)
+        requireThat(DATE.test(row.expect.date) && Math.abs(Date.parse(row.expect.date) - Date.parse(event.date)) <= 7 * 86400000, 'IMPORT_LINK_MISMATCH')
+        const onTarget = batch.target.cardId ? ((await reader.getClaim('card-event', eventId))?.cardId === batch.target.cardId ? -(await paidAmount(reader, event, 'out')).gross : null)
+          : event.postings.filter(line => line.accountId === target).reduce((t, line) => t + integer(line.minor), 0n)
+        requireThat(onTarget !== null && onTarget === signed, 'IMPORT_LINK_MISMATCH')
+      }
       overlay.claims.set('import-link|' + eventId, { state: 'active', batch: id, ref: row.ref })
       linked.push(eventId)
     }
     if (row.occurrence !== undefined) {
-      record(row.occurrence, ['recurrenceId', 'due'])
+      record(row.occurrence, strict ? ['recurrenceId', 'due', 'difference'] : ['recurrenceId', 'due'])
       const amount = (await reader.getEvent(eventId)).postings.reduce((sum, line) => integer(line.minor) > 0n ? sum + integer(line.minor) : sum, 0n)
       const decisions = new Map()
-      await decideOccurrence({ ...row.occurrence, decision: row.op === 'create' ? 'confirm' : 'link', eventId, minor: amount.toString() }, reader, null, decisions, clock.today)
+      for (const [k, v] of overlay.claims) if (k.startsWith('occurrence')) decisions.set(k, v)
+      await decideOccurrence({ ...row.occurrence, decision: row.op === 'create' ? 'confirm' : 'link', eventId, minor: amount.toString() }, reader, null, decisions, clock.today, strict)
+      if (strict) capabilities.add('d77-association')
       for (const [k, v] of decisions) overlay.claims.set(k, v)
       capabilities.add('m3-radar')
     }
@@ -628,7 +704,7 @@ async function importBatch(meta, command, clock, base, live) {
     capabilities: CAPABILITIES_ORDER.filter(c => capabilities.has(c)),
     audit: { sequence: next.entries, command, clock, result: { id, created: created.length, linked: linked.length, eventIds: created, throughSequence: next.events } } }
 }
-const CAPABILITIES_ORDER = ['c1-metadata', 'c2-split', 'd65-refund-reversal', 'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence']
+const CAPABILITIES_ORDER = ['c1-metadata', 'c2-split', 'd65-refund-reversal', 'd71-period-adjustment', 'd72-reclassification', 'm3-radar', 'c3-import', 'm5-intelligence', 'd76-coverage', 'd77-association']
 
 // Controlled undo of an import: every created movement reversed today (append-only, traceable), every association
 // and source released, confirmed occurrences reopened — all in one command, or nothing (refunds, reconciliations,

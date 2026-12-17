@@ -38,7 +38,8 @@ const NODE_SUITES = [
   ...(__PHASE03__ ? [
     ['N-P03', 'Phase 03 · C1, C2, D65–D72, compatibilità', 'engine/phase03/phase03.test.js', full, () => import('../../../engine/phase03/phase03.test.js')],
     ['N-M34', 'Phase 03 · M3 Financial Radar e M4 Smart Import', 'engine/phase03/radar-import.test.js', full, () => import('../../../engine/phase03/radar-import.test.js')],
-    ['N-M5', 'Phase 03 · M5 Spending Intelligence, categorie, F-2', 'engine/phase03/insights.test.js', full, () => import('../../../engine/phase03/insights.test.js')]
+    ['N-M5', 'Phase 03 · M5 Spending Intelligence, categorie, F-2', 'engine/phase03/insights.test.js', full, () => import('../../../engine/phase03/insights.test.js')],
+    ['N-FG', 'Phase 03 · gate funzionale FG-01–04 (D76–D79)', 'engine/phase03/fg.test.js', full, () => import('../../../engine/phase03/fg.test.js')]
   ] : [])
 ]
 if (__PHASE03__) globalThis.__wealthQaPhase03Open = async name => {

@@ -185,7 +185,7 @@ test('P03-N4: importazione C3 di 1.000 righe — atomica sotto abort/quota, conc
     const result = await page.evaluate(async () => {
       const { qa } = window
       const hex = i => i.toString(16).padStart(40, '0')
-      const batch = (id, from, count) => qa.command(id, 'import.batch', {
+      const batch = (id, from, count) => qa.command(id, 'import.batch', { contract: 'd77',
         batch: { target: { accountId: 'bank' }, profileId: null, label: 'Estratto sintetico', namespace: 'csv', counts: { rows: count, duplicates: 0, errors: 0, skipped: 0 } },
         rows: Array.from({ length: count }, (_, ref) => ({ ref, op: 'create', source: { key: 'id:' + hex(from + ref) },
           movement: { type: 'expense', date: qa.date, minor: String(100 + ((from + ref) % 900)), accountId: 'bank', categoryId: 'food', reason: 'Spesa sintetica ' + (from + ref) } })) })
@@ -245,5 +245,57 @@ test('P03-N4: importazione C3 di 1.000 righe — atomica sotto abort/quota, conc
     assert.equal(result.raceOutcome, 'OK+STALE_CONTEXT')
     assert.equal(result.undone, BigInt(Array.from({ length: 1000 }, (_, i) => 100 + (i % 900)).reduce((s, x) => s + x, 0)))
     console.log(JSON.stringify({ c3: { writes: result.total, commitMs: Math.round(result.commitMs), undoMs: Math.round(result.undoMs), events: result.events } }))
+  } finally { await context.close() }
+})
+
+test('P03-N5: D76/D77 su IndexedDB nativo — copertura e associazione parziale durevoli, concorrenza tra connessioni, backup e restore', async () => {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async () => {
+      const { qa } = window
+      const name = 'p03-fg-native'
+      await qa.drop(name)
+      const port = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const e = qa.p03(port); await qa.seed(e); await qa.categories(e)
+      const rec = key => qa.command('rec-' + key, 'meta.put', { kind: 'recurrence', key, expectedVersion: 0, value: { label: key, kind: 'bill', minor: '8000', estimate: true,
+        schedule: { anchor: qa.date, frequency: 'monthly', interval: 1 }, accountId: 'bank', cardId: null, categoryId: 'home', until: null, state: 'active', endedOn: null } })
+      const link = (id, key, eventId, extra = {}) => qa.command(id, 'plan.occurrence', { contract: 'd77', recurrenceId: key, due: qa.date, decision: 'link', eventId, ...extra })
+      for (const k of ['a', 'b']) await qa.send(e, rec(k))
+      await qa.send(e, qa.command('pay', 'money.record', { movement: { type: 'expense', date: qa.date, minor: '3000', accountId: 'bank', categoryId: 'home', reason: 'Bolletta' } }))
+      await qa.send(e, qa.command('cov', 'meta.put', { kind: 'coverage', key: 'book', expectedVersion: 0, value: { since: '2026-01-01', until: null, gaps: [] } }))
+      // Without an explicit choice a different amount is refused; nothing written.
+      const before = await e.exportBackup()
+      let refused
+      try { await qa.send(e, link('l0', 'a', 'pay')) } catch (error) { refused = error.code }
+      const unchanged = await e.exportBackup() === before
+      // Two real connections link the same movement to two dues at the same context: exactly one wins.
+      const other = qa.p03(await qa.openPhase03IndexedDB({ name }, qa.PHASE03))
+      const ctx = await e.context()
+      const race = await Promise.allSettled([e.dispatch(link('la', 'a', 'pay', { difference: 'partial' }), ctx), other.dispatch(link('lb', 'b', 'pay', { difference: 'partial' }), ctx)])
+      const raceOutcome = race.map(s => s.status === 'fulfilled' ? 'OK' : s.reason.code).sort().join('+')
+      // Reopened storage: the partial association and the coverage declaration are durable.
+      port.close()
+      const again = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const a = await qa.claim(again, 'occurrence', 'a:' + qa.date), b = await qa.claim(again, 'occurrence', 'b:' + qa.date)
+      const won = a ?? b
+      const cov = await again.transaction(['control', 'records'], 'readonly', async tx => (await tx.get('records', [(await tx.get('control', 'active')).activeBookId, 'coverage:book']))?.value)
+      // Backup and restore into a new book: the same claims and records.
+      const e2 = qa.p03(again)
+      const raw = await e2.exportBackup()
+      const expected = await e2.context()
+      const p = await e2.previewRestore(raw)
+      const staged = await e2.stageRestore({ raw, bookId: 'fg-restored', expected: p.expected, confirmation: p.confirmation })
+      await e2.activate('fg-restored', p.expected, staged.checksum)
+      const restoredSame = await e2.exportBackup() === raw && (await e2.context()).activeBookId === 'fg-restored'
+      const after = await qa.claim(again, 'occurrence', (a ? 'a:' : 'b:') + qa.date)
+      await e2.verify()
+      return { refused, unchanged, raceOutcome, state: won.state, minor: won.minor, expected: won.expected, difference: won.difference, contract: won.contract, onlyOne: !(a && b),
+        coverage: cov, restoredSame, afterRestore: after?.state, expectedVersion: expected.revision >= 0 }
+    })
+    assert.deepEqual(result, { refused: 'OCCURRENCE_AMOUNT_DIFFERS', unchanged: true, raceOutcome: result.raceOutcome, state: 'partial', minor: '3000', expected: '8000', difference: 'partial',
+      contract: 'd77', onlyOne: true, coverage: { since: '2026-01-01', until: null, gaps: [] }, restoredSame: true, afterRestore: 'partial', expectedVersion: true })
+    assert.ok(['OCCURRENCE_ALREADY_DECIDED+OK', 'OK+STALE_CONTEXT'].includes(result.raceOutcome), result.raceOutcome)
   } finally { await context.close() }
 })

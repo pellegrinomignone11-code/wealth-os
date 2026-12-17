@@ -56,8 +56,11 @@ test('M3: Radar in Home, suggerimento accettato, abbonamento, F-2, scadenza deci
   await tap(page, '[data-action=radar-happened]')
   assert.ok(!(await page.locator('[data-action=radar-confirm]').isDisabled()))
   await tap(page, '[data-action=radar-confirm]')
-  assert.match(await text(page), /Palestra FitLife Registrato 3 gen 2027 · importo confermato/)
+  // D79: the calendar keeps the due date (3 gen) and states the actual payment date (10 dic) separately.
+  assert.match(await text(page), /Palestra FitLife Registrato 3 gen 2027 · pagato il 10 dic 2026 · importo confermato/)
   await tap(page, '.ed-row[data-action=m34-open]', { hasText: 'Palestra FitLife' })
+  assert.match(await text(page), /Scadenza prevista\s*3 gen 2027/)
+  assert.match(await text(page), /Pagato il \(data del movimento\)\s*10 dic 2026/)
   assert.match(await text(page), /Registrato: questa scadenza non può essere decisa due volte/)
   assert.equal(await page.locator('[data-action=radar-confirm]').count(), 0)
   await tap(page, '[data-action=m34-back]'); await tap(page, '[data-action=m34-back]')
@@ -70,7 +73,7 @@ test('M3: Radar in Home, suggerimento accettato, abbonamento, F-2, scadenza deci
   await tap(page, '[data-action=m34-back]')
   // Suspend from the subscription detail: the registered payment stays in its history.
   await tap(page, '[data-action=m34-go][data-id=subscriptions]'); await tap(page, '.ed-row[data-action=m34-open]')
-  assert.match(await text(page), /Storico importi.* 3 gen 2027 Registrato 39,00 €/)
+  assert.match(await text(page), /Storico importi Pagato il 10 dic 2026 Registrato Scadenza 3 gen 2027 39,00 €/)
   await shot(page, 'p03-subscription-detail')
   await tap(page, '[data-action=radar-state][data-id=suspended]')
   await page.waitForFunction(() => /Sospeso/.test(document.querySelector('main').innerText), null, { timeout: 15000 }).catch(() => {})

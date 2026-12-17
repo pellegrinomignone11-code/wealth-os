@@ -9,24 +9,29 @@ export { day }
 export const KIND_LABEL = { income: 'Entrata', salary: 'Stipendio', pension: 'Pensione', mortgage: 'Mutuo', loan: 'Prestito', leasing: 'Leasing',
   insurance: 'Assicurazione', subscription: 'Abbonamento', bill: 'Bolletta', expense: 'Uscita', other: 'Altra scadenza', card: 'Carta' }
 export const FREQ_LABEL = { weekly: 'Settimanale', monthly: 'Mensile', quarterly: 'Trimestrale', semiannual: 'Semestrale', annual: 'Annuale', 'custom-days': 'Ogni N giorni', 'custom-months': 'Ogni N mesi' }
-export const STATUS = { confirmed: 'Registrato', linked: 'Associato', skipped: 'Saltato', due: 'Previsto', today: 'Oggi', overdue: 'Scaduto, da confermare', verify: 'Da verificare' }
+export const STATUS = { confirmed: 'Registrato', linked: 'Associato', skipped: 'Saltato', due: 'Previsto', today: 'Oggi', overdue: 'Scaduto, da confermare', verify: 'Da verificare', partial: 'Pagato in parte' }
 const INCOME = new Set(['income', 'salary', 'pension'])
 const KIND_ICON = { subscription: 'subscriptions', salary: 'salary', pension: 'salary', income: 'salary', mortgage: 'bank', loan: 'bank', leasing: 'transport',
   insurance: 'shield', bill: 'doc', expense: 'calendar', other: 'calendar', card: 'accounts' }
 const STATE_LABEL = { active: 'Attivo', suspended: 'Sospeso', ended: 'Terminato' }
 const signed = i => money(i.sign * i.amount, { sign: true, cls: i.sign > 0n ? 'positive' : '' })
 const itemRow = i => E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: STATUS[i.status] ?? i.status,
-  detail: `${day(i.date)}${i.estimated ? ' · importo stimato' : i.confirmed ? ' · importo confermato' : ''}`, trailing: signed(i),
+  detail: `${day(i.date)}${i.paidOn && i.paidOn !== i.date ? ` · pagato il ${day(i.paidOn)}` : ''}${i.status === 'partial' ? ` · restano ${plain(i.amount)}` : ''}${i.reason ? ' · ' + i.reason : ''}${i.estimated ? ' · importo stimato' : i.confirmed ? ' · importo confermato' : ''}`, trailing: signed(i),
   action: i.status === 'verify' ? '' : 'm34-open', id: 'occurrence|' + i.recurrenceId + '|' + i.due })
 
 // ---------- Home: one row inside the Phase 03 links (Home sections unchanged, D63) ----------
 export function radarRow(summary) {
   const f = summary?.forecast
   const detail = !f?.available ? 'Scadenze, ricorrenze e liquidità prevista · N/D'
+    : f.deficit?.current ? `Deficit già presente: ${plain(f.deficit.amount)}${f.recovery ? ` · recupero il ${day(f.recovery.date)}` : ''}`
     : f.deficit ? `Deficit previsto il ${day(f.deficit.date)}: ${plain(f.deficit.amount)}`
     : `Saldo previsto a ${summary.days} giorni: ${plain(f.balance)}${f.nextIncome ? ` · entrata il ${day(f.nextIncome.date)}` : ''}`
   return `<button class="row" data-action="radar">${glyph('clock', ICON, 'accent')}<span class="row-text"><span>Financial Radar</span><span class="caption">${escape(detail)}</span></span><span class="row-trailing"></span>${glyph('chevron', ICON, 'quiet')}</button>`
 }
+
+// D78: what the forecast shows, never more reassuring than the data.
+const liquidityLine = (f, days) => f.status === 'current' ? `deficit già presente${f.recovery ? `, recupero previsto il ${day(f.recovery.date)}` : ''}`
+  : f.status === 'future' ? `deficit previsto il ${day(f.deficit.date)}` : `nessun deficit rilevato nei prossimi ${days} giorni`
 
 // ---------- Radar overview ----------
 export function radarView(st) {
@@ -43,13 +48,13 @@ export function radarView(st) {
   return E.page({ cls: 'radar', title: 'Financial Radar', back: 'radar-back', notice: st.notice, body: `
     ${E.segmented('radar-horizon', [['7', '7 giorni'], ['30', '30 giorni'], ['90', '90 giorni']], id => Number(id) === s.days, 'Orizzonte')}
     ${E.hero({ label: 'Saldo previsto', value: f.available ? money(f.balance) : '<span class="money nd">N/D</span>', estimate: f.available && f.estimated,
-      context: f.available ? `${money(delta, { sign: true })} rispetto a oggi · ${f.deficit ? `deficit previsto il ${day(f.deficit.date)}` : 'nessun deficit previsto'}`
-        : 'Liquidità effettiva non disponibile: previsione N/D' })}
+      context: f.available ? `${money(delta, { sign: true })} rispetto a oggi · ${liquidityLine(f, s.days)}` : 'Disponibilità effettiva sconosciuta: previsione N/D' })}
     ${chart}
     ${E.pair([{ icon: 'shield', label: 'Disponibilità effettiva', value: f.available ? money(f.effective) : 'N/D' },
       { icon: 'calendar', label: 'Fino all’entrata', value: f.available && f.untilIncome !== null ? money(f.untilIncome) : 'N/D',
         note: f.nextIncome ? `${f.nextIncome.label}, ${day(f.nextIncome.date)}` : 'Nessuna entrata prevista' }])}
-    ${f.deficit ? E.note(`Cause principali del deficit: ${f.deficit.causes.map(c => c.label).join(', ')}.`, 'alert') : ''}
+    ${f.deficit?.current ? E.note(`Deficit già presente oggi: ${plain(f.deficit.amount)}. ${f.recovery ? `Recupero previsto il ${day(f.recovery.date)}.` : 'Nessun recupero previsto nell’orizzonte.'}`, 'alert')
+      : f.deficit ? E.note(`Deficit previsto il ${day(f.deficit.date)}: ${plain(f.deficit.amount)}. Cause principali: ${f.deficit.causes.map(c => c.label).join(', ')}.${f.recovery ? ` Recupero previsto il ${day(f.recovery.date)}.` : ''}`, 'alert') : ''}
     ${E.section('Prossime scadenze', pending.length ? E.rows(pending.slice(0, 3).map(itemRow)) : '<p class="caption">Nessuna scadenza nel periodo.</p>', { count: pending.length || null })}
     ${E.rows([
       E.row({ icon: 'calendar', label: 'Calendario', detail: 'Scadenze e ricorrenze, giorno per giorno', action: 'm34-go', id: 'calendar' }),
@@ -74,8 +79,12 @@ export function calendarView(st, c) {
     ${E.section(c.chosen ? day(c.chosen) : 'Scadenze del mese', groups.length ? groups.map(g => `<p class="label ed-date">${day(g.date)}</p>${E.rows(g.items.map(itemRow))}`).join('')
       : `<p class="caption">${c.chosen ? 'Nessuna scadenza in questo giorno.' : 'Nessuna scadenza in questo mese, entro l’orizzonte di 90 giorni.'}</p>`, { count: list.length || null })}
     ${E.section('Stati', E.legend([['Registrato', 'Pagamento confermato e registrato'], ['Associato', 'Collegato a un movimento esistente'], ['Previsto', 'Scadenza futura, da confermare'],
-      ['Da verificare', 'Importo o data da controllare'], ['Scaduto, da confermare', 'Data passata, mai considerata pagata'], ['Saltato', 'Escluso dalla previsione']]))}` })
+      ['Pagato in parte', 'Pagamento parziale: il resto è ancora dovuto'], ['Da verificare', 'Importo, data o associazione da controllare'], ['Scaduto, da confermare', 'Data passata, mai considerata pagata'], ['Saltato', 'Escluso dalla previsione']]))}` })
 }
+
+// D77: an amount different from what is due needs an explicit choice; «partial» leaves the rest open.
+const differenceChoice = (o, amount) => amount === null || amount === undefined || amount === o.item.amount ? ''
+  : `<p class="label ed-gap">Importo diverso dal previsto (${plain(o.item.amount)})</p>${E.segmented('radar-difference', [['final', 'Importo reale della scadenza'], ...(amount < o.item.amount ? [['partial', 'Pagamento parziale']] : [])], id => o.difference === id, 'Differenza')}`
 
 // ---------- Due (occurrence) detail · Smart Confirmation ----------
 export function occurrenceView(o, names) {
@@ -85,13 +94,14 @@ export function occurrenceView(o, names) {
   let actions = ''
   if (!done) {
     if (o.mode === 'link') actions = E.section('Associa a un movimento', o.candidates.length ? E.rows(o.candidates.map(c => E.row({ label: c.reason || 'Movimento',
-      detail: day(c.date), trailing: money(c.amount), selected: o.link === c.id, action: 'radar-link-pick', id: c.id }))) + E.formError(o.error) + E.primary('radar-link', 'Associa', { disabled: !o.link || o.busy, glyphName: null })
-      : '<p class="caption">Nessun movimento compatibile (stesso conto, importo simile, entro 7 giorni).</p>') + E.secondary('radar-mode', 'Annulla', 'view')
+      detail: day(c.date), trailing: money(c.amount), selected: o.link === c.id, action: 'radar-link-pick', id: c.id }))) + differenceChoice(o, o.candidates.find(c => c.id === o.link)?.amount ?? null) + E.formError(o.error) + E.primary('radar-link', 'Associa', { disabled: !o.link || o.busy, glyphName: null })
+      : '<p class="caption">Nessun movimento compatibile (stesso conto o carta, stessa direzione, importo simile o inferiore, entro 7 giorni).</p>') + E.secondary('radar-mode', 'Annulla', 'view')
     else if (o.mode === 'postpone') actions = E.section('Rinvia', E.field('Nuova data (gg/mm/aaaa)', 'radar-postpone-date', o.postponeText, 'inputmode="numeric"') +
       E.formError(o.error) + E.primary('radar-postpone', 'Rinvia', { disabled: o.busy, glyphName: null })) + E.secondary('radar-mode', 'Annulla', 'view')
     else actions = `${E.tiles([{ action: 'radar-mode', id: 'link', icon: 'link', label: 'Associa' }, { action: 'radar-mode', id: 'postpone', icon: 'calendar', label: 'Rinvia' },
         { action: 'radar-skip', icon: 'close', label: 'Salta' }])}
       ${E.field('Importo pagato €', 'radar-amount', o.text, 'inputmode="decimal"')}
+      ${differenceChoice(o, o.minor)}
       ${E.field('Data effettiva del pagamento (gg/mm/aaaa)', 'radar-date', o.dateText, 'inputmode="numeric"')}
       ${future ? `<button class="ed-row" data-action="radar-happened" aria-pressed="${o.happened}"><span class="ed-check ${o.happened ? 'on' : ''}" aria-hidden="true">${o.happened ? glyph('check', 16) : ''}</span>
         <span class="ed-row-text"><span>Il pagamento è già avvenuto</span><span class="caption">La scadenza è futura: si registra solo un pagamento reale, alla sua data</span></span><span></span><span></span></button>` : ''}
@@ -102,10 +112,13 @@ export function occurrenceView(o, names) {
   return E.page({ cls: 'radar', title: 'Dettaglio scadenza', back: 'm34-back', body: `
     <section class="ed-hero"><p class="label">${escape(i.label)}</p>
       <p class="ed-figure">${money(i.amount)}</p><p class="ed-context">${escape(KIND_LABEL[i.kind] ?? '')} · ${E.status(STATUS[i.status] ?? i.status)}${i.estimated ? ' · importo stimato' : ''}</p></section>
-    <div class="ed-rows">${E.kv('Data', escape(day(i.date)), 'calendar')}${i.date !== i.due ? E.kv('Scadenza originale', escape(day(i.due)), 'clock') : ''}
+    <div class="ed-rows">${E.kv('Scadenza prevista', escape(day(i.date)), 'calendar')}${i.date !== i.due ? E.kv('Scadenza originale', escape(day(i.due)), 'clock') : ''}
+      ${i.paidOn ? E.kv('Pagato il (data del movimento)', escape(day(i.paidOn)), 'check') : ''}${i.status === 'partial' || i.status === 'verify' || i.difference && i.difference !== 'none' ? E.kv('Importo previsto / coperto', `${plain(i.expected)} / ${plain(i.paid)}`, 'coins') : ''}
       ${E.kv('Ricorrenza', escape(FREQ_LABEL[r.schedule.frequency]), 'repeat')}${E.kv('Categoria', escape(r.categoryId ? names.category(r.categoryId) : '—'), 'layers')}
       ${E.kv('Conto / Carta', escape(names.method(r)), 'accounts')}</div>
-    ${done ? E.note(`${STATUS[i.status]}: questa scadenza non può essere decisa due volte.`, 'check') : actions}` })
+    ${i.reason ? E.note(`Associazione da verificare: ${i.reason}. Il pagamento non conta come copertura della scadenza.`, 'alert') : ''}
+    ${i.status === 'partial' ? E.note(`Pagamento parziale: restano ${plain(i.amount)} da pagare. Registra o associa il resto.`, 'alert') : ''}
+    ${done ? E.note(`${STATUS[i.status]}: questa scadenza non può essere decisa due volte.`, 'check') : o.locked ? '' : actions}` })
 }
 
 // ---------- Subscriptions and recurrences ----------
@@ -137,14 +150,17 @@ export function recurrencesView(st) {
 }
 export function recurrenceDetail(st, r, names) {
   const sub = st.subs.find(x => x.id === r.id)
-  const history = Object.entries(st.plans.decisions[r.id] ?? {}).filter(([, d]) => d?.minor && ['confirmed', 'linked'].includes(d.state)).sort(([a], [b]) => a < b ? 1 : -1)
+  const history = Object.entries(st.plans.decisions[r.id] ?? {}).filter(([, d]) => d?.minor && ['confirmed', 'linked', 'partial'].includes(d.state)).sort(([a], [b]) => a < b ? 1 : -1)
   return E.page({ cls: 'radar', title: r.kind === 'subscription' ? 'Abbonamento' : 'Ricorrenza', back: 'm34-back', aside: E.headAction('m34-edit', 'Modifica', r.id), body: `
     ${E.hero({ label: r.label, value: money(BigInt(r.minor)), estimate: r.estimate, context: `${KIND_LABEL[r.kind]} · ${FREQ_LABEL[r.schedule.frequency]} · ${E.status(STATE_LABEL[r.state])}` })}
     ${sub ? E.pair([{ label: 'Costo mensile', value: money(sub.monthly) }, { label: 'Costo annuale', value: money(sub.annual) }]) : ''}
     <div class="ed-rows">${sub?.next ? E.kv('Prossimo pagamento', escape(day(sub.next)), 'calendar') : ''}${E.kv('Prima scadenza', escape(day(r.schedule.anchor)), 'clock')}
       ${E.kv('Categoria', escape(r.categoryId ? names.category(r.categoryId) : '—'), 'layers')}${E.kv('Conto / Carta', escape(names.method(r)), 'accounts')}
       ${r.until ? E.kv('Fine', escape(day(r.until)), 'close') : ''}${r.endedOn ? E.kv('Terminata il', escape(day(r.endedOn)), 'close') : ''}</div>
-    ${E.section('Storico importi', history.length ? E.rows(history.slice(0, 12).map(([due, d]) => E.row({ icon: 'check', label: day(due), statusText: d.state === 'linked' ? 'Associato' : 'Registrato', trailing: money(BigInt(d.minor)) })))
+    ${E.section('Storico importi', history.length ? E.rows(history.slice(0, 12).map(([due, d]) => { const paid = d.integrity?.paidOn ?? d.paidOn ?? null
+      return E.row({ icon: d.integrity?.ok === false ? 'alert' : 'check', label: paid ? `Pagato il ${day(paid)}` : day(due),
+        detail: `Scadenza ${day(due)}${d.difference === 'final' ? ` · importo reale, previsto ${plain(BigInt(d.expected))}` : ''}${d.integrity?.reason ? ' · ' + d.integrity.reason : ''}`,
+        statusText: d.integrity?.ok === false ? 'Da verificare' : d.state === 'partial' ? 'Pagato in parte' : d.state === 'linked' ? 'Associato' : 'Registrato', trailing: money(BigInt(d.minor)) }) }))
       : '<p class="caption">Nessun pagamento confermato.</p>')}
     ${sub?.increases.length ? E.note(`Aumento osservato il ${day(sub.increases.at(-1).date)}: da ${plain(sub.increases.at(-1).from)} a ${plain(sub.increases.at(-1).to)}.`, 'trend') : ''}
     ${r.state !== 'ended' ? E.tiles([r.state === 'active' ? { action: 'radar-state', id: 'suspended', icon: 'pause', label: 'Sospendi' } : { action: 'radar-state', id: 'active', icon: 'repeat', label: 'Riprendi' },
@@ -244,6 +260,7 @@ export function importPreviewView(st, names) {
       ${E.row({ selected: st.selected.has(i), label: r.merchant || r.description || '—', statusText: ST[r.status],
         detail: [r.date ? day(r.date) : '—', ...r.reasons, r.status === 'transfer' && r.transferTo && r.decision === 'create' ? `Registrato come giroconto: «${r.candidates.find(c => c.id === r.transferFrom)?.label ?? ''}» viene stornato e sostituito, nessun doppio conteggio` : '', r.categoryId ? names.category(r.categoryId) + (r.categoryReason ? ` (${r.categoryReason})` : '') : r.status === 'transfer' ? '' : 'categoria da scegliere'].filter(Boolean).join(' · '),
         trailing: r.minor === null ? '—' : money(r.minor, { sign: true, cls: r.minor > 0n ? 'positive' : '' }), action: 'import-row', id: String(i) })}
+      ${r.expectedAmount !== undefined ? E.chips('import-decide', [[i + ':occ-final', 'Chiude la scadenza (importo reale)'], ...((r.minor < 0n ? -r.minor : r.minor) < r.expectedAmount ? [[i + ':occ-partial', 'Pagamento parziale']] : []), [i + ':occ-none', 'Senza scadenza']], id => id === i + ':occ-' + r.occurrenceChoice) : ''}
       ${r.status === 'error' || r.status === 'duplicate' ? '' : E.chips('import-decide', Object.entries(DEC).filter(([d]) => d !== 'link' || r.candidates.some(c => c.type === 'movement')).map(([d, l]) => [i + ':' + d, l]), id => id === i + ':' + r.decision)}
       ${r.candidates.length > 1 || (r.status === 'transfer' && r.decision === 'create') ? E.chips('import-candidate', r.candidates.map(c => [i + ':' + c.id, `${day(c.date)} · ${c.label}`]), id => id === i + ':' + (r.status === 'transfer' ? r.transferFrom : r.linkTo)) : ''}
       </div>`).join('')}</div>

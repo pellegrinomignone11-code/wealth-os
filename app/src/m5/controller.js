@@ -33,6 +33,15 @@ export function installM5(h) {
     const value = event.target.value
     if (field === 'm5-from') m5.fromText = value
     if (field === 'm5-to') m5.toText = value
+    const cp = top()
+    if (cp?.name === 'coverage') {
+      if (field === 'cov-since') cp.sinceText = value
+      if (field === 'cov-until') cp.untilText = value
+      const g = event.target.dataset.id
+      if (field === 'cov-gap-from') cp.gaps[Number(g)].fromText = value
+      if (field === 'cov-gap-to') cp.gaps[Number(g)].toText = value
+      return
+    }
     const p = ctop()
     if (!p) return
     if (field === 'cat-label') p.label = value
@@ -43,7 +52,7 @@ export function installM5(h) {
     if (b) b.disabled = p.busy || (field === 'cat-label' && !p.label.trim()) || (field === 'mer-name' && !p.label.trim()) || (field === 'rule-pattern' && (p.pattern.trim().length < 2 || !p.categoryId))
   })
 }
-export const m5Idle = () => !['classify'].includes(top()?.name) && !['category', 'merchant', 'rule'].includes(ctop()?.name)
+export const m5Idle = () => !['classify', 'coverage'].includes(top()?.name) && !['category', 'merchant', 'rule'].includes(ctop()?.name)
 export const m5Reset = () => { m5.stack = []; m5.cat.stack = []; memo.clear(); invalidateAnalysis() }
 
 function names() { const c = data.choices(); return { category: x => c.categories?.[x] ?? x } }
@@ -53,28 +62,26 @@ const helpers = base => ({ merchant: key => merchantLabel(base, key) })
 // Same quality statement as Home and Movimenti (metric-quality, data.monthStatus): a period is incomplete while any of
 // its months has differences to classify, with their amount. Memoised on the analytic base key.
 async function periodQuality(base, period) {
-  const k = `${base.key}|quality|${period.from}|${period.to}`
-  if (memo.has(k)) return memo.get(k)
+  // The same statement as Home and Movimenti: reconciliation differences still open in the period (D76 «incomplete»).
+  const c = base.coverage.range(period.from, period.to)
   const months = []
   for (let m = period.from.slice(0, 7); m <= period.to.slice(0, 7) && m <= base.today.slice(0, 7); ) {
-    months.push(m); const [y, mo] = m.split('-').map(Number); m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}` }
-  const statuses = await Promise.all(months.map(m => data.monthStatus(m)))
-  const open = statuses.map((s, i) => ({ ...s, month: months[i] })).filter(s => s.quality === 'incomplete')
-  const result = open.length ? { quality: 'incomplete', gap: open.reduce((t, s) => t + BigInt(s.gap), 0n), months: open.map(s => s.month) } : { quality: 'complete' }
-  memo.set(k, result)
-  return result
+    if (base.coverage.month(m).gap > 0n) months.push(m)
+    const [y, mo] = m.split('-').map(Number); m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}` }
+  return c.gap > 0n ? { quality: 'incomplete', gap: c.gap, months } : { quality: 'complete' }
 }
 async function state() {
   const base = await analysisBase()
   const today = base.today
   if (!m5.spec) m5.spec = { kind: 'month', value: today.slice(0, 7) }
-  const overview = derive(base, 'overview', m5.spec, () => I.overview(base.all, m5.spec, today))
-  const series = derive(base, 'monthly', 12, () => I.monthly(base.all, today, 12))
-  const trends = derive(base, 'trends', 0, () => I.trends(base.all, today))
-  const anomalies = derive(base, 'anomalies', 0, () => I.anomalies(base.all, today).filter(a => !base.isDismissed(a.key)))
-  const opportunities = derive(base, 'opportunities', 0, () => I.opportunities(base.all, today, { subscriptions: base.subscriptions }).filter(o => !base.isDismissed(o.key)))
+  const C = { coverage: base.coverage }
+  const overview = derive(base, 'overview', m5.spec, () => I.overview(base.all, m5.spec, today, C))
+  const series = derive(base, 'monthly', 12, () => I.monthly(base.all, today, 12, C))
+  const trends = derive(base, 'trends', 0, () => I.trends(base.all, today, C))
+  const anomalies = derive(base, 'anomalies', 0, () => I.anomalies(base.all, today, C).filter(a => !base.isDismissed(a.key)))
+  const opportunities = derive(base, 'opportunities', 0, () => I.opportunities(base.all, today, { ...C, subscriptions: base.subscriptions }).filter(o => !base.isDismissed(o.key)))
   const quality = await periodQuality(base, overview.period)
-  return { base, today, spec: m5.spec, overview, series, trends, anomalies, opportunities, quality, notice: m5.notice, fromText: m5.fromText ?? '', toText: m5.toText ?? '', error: m5.error }
+  return { base, today, spec: m5.spec, overview, series, trends, anomalies, opportunities, quality, declared: !!base.coverage.declaration, notice: m5.notice, fromText: m5.fromText ?? '', toText: m5.toText ?? '', error: m5.error }
 }
 export async function drawAnalysis() {
   if (!m5.stack.length) m5.stack = [{ name: 'overview' }]
@@ -88,13 +95,14 @@ export async function drawAnalysis() {
     case 'anomaly': return V.anomalyView(p.item, n, b)
     case 'merchants': return V.merchantsView({ merchants: derive(st.base, 'merchants', 0, () => I.merchants(st.base.all, st.today)), limit: p.limit ?? 40 }, b)
     case 'merchant': return V.merchantView(p.item, n, b)
-    case 'patterns': return V.patternsView({ patterns: derive(st.base, 'patterns', 0, () => I.patterns(st.base.all, st.today)) }, n, b)
+    case 'patterns': return V.patternsView({ patterns: derive(st.base, 'patterns', 0, () => I.patterns(st.base.all, st.today, { coverage: st.base.coverage })) }, n, b)
     case 'structure': return V.structureView({ ...st, structure: I.structure(st.base.all, st.overview.period), structureRows: structureRows(st.base) }, n)
     case 'classify': return V.classifyView(p, p.title, p.detail)
-    case 'lifestyle': return V.lifestyleView({ lifestyle: derive(st.base, 'lifestyle', 0, () => I.lifestyle(st.base.all, st.today)) }, n)
+    case 'lifestyle': return V.lifestyleView({ lifestyle: derive(st.base, 'lifestyle', 0, () => I.lifestyle(st.base.all, st.today, { coverage: st.base.coverage })) }, n)
     case 'opportunities': return V.opportunitiesView(st, n, b)
     case 'opportunity': return V.opportunityView(p, n, b, I.simulate)
     case 'projection': return V.projectionView({ projection: derive(st.base, 'projection', m5.scenarioBp, () => projection(st.base, m5.scenarioBp)), scenarioBp: m5.scenarioBp })
+    case 'coverage': return V.coverageView(p)
     case 'review': { const r = derive(st.base, 'review', m5.reviewMonth, () => review(st.base, m5.reviewMonth)); return V.reviewView({ review: r, quality: await periodQuality(st.base, r.overview.period) }, n, b) }
     default: return V.overviewView(st, n)
   }
@@ -110,11 +118,11 @@ let radarCache = { key: null, items: [] }
 function projection(base, scenarioBp) {
   const covered = new Set(base.plans.recurrences.map(r => normalizeMerchant(r.label)))
   const coveredIds = new Set(Object.values(base.plans.decisions).flatMap(x => Object.values(x ?? {})).map(d => d?.eventId).filter(Boolean))
-  return I.projection(base.all, base.today, { recurring: radarCache.key === base.key ? radarCache.items : [], coveredMerchants: covered, coveredIds, scenarioBp })
+  return I.projection(base.all, base.today, { recurring: radarCache.key === base.key ? radarCache.items : [], coveredMerchants: covered, coveredIds, scenarioBp, coverage: base.coverage })
 }
 function review(base, month) {
   const overdue = (radarCache.key === base.key ? radarCache.items : []).filter(i => i.status === 'overdue')
-  return I.review(base.all, month, base.today, { subscriptions: base.subscriptions, overdue, closedThrough: base.closedThrough,
+  return I.review(base.all, month, base.today, { subscriptions: base.subscriptions, overdue, closedThrough: base.closedThrough, coverage: base.coverage,
     dismissedAnomalies: base.isDismissed, dismissedOpportunities: base.isDismissed })
 }
 async function ensureRadar(base) {
@@ -167,6 +175,32 @@ export const m5Actions = {
   },
   'm5-review-shift': (s, el) => { const [y, m] = m5.reviewMonth.split('-').map(Number); const t = y * 12 + m - 1 + Number(el.dataset.id); m5.reviewMonth = `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}` },
   'm5-scenario': (s, el) => { m5.scenarioBp = Number(el.dataset.id) },
+  // D76: the coverage declaration — once, then daily use needs no confirmation.
+  'm5-coverage': async () => {
+    const { readCoverage } = await import('../p03/coverage.js')
+    const c = await readCoverage()
+    const d = c.declaration
+    push({ name: 'coverage', version: c.version, sinceText: d ? iso(d.since) : '', untilText: d?.until ? iso(d.until) : '', gaps: (d?.gaps ?? []).map(g => ({ fromText: iso(g.from), toText: iso(g.to) })), error: null, busy: false })
+  },
+  'm5-gap-add': () => { const p = top(); if (p.gaps.length < 50) p.gaps.push({ fromText: '', toText: '' }) },
+  'm5-gap-remove': (s, el) => { top().gaps.splice(Number(el.dataset.id), 1) },
+  'm5-coverage-save': async () => {
+    const p = top()
+    if (p.busy) return
+    const since = italianDate(p.sinceText ?? ''), until = p.untilText?.trim() ? italianDate(p.untilText) : null
+    const gaps = p.gaps.map(g => ({ from: italianDate(g.fromText), to: italianDate(g.toText) }))
+    const today = data.now().date
+    p.error = !since ? 'Scrivi la data da cui registri tutti i movimenti (gg/mm/aaaa).' : since > today ? 'La data non può essere futura.'
+      : p.untilText?.trim() && (!until || until < since) ? 'La fine deve essere una data valida, non precedente all’inizio.'
+      : gaps.some(g => !g.from || !g.to || g.from > g.to || g.from < since || (until && g.to > until)) ? 'Ogni periodo escluso deve avere due date valide, dentro la copertura.' : null
+    if (p.error) return
+    p.busy = true
+    try {
+      const { saveCoverage } = await import('../p03/coverage.js')
+      await saveCoverage(p.version, { since, until, gaps }, await data.currentScope())
+      invalidateM5(); m5.stack.pop(); m5.notice = 'Copertura registrata: le analisi usano solo i periodi confermati.'
+    } catch (e) { p.error = say(e) } finally { p.busy = false }
+  },
   'm5-more': () => { const p = top(); p.limit = (p.limit ?? 40) + 40 },
   'm5-drill': async (s, el) => {
     const base = await analysisBase()
@@ -340,4 +374,10 @@ export async function drawCatalog() {
 }
 
 // Home link: one static row (no analysis at Home render: the history is read only when Analisi opens).
-export const homeAnalysis = () => V.analysisRow('Spese, andamenti, esercenti e revisione mensile')
+export async function homeAnalysis() {
+  try {
+    const { readCoverage } = await import('../p03/coverage.js')
+    const c = await readCoverage()
+    return V.analysisRow(c.declaration || c.closed.length ? 'Spese, andamenti, esercenti e revisione mensile' : 'Copertura non dichiarata: alcune metriche N/D')
+  } catch { return V.analysisRow('Spese, andamenti, esercenti e revisione mensile') }
+}

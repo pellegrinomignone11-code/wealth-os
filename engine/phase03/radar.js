@@ -58,12 +58,43 @@ export function occurrences(schedule, from, to, { until = null, limit = 400 } = 
 // (to `date`), or none → planned: 'due' (future), 'overdue' (past, not confirmed), 'today'.
 export function occurrenceView(recurrence, due, today, decided) {
   const d = decided?.[due] ?? null
+  // D79: the due keeps its identity (due date, or the date it was postponed to); the payment keeps its own date.
   const date = d?.state === 'postponed' ? d.date : due
-  const status = d && d.state !== 'postponed' ? d.state : date < today ? 'overdue' : date === today ? 'today' : 'due'
-  const confirmed = d?.state === 'confirmed' || d?.state === 'linked'
-  const amount = d?.minor !== undefined ? BigInt(d.minor) : BigInt(recurrence.minor)
+  const expected = BigInt(recurrence.minor)
+  const integrity = d?.integrity ?? null
+  const decided_ = d && d.state !== 'postponed' && d.state !== 'reopened'
+  const invalid = decided_ && integrity && !integrity.ok
+  const partial = decided_ && !invalid && d.state === 'partial'
+  const status = invalid ? 'verify' : partial ? 'partial' : decided_ ? d.state : date < today ? 'overdue' : date === today ? 'today' : 'due'
+  const confirmed = !invalid && (d?.state === 'confirmed' || d?.state === 'linked')
+  const covered = integrity ? integrity.covered : d?.minor !== undefined ? BigInt(d.minor) : 0n
+  // A partial payment or an association invalidated later leaves the rest of the due open (never silently covered).
+  const amount = confirmed ? (d.minor !== undefined ? BigInt(d.minor) : expected) : (partial || invalid) ? (expected > covered ? expected - covered : 0n) : expected
   return { recurrenceId: recurrence.id, due, date, status, confirmed, estimated: !confirmed && recurrence.estimate === true,
-    amount, sign: INCOME_KINDS.has(recurrence.kind) ? 1n : -1n, eventId: d?.eventId ?? null }
+    amount, expected, paid: decided_ ? covered : 0n, sign: INCOME_KINDS.has(recurrence.kind) ? 1n : -1n, eventId: d?.eventId ?? null,
+    paidOn: decided_ ? (integrity?.paidOn ?? d.paidOn ?? null) : null, difference: d?.difference ?? null, reason: invalid ? integrity.reason : null }
+}
+// D77: the state of a recorded association, read against the movements as they are now. facts: eventId → { kind, date,
+// reversed, net (amount in the due's direction, net of refunds), account (the due's account or card is the one moved) }.
+// Invalid when a payment was reversed, its direction, type or account do not fit, or its amount no longer matches what
+// the decision recorded (a later refund, or a decision of an earlier build that trusted the interface).
+export function associationState(recurrence, claim, facts) {
+  if (!claim || !['confirmed', 'linked', 'partial'].includes(claim.state)) return null
+  const payments = claim.payments ?? [{ eventId: claim.eventId, minor: claim.minor }]
+  const direction = INCOME_KINDS.has(recurrence.kind) ? 'in' : 'out'
+  const kinds = direction === 'in' ? ['income'] : ['expense', 'cardPurchase']
+  let covered = 0n, reason = null, paidOn = null
+  for (const p of payments) {
+    const f = facts.get(p.eventId)
+    if (!f) { reason ??= 'Movimento associato non trovato'; continue }
+    paidOn = f.date
+    if (f.reversed) { reason ??= 'Pagamento associato stornato: la scadenza è di nuovo aperta'; continue }
+    if (!kinds.includes(f.kind) || f.net <= 0n) { reason ??= 'Movimento di direzione o tipo incompatibile con la scadenza'; continue }
+    if (f.account === false) { reason ??= 'Il movimento non riguarda il conto o la carta della scadenza'; continue }
+    covered += f.net
+    if (f.net !== BigInt(p.minor)) reason ??= f.net < BigInt(p.minor) ? 'Rimborso successivo: copertura ridotta' : 'Importo registrato diverso da quello del movimento'
+  }
+  return { ok: reason === null, covered, reason, paidOn }
 }
 // Calendar for [today, today + days]: recorded occurrences and planned ones, kept apart; overdue unconfirmed included.
 export function calendar(recurrences, today, days, decisions = {}) {
@@ -75,7 +106,7 @@ export function calendar(recurrences, today, days, decisions = {}) {
     for (const { due } of occurrences(r.schedule, from, to, { until: r.until ?? null })) {
       const view = occurrenceView(r, due, today, decisions[r.id])
       if (view.date > to) continue
-      if (view.date < today && view.status !== 'overdue') continue
+      if (view.date < today && !['overdue', 'partial', 'verify'].includes(view.status)) continue
       if (r.state === 'suspended' && !view.confirmed && view.status !== 'overdue') continue
       items.push({ ...view, label: r.label, kind: r.kind, accountId: r.accountId ?? null, cardId: r.cardId ?? null })
     }
@@ -138,11 +169,18 @@ export function detect(movements, { normalize, covered = new Set(), dismissed = 
 // Card purchases are already in the card debt; their settlement is the planned outflow (settlements are passed as
 // planned items by the caller from card contracts, never derived again from purchases). Confirmed/linked
 // occurrences are already in the effective balance: never counted twice. Insufficient data → null fields (N/D).
+// D78: the effective availability of today is the first point of the forecast. Outcomes, kept apart:
+//   status 'current'   — deficit already present today (current: true), with the recovery date if one is planned;
+//   status 'future'    — no deficit today, a deficit expected on a date (and its recovery, if any);
+//   status 'none'      — no deficit detected within the horizon (never «no deficit» beyond what the data shows);
+//   available: false   — availability unknown: no forecast, no reassurance.
 export function forecast(effective, items, today, horizon) {
-  if (effective === null || effective === undefined) return { available: false }
+  if (effective === null || effective === undefined) return { available: false, status: 'unknown' }
   const to = addDays(today, horizon)
   const planned = items.filter(i => !i.confirmed && i.status !== 'skipped' && i.date <= to)
-  let balance = BigInt(effective), minimum = balance, deficit = null
+  const start = BigInt(effective)
+  let balance = start, minimum = balance, deficit = null, recovery = null
+  if (start < 0n) deficit = { date: today, amount: -start, current: true, causes: [] }
   const days = []
   const byDate = new Map()
   for (const i of planned) { const d = i.date < today ? today : i.date; byDate.set(d, [...(byDate.get(d) ?? []), i]) }
@@ -151,11 +189,13 @@ export function forecast(effective, items, today, horizon) {
     for (const i of list) balance += i.sign * i.amount
     days.push({ date, balance, items: list })
     if (balance < minimum) minimum = balance
-    if (deficit === null && balance < 0n) deficit = { date, amount: -balance,
+    if (deficit === null && balance < 0n) deficit = { date, amount: -balance, current: false,
       causes: [...planned.filter(i => (i.date < today ? today : i.date) <= date && i.sign < 0n)].sort((a, b) => b.amount > a.amount ? 1 : -1).slice(0, 3) }
+    else if (deficit && balance < 0n && -balance > deficit.amount && recovery === null) deficit.amount = -balance // the deepest point before recovering
+    if (deficit && recovery === null && balance >= 0n && date >= deficit.date && (deficit.current || date > deficit.date)) recovery = { date, balance }
   }
   const nextIncome = planned.find(i => i.sign > 0n) ?? null
-  const untilIncome = nextIncome ? days.filter(d => d.date < nextIncome.date).reduce((m, d) => d.balance < m ? d.balance : m, BigInt(effective)) : null
-  return { available: true, effective: BigInt(effective), balance, minimum, deficit, nextIncome, untilIncome, days,
+  const untilIncome = nextIncome ? days.filter(d => d.date < nextIncome.date).reduce((m, d) => d.balance < m ? d.balance : m, start) : null
+  return { available: true, status: deficit ? (deficit.current ? 'current' : 'future') : 'none', effective: start, balance, minimum, deficit, recovery, nextIncome, untilIncome, days,
     estimated: planned.some(i => i.estimated) }
 }

@@ -265,6 +265,16 @@ export async function netWorthSeries(days = 30) {
   return dates.map((date, i) => ({ date, minor: values[i] }))
 }
 
+// D76: months with reconciliation differences still to classify (the same source as monthStatus), month → amount.
+export async function incompleteMonths() {
+  const out = new Map()
+  for (const d of await suspenseDifferences(ctx())) {
+    const m = d.effectiveDate.slice(0, 7), delta = BigInt(d.delta)
+    out.set(m, (out.get(m) ?? 0n) + (delta < 0n ? -delta : delta))
+  }
+  return out
+}
+
 // Quality of a month's figures, as Home states it for the current month (metric-quality): incomplete while
 // unexplained differences are open, with their amount (Phase 03 · Movimenti, any month).
 export async function monthStatus(month) {

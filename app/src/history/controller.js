@@ -165,7 +165,13 @@ export async function drawHistory() {
   const h = await model()
   history.month ??= h.today.slice(0, 7)
   const st = { ...history, custom: Boolean(history.filters.from || history.filters.to), results: results(h), summary: monthSummary(h.movements, history.month, h.ledger),
-    status: await data.monthStatus(history.month) }
+    status: await data.monthStatus(history.month), coverage: null }
+  // D76 (Phase 03 QA build only): the month's coverage, stated like Analisi and Revisione mensile.
+  if (typeof __PHASE03__ !== 'undefined' && __PHASE03__) {
+    const { coverageFor } = await import('../p03/coverage.js')
+    const first = h.movements.reduce((min, m) => min === null || m.date < min ? m.date : min, null)
+    st.coverage = (await coverageFor(first, h.today)).month(history.month)
+  }
   return movementsView(h, st)
 }
 export async function drawHistorySheet(s) {

@@ -17,6 +17,8 @@ import { projectMonth } from '../../app/src/history/projection.js'
 import * as I from './insights.js'
 
 const day = today => ({ today, timestamp: today + 'T10:00:00.000Z' })
+// D76: the coverage the person declared («every movement since…»), as the app passes it to every analysis.
+const declared = (today, since, extra = {}) => I.coverage({ today, firstData: since, declaration: { since, until: null, gaps: [] }, ...extra })
 async function scenario() {
   const time = { now: day('2026-06-30') }
   const port = memoryStore({ extraStores: PHASE03.stores })
@@ -47,7 +49,7 @@ async function scenario() {
   await send(e, command('k1', 'money.reclassify', { originalId: 'c1', reason: 'Era per la casa', moves: [{ from: 'food', to: 'home', minor: '4000' }],
     confirmed: { version: 0, available: [{ categoryId: 'food', minor: '4000' }] } }))
   await rec('x4', 'expense', '2026-07-05', '30000', { categoryId: 'home', reason: 'Arredo' })
-  const batch = id => command(id, 'import.batch', { batch: { target: { accountId: 'bank' }, profileId: null, label: 'Estratto', namespace: 'csv',
+  const batch = id => command(id, 'import.batch', { contract: 'd77', batch: { target: { accountId: 'bank' }, profileId: null, label: 'Estratto', namespace: 'csv',
     counts: { rows: 2, duplicates: 0, errors: 0, skipped: 0 } }, rows: [
     { ref: 0, op: 'create', source: { key: 'id:' + 'a'.repeat(40) }, movement: { type: 'expense', date: '2026-07-10', minor: '2500', accountId: 'bank', categoryId: 'food', reason: 'Forno' } },
     { ref: 1, op: 'create', source: { key: 'id:' + 'b'.repeat(40) }, movement: { type: 'expense', date: '2026-07-11', minor: '3500', accountId: 'bank', categoryId: 'food', reason: 'Forno' } }] })
@@ -55,7 +57,7 @@ async function scenario() {
   await assert.rejects(send(e, batch('imp2')), { code: 'IMPORT_DUPLICATE_SOURCE' })
   await send(e, command('rec-n', 'meta.put', { kind: 'recurrence', key: 'n', expectedVersion: 0, value: { label: 'Streaming', kind: 'subscription', minor: '1299',
     estimate: false, schedule: { anchor: '2026-07-15', frequency: 'monthly', interval: 1 }, accountId: 'bank', cardId: null, categoryId: 'subs', until: null, state: 'active', endedOn: null } }))
-  await send(e, command('o1', 'plan.occurrence', { recurrenceId: 'n', due: '2026-07-15', decision: 'confirm',
+  await send(e, command('o1', 'plan.occurrence', { contract: 'd77', recurrenceId: 'n', due: '2026-07-15', decision: 'confirm',
     movement: { type: 'expense', date: '2026-07-15', minor: '1299', accountId: 'bank', categoryId: 'subs', reason: 'Streaming' } }))
   // August (current, partial)
   time.now = day('2026-08-10')
@@ -74,23 +76,24 @@ async function scenario() {
 test('M5 · panoramica, equivalenza con la proiezione condivisa, D69–D72, nessun doppio conteggio', async () => {
   const { h, classOf, today } = await scenario()
   const all = I.lines(h.movements, classOf, { merchantOf: m => normalizeMerchant(m.reason) || null })
+  const C = { coverage: declared(today, '2026-06-01') }
   // Hand-computed: June expenses = 100 (x1) + 90 (x2) − 30 (refund) + 50 (x3) − 50 (reversal) + 40 (card) + 2 (fee) = 202,00 €;
   // settlement and transfer excluded; tags do not multiply x1. July = 300 + 25 + 35 + 12,99 = 372,99 €; the D71 reversal
   // of x1 (100 €) and the D72 reclassification of c1 are historical adjustments of June, outside July's consumption.
-  const june = I.overview(all, { kind: 'month', value: '2026-06' }, today)
+  const june = I.overview(all, { kind: 'month', value: '2026-06' }, today, C)
   assert.equal(june.income, 200000n); assert.equal(june.expenses, 20200n); assert.equal(june.saving, 179800n); assert.equal(june.rateBp, 8990)
   assert.deepEqual(Object.fromEntries(june.byCategory), { food: 18000n, home: 2000n, fun: 0n, fees: 200n })
   assert.equal(june.previousAvailable, false, 'May has no data: no comparison, never a zero')
-  const july = I.overview(all, { kind: 'month', value: '2026-07' }, today)
+  const july = I.overview(all, { kind: 'month', value: '2026-07' }, today, C)
   assert.equal(july.expenses, 37299n); assert.equal(july.income, 200000n); assert.equal(july.rateBp, 8135)
   assert.equal(july.change.expenses, 17099n); assert.equal(july.change.expensesBp, 8465)
   assert.equal(july.partial, false)
-  const aug = I.overview(all, { kind: 'month', value: '2026-08' }, today)
+  const aug = I.overview(all, { kind: 'month', value: '2026-08' }, today, C)
   assert.equal(aug.partial, true); assert.equal(aug.expenses, 2000n); assert.equal(aug.rateBp, null, 'no income yet: N/D, not 100 %')
   // Equivalence with Home / Movimenti / CSV (projectMonth), month by month.
   for (const month of ['2026-06', '2026-07', '2026-08']) {
     const p = projectMonth(h.movements, month, classOf)
-    const o = I.overview(all, { kind: 'month', value: month }, today)
+    const o = I.overview(all, { kind: 'month', value: month }, today, C)
     assert.equal(o.expenses, p.expenses, month); assert.equal(o.income, p.income, month)
     for (const [id, v] of p.byCategory) assert.equal(o.byCategory.get(id) ?? 0n, v, month + ' ' + id)
   }
@@ -99,9 +102,9 @@ test('M5 · panoramica, equivalenza con la proiezione condivisa, D69–D72, ness
   const foodJuly = I.movementsOf(all, july.period, { groupId: 'food' })
   assert.equal(foodJuly.length, 2)
   assert.equal(foodJuly.reduce((t, id) => t - h.byId.get(id).categories[0].minor, 0n), 6000n, 'the two imported rows, 25 + 35 €')
-  const q = I.overview(all, { kind: 'quarter', value: '2026-Q3' }, today)
+  const q = I.overview(all, { kind: 'quarter', value: '2026-Q3' }, today, C)
   assert.equal(q.expenses, 37299n + 2000n); assert.equal(q.partial, true)
-  const custom = I.overview(all, { kind: 'custom', from: '2026-06-01', to: '2026-06-10' }, today)
+  const custom = I.overview(all, { kind: 'custom', from: '2026-06-01', to: '2026-06-10' }, today, C)
   assert.equal(custom.expenses, 10000n + 9000n - 3000n + 5000n)
   assert.throws(() => I.period({ kind: 'custom', from: '2026-06-10', to: '2026-06-01' }, today), { code: 'PERIOD_INVALID' })
 })
@@ -109,17 +112,19 @@ test('M5 · panoramica, equivalenza con la proiezione condivisa, D69–D72, ness
 test('M5 · andamenti: mesi senza dati = N/D, mese in corso parziale, medie solo con storico sufficiente', async () => {
   const { h, classOf, today } = await scenario()
   const all = I.lines(h.movements, classOf)
-  const t = I.trends(all, today)
+  const C = { coverage: declared(today, '2026-06-01') }
+  const t = I.trends(all, today, C)
   const may = t.series.find(s => s.month === '2026-05')
   assert.equal(may.available, false); assert.equal(may.expenses, null)
   const augs = t.series.at(-1)
   assert.equal(augs.month, '2026-08'); assert.equal(augs.partial, true)
   assert.equal(t.average, null, 'two complete months: no historical average')
   assert.deepEqual(t.moving, []); assert.equal(t.seasonal, null); assert.equal(t.homogeneous, null)
-  const y = I.projection(all, today)
+  const y = I.projection(all, today, C)
   assert.equal(y.sufficient, false); assert.equal(y.actual, 20200n + 37299n + 2000n)
-  assert.equal(I.lifestyle(all, today).sufficient, false)
-  assert.equal(I.patterns(all, today).sufficient, false)
+  assert.equal(y.reason, 'coverage', 'the year is not covered since 1 January: never a projection')
+  assert.equal(I.lifestyle(all, today, C).sufficient, false)
+  assert.equal(I.patterns(all, today, C).sufficient, false)
 })
 
 // ---------- Synthetic series (movements shaped as the history projection) ----------
@@ -145,7 +150,8 @@ test('M5 · stagionalità, categorie in crescita, confronto omogeneo, proiezione
   }
   const today = '2026-08-15'
   const all = I.lines(ms, CLS, { merchantOf: m => normalizeMerchant(m.reason) })
-  const t = I.trends(all, today)
+  const C = { coverage: declared(today, '2024-01-01') }
+  const t = I.trends(all, today, C)
   // Last 12 complete months (2025-08 … 2026-07): food 3.600 + leisure 1.000×… computed: 9 months × 100 + 3 months × 200 = 1.500;
   // heating Dec 2025 + Jan 2026 = 400; subs 156 → total 3.600 + 1.500 + 400 + 156 = 5.656 € → 471,33 € a month.
   assert.equal(t.average, 47133n)
@@ -155,7 +161,7 @@ test('M5 · stagionalità, categorie in crescita, confronto omogeneo, proiezione
   // Projection: actual Jan–15 Aug 2026; recurrences still due (Aug 15 is today: Sep–Dec = 4 × 13 €); variable part = average
   // of the last 12 complete months without the subscription (5.656 − 156 = 5.500 → 458,33 €) × remaining months.
   const recurring = ['2026-09-15', '2026-10-15', '2026-11-15', '2026-12-15'].map(date => ({ date, sign: -1n, amount: 1300n }))
-  const y = I.projection(all, today, { recurring, coveredMerchants: new Set(['STREAMING']) })
+  const y = I.projection(all, today, { recurring, coveredMerchants: new Set(['STREAMING']), ...C })
   const actual = 8n * 30000n + 20000n + 4n * 10000n + 4n * 20000n + 8n * 1300n
   assert.equal(y.actual, actual)
   assert.equal(y.recurrent, 5200n)
@@ -180,21 +186,22 @@ test('M5 · anomalie spiegate, esercenti senza fusioni deboli, abitudini solo se
   ms.push(mov('2026-07-17', 'cafe', 160n, 'BAR CENTRALE 12'))        // same normalised name (store number dropped)
   ms.push(mov('2026-07-18', 'cafe', 160n, 'Bar Centro'))             // similar, but a different merchant: never merged
   const all = I.lines(ms, CLS, { merchantOf: m => normalizeMerchant(m.reason) })
-  const a = I.anomalies(all, today)
+  const C = { coverage: declared(today, '2026-01-01') }
+  const a = I.anomalies(all, today, C)
   const high = a.find(x => x.type === 'high')
   assert.equal(high.observed, 25000n); assert.equal(high.reference, 4100n); assert.match(high.reason, /mediana/)
   const inc = a.find(x => x.type === 'increase')
   assert.equal(inc.merchant, 'MUSICA'); assert.equal(inc.observed, 1199n); assert.equal(inc.reference, 999n); assert.equal(inc.bp, 2002)
   assert.ok(a.some(x => x.type === 'unusual' && x.merchant === 'GASTRONOMIA NUOVA'))
-  assert.equal(I.anomalies(all, today, { dismissed: new Set([high.key]) }).some(x => x.key === high.key), false, 'an ignored signal does not return')
+  assert.equal(I.anomalies(all, today, { dismissed: new Set([high.key]), ...C }).some(x => x.key === high.key), false, 'an ignored signal does not return')
   const merchants = I.merchants(all, today)
   const bar = merchants.find(x => x.key === 'BAR CENTRALE')
   assert.equal(bar.count, 53); assert.equal(bar.total, 26n * 150n + 26n * 180n + 160n)
   assert.ok(merchants.some(x => x.key === 'BAR CENTRO'), 'similar names stay distinct')
-  const p = I.patterns(all, today)
+  const p = I.patterns(all, today, C)
   assert.equal(p.sufficient, true)
   assert.deepEqual(p.small.map(s => s.merchant), ['BAR CENTRALE'])
-  const o = I.opportunities(all, today, { subscriptions: [{ id: 'mus', label: 'Musica', state: 'active', monthly: 1199n, increases: [{ date: '2026-07-10', from: 999n, to: 1199n }] }] })
+  const o = I.opportunities(all, today, { ...C, subscriptions: [{ id: 'mus', label: 'Musica', state: 'active', monthly: 1199n, increases: [{ date: '2026-07-10', from: 999n, to: 1199n }] }] })
   const sub = o.find(x => x.type === 'subscription')
   assert.equal(sub.monthly, 1199n); assert.equal(sub.annual, 14388n); assert.match(sub.assumption, /Ipotesi/)
   const small = o.find(x => x.type === 'small')
@@ -207,7 +214,7 @@ test('M5 · anomalie spiegate, esercenti senza fusioni deboli, abitudini solo se
   assert.deepEqual(resolve(ms[3], 'groceries'), { nature: 'variable', need: 'essential', origin: 'suggested', reason: 'Suggerita per la categoria predefinita' })
   assert.deepEqual(resolve(ms[3], 'other'), { nature: null, need: null, origin: 'none', reason: 'Non classificata' })
   const s = I.structure(I.lines(ms, CLS, { structureOf: resolve }), I.period({ kind: 'month', value: '2026-07' }, today))
-  assert.equal(s.need.discretionary + s.need.essential + s.need.unclassified, I.overview(all, { kind: 'month', value: '2026-07' }, today).expenses)
+  assert.equal(s.need.discretionary + s.need.essential + s.need.unclassified, I.overview(all, { kind: 'month', value: '2026-07' }, today, C).expenses)
 })
 
 test('M5 · inflazione dello stile di vita: occasionale, ricorrente, strutturale; nessuna causa attribuita', () => {
@@ -220,7 +227,7 @@ test('M5 · inflazione dello stile di vita: occasionale, ricorrente, strutturale
   }
   const today = '2026-07-20'
   const all = I.lines(ms, CLS)
-  const l = I.lifestyle(all, today)
+  const l = I.lifestyle(all, today, { coverage: declared(today, '2025-07-01') })
   assert.equal(l.sufficient, true)
   assert.equal(l.income.delta, 20000n)
   const r = l.categories.find(c => c.id === 'restaurants'), s = l.categories.find(c => c.id === 'shopping')
@@ -232,13 +239,14 @@ test('M5 · inflazione dello stile di vita: occasionale, ricorrente, strutturale
 test('M5 · revisione mensile: in corso vs concluso vs chiuso, nessuna chiusura automatica, riproducibile', async () => {
   const { h, classOf, e } = await scenario()
   const all = I.lines(h.movements, classOf)
+  const coverage = declared('2026-08-10', '2026-06-01', { closed: ['2026-06'] })
   const before = canonical((await e.query()).totals)
-  const june = I.review(all, '2026-06', '2026-08-10', { closedThrough: '2026-06' })
-  const july = I.review(all, '2026-07', '2026-08-10', { closedThrough: '2026-06' })
-  const aug = I.review(all, '2026-08', '2026-08-10', { closedThrough: '2026-06' })
+  const june = I.review(all, '2026-06', '2026-08-10', { closedThrough: '2026-06', coverage })
+  const july = I.review(all, '2026-07', '2026-08-10', { closedThrough: '2026-06', coverage })
+  const aug = I.review(all, '2026-08', '2026-08-10', { closedThrough: '2026-06', coverage })
   assert.deepEqual([june.status, july.status, aug.status], ['closed', 'concluded', 'current'])
   assert.equal(june.overview.expenses, 20200n, 'closed June reproduces its certified figure (historical view)')
-  assert.deepEqual(I.review(all, '2026-06', '2026-08-10', { closedThrough: '2026-06' }), june, 'deterministic')
+  assert.deepEqual(I.review(all, '2026-06', '2026-08-10', { closedThrough: '2026-06', coverage }), june, 'deterministic')
   assert.equal(canonical((await e.query()).totals), before, 'a review writes nothing and closes nothing')
 })
 
@@ -271,9 +279,9 @@ test('P03-T2/T3 · categorie: nome, icona, due livelli, archivio senza cancellar
   // F-2: an occurrence is registered only with a payment date that has already happened.
   await send(e, command('rec-w', 'meta.put', { kind: 'recurrence', key: 'w', expectedVersion: 0, value: { label: 'Palestra', kind: 'subscription', minor: '3900',
     estimate: false, schedule: { anchor: '2026-08-20', frequency: 'monthly', interval: 1 }, accountId: 'bank', cardId: null, categoryId: 'fun', until: null, state: 'active', endedOn: null } }))
-  await assert.rejects(send(e, command('ow', 'plan.occurrence', { recurrenceId: 'w', due: '2026-08-20', decision: 'confirm',
+  await assert.rejects(send(e, command('ow', 'plan.occurrence', { contract: 'd77', recurrenceId: 'w', due: '2026-08-20', decision: 'confirm',
     movement: { type: 'expense', date: '2026-08-20', minor: '3900', accountId: 'bank', categoryId: 'fun', reason: 'Palestra' } })), { code: 'OCCURRENCE_FUTURE_PAYMENT' })
-  await send(e, command('ow', 'plan.occurrence', { recurrenceId: 'w', due: '2026-08-20', decision: 'confirm',
+  await send(e, command('ow', 'plan.occurrence', { contract: 'd77', recurrenceId: 'w', due: '2026-08-20', decision: 'confirm',
     movement: { type: 'expense', date: '2026-08-10', minor: '3900', accountId: 'bank', categoryId: 'fun', reason: 'Palestra' } }))
   await e.verify()
   // Backup / restore keeps categories, structure, recurrences, imports; the new capability is declared.
@@ -308,8 +316,9 @@ test('D74 · categorie personalizzate: suggerimenti spiegati (madre, icona), mai
     ms.push(mov(k + '-01', 'salary', 200000n, 'Stipendio', 'income'), mov(k + '-05', 'gym', 5000n, 'Palestra')) }
   const all = I.lines(ms, CLS, { structureOf: r })
   assert.ok(all.filter(l => l.categoryId === 'gym').every(l => l.need === 'discretionary' && !l.needConfirmed))
-  assert.equal(I.lifestyle(all, '2026-07-20').discretionary, null)
-  assert.equal(I.opportunities(all, '2026-07-20').some(o => o.type === 'discretionary'), false)
+  const coverage = declared('2026-07-20', '2025-07-01')
+  assert.equal(I.lifestyle(all, '2026-07-20', { coverage }).discretionary, null)
+  assert.equal(I.opportunities(all, '2026-07-20', { coverage }).some(o => o.type === 'discretionary'), false)
 })
 
 test('D75 · soglie centralizzate e verificabili; stagionalità solo come possibile tendenza', () => {

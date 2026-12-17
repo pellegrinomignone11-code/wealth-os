@@ -54,6 +54,7 @@ export function movementsView(h, st) {
         <div><p class="label">Flusso netto</p><p class="ed-value value">${money(s.net, { sign: true })}</p></div>
       </div>
       <p class="caption">${s.count + s.historical.count} movimenti · ${st.month === h.today.slice(0, 7) ? 'mese in corso, cifre fino a oggi' : 'mese concluso'}${st.status?.quality === 'incomplete' ? '' : ' · cifre registrate'}</p>
+      ${st.coverage && st.coverage.status !== 'incomplete' && st.coverage.status !== 'confirmed' ? `<p class="caption history-coverage">${escape(st.coverage.reason)}</p>` : ''}
       ${st.status?.quality === 'incomplete' ? `<p class="flag history-quality">Incompleto · ${plain(st.status.gap)} di differenze da classificare</p>` : ''}
       ${s.historical.count ? `<p class="caption history-historical">Rettifiche di periodi chiusi: ${plain(s.historical.income - s.historical.expenses)} · riferite a ${escape(s.historical.periods.map(monthLabel).join(', '))}, escluse da entrate e uscite del mese</p>` : ''}
     </section>`}

@@ -60,30 +60,31 @@ test('M3 · rilevamento deterministico ed esplicabile; nessun suggerimento coper
   assert.equal(f.balance, 50000n - 90000n + 200000n, 'TV confirmed: not counted again')
   assert.deepEqual([f.deficit.date, f.deficit.amount, f.deficit.causes[0].label], ['2026-04-05', 40000n, 'Affitto'])
   assert.equal(f.nextIncome.date, '2026-04-27'); assert.equal(f.untilIncome, -40000n)
-  assert.deepEqual(forecast(null, items, '2026-04-01', 30), { available: false }, 'N/D without effective liquidity')
+  assert.deepEqual(forecast(null, items, '2026-04-01', 30), { available: false, status: 'unknown' }, 'N/D without effective liquidity')
 })
 
 test('M3 · conferma intelligente: movimento atomico, idempotenza, nessuna doppia registrazione, associazione, salto, rinvio', async () => {
   const { e, port } = await book()
   await send(e, recurrence('netflix', {}))
-  const confirm = (id, due, minor = '1299') => command(id, 'plan.occurrence', { recurrenceId: 'netflix', due, decision: 'confirm',
+  const confirm = (id, due, minor = '1299', extra = {}) => command(id, 'plan.occurrence', { contract: 'd77', recurrenceId: 'netflix', due, decision: 'confirm', ...extra,
     movement: { type: 'expense', date: due > '2026-07-10' ? '2026-07-10' : due, minor, accountId: 'bank', categoryId: 'subs', reason: 'Netflix' } })
   await assert.rejects(send(e, confirm('o0', '2026-06-29')), { code: 'OCCURRENCE_INVALID' }, 'not a due date of the schedule')
-  const first = await send(e, confirm('o1', '2026-06-30', '1399'))
+  await assert.rejects(send(e, confirm('o1', '2026-06-30', '1399')), { code: 'OCCURRENCE_AMOUNT_DIFFERS' }, 'D77: a different amount needs an explicit choice')
+  const first = await send(e, confirm('o1', '2026-06-30', '1399', { difference: 'final' }))
   assert.equal(first.retry, false)
-  assert.equal((await send(e, confirm('o1', '2026-06-30', '1399'))).retry, true, 'same command: the stored receipt')
+  assert.equal((await send(e, confirm('o1', '2026-06-30', '1399', { difference: 'final' }))).retry, true, 'same command: the stored receipt')
   await assert.rejects(send(e, confirm('o2', '2026-06-30')), { code: 'OCCURRENCE_ALREADY_DECIDED' }, 'never twice')
-  assert.deepEqual(await claim(port, 'occurrence', 'netflix:2026-06-30'), { state: 'confirmed', eventId: 'o1', minor: '1399' })
+  assert.deepEqual(await claim(port, 'occurrence', 'netflix:2026-06-30'), { state: 'confirmed', eventId: 'o1', minor: '1399', expected: '1299', difference: 'final', payments: [{ eventId: 'o1', minor: '1399', date: '2026-06-30' }], paidOn: '2026-06-30', contract: 'd77' })
   // Link an existing movement; the same movement cannot serve two occurrences.
   await send(e, command('manual', 'money.record', { movement: { type: 'expense', date: '2026-06-15', minor: '1299', accountId: 'bank', categoryId: 'subs', reason: 'NETFLIX' } }))
-  await send(e, command('l1', 'plan.occurrence', { recurrenceId: 'netflix', due: '2026-05-31', decision: 'link', eventId: 'manual', minor: '1299' }))
-  await assert.rejects(send(e, command('l2', 'plan.occurrence', { recurrenceId: 'netflix', due: '2026-04-30', decision: 'link', eventId: 'manual', minor: '1299' })), { code: 'OCCURRENCE_ALREADY_DECIDED' })
-  await send(e, command('s1', 'plan.occurrence', { recurrenceId: 'netflix', due: '2026-04-30', decision: 'skip' }))
-  await send(e, command('p1', 'plan.occurrence', { recurrenceId: 'netflix', due: '2026-07-31', decision: 'postpone', date: '2026-08-03' }))
+  await send(e, command('l1', 'plan.occurrence', { contract: 'd77', recurrenceId: 'netflix', due: '2026-05-31', decision: 'link', eventId: 'manual', minor: '1299' }))
+  await assert.rejects(send(e, command('l2', 'plan.occurrence', { contract: 'd77', recurrenceId: 'netflix', due: '2026-04-30', decision: 'link', eventId: 'manual', minor: '1299' })), { code: 'OCCURRENCE_ALREADY_DECIDED' })
+  await send(e, command('s1', 'plan.occurrence', { contract: 'd77', recurrenceId: 'netflix', due: '2026-04-30', decision: 'skip' }))
+  await send(e, command('p1', 'plan.occurrence', { contract: 'd77', recurrenceId: 'netflix', due: '2026-07-31', decision: 'postpone', date: '2026-08-03' }))
   await send(e, confirm('o3', '2026-07-31'))
   // Suspension and end change the plan, never the history.
   await send(e, recurrence('netflix', { state: 'ended', endedOn: '2026-07-31' }, 1))
-  assert.deepEqual(await claim(port, 'occurrence', 'netflix:2026-06-30'), { state: 'confirmed', eventId: 'o1', minor: '1399' })
+  assert.deepEqual(await claim(port, 'occurrence', 'netflix:2026-06-30'), { state: 'confirmed', eventId: 'o1', minor: '1399', expected: '1299', difference: 'final', payments: [{ eventId: 'o1', minor: '1399', date: '2026-06-30' }], paidOn: '2026-06-30', contract: 'd77' })
   await assert.rejects(send(e, confirm('o4', '2026-08-31')), { code: 'OCCURRENCE_INVALID' }, 'after the end date')
   await e.verify()
 })
@@ -96,7 +97,7 @@ async function file(rows) {
   for (const [i, row] of parsed.entries()) row.source = await sourceKey(row, i, sha256)
   return parsed
 }
-const toCommand = (id, rows, target = { accountId: 'bank' }) => command(id, 'import.batch', {
+const toCommand = (id, rows, target = { accountId: 'bank' }) => command(id, 'import.batch', { contract: 'd77',
   batch: { target, profileId: null, label: 'Estratto sintetico', namespace: 'csv', counts: { rows: rows.length, duplicates: 0, errors: 0, skipped: 0 } },
   rows: rows.map((r, ref) => r.link ? { ref, op: 'link', eventId: r.link, source: { key: r.source.key } } : { ref, op: 'create', source: { key: r.source.key },
     movement: r.minor < 0n ? { type: 'expense', date: r.date, minor: String(-r.minor), accountId: 'bank', categoryId: 'food', reason: r.description }
@@ -171,12 +172,12 @@ test('M4 · importazione su carta e associazione a una ricorrenza: nessuna secon
   await credit(e)
   await send(e, recurrence('tv', { label: 'TV', minor: '999', accountId: null, cardId: 'credit-card', schedule: { anchor: '2026-06-20', frequency: 'monthly', interval: 1 } }))
   const rows = await file([['20/06/2026', 'TV STREAMING', '-9,99', 'C1'], ['22/06/2026', 'LIBRERIA', '-25,00', 'C2']])
-  const cmd = command('imp-card', 'import.batch', { batch: { target: { cardId: 'credit-card' }, profileId: null, label: 'Carta', namespace: 'csv', counts: { rows: 2, duplicates: 0, errors: 0, skipped: 0 } },
+  const cmd = command('imp-card', 'import.batch', { contract: 'd77', batch: { target: { cardId: 'credit-card' }, profileId: null, label: 'Carta', namespace: 'csv', counts: { rows: 2, duplicates: 0, errors: 0, skipped: 0 } },
     rows: rows.map((r, ref) => ({ ref, op: 'create', source: { key: r.source.key }, ...(ref === 0 ? { occurrence: { recurrenceId: 'tv', due: '2026-06-20' } } : {}),
       movement: { type: 'expense', date: r.date, minor: String(-r.minor), cardId: 'credit-card', categoryId: 'subs', reason: r.description } })) })
   await send(e, cmd)
   assert.equal((await claim(port, 'occurrence', 'tv:2026-06-20')).state, 'confirmed')
-  await assert.rejects(send(e, command('o-again', 'plan.occurrence', { recurrenceId: 'tv', due: '2026-06-20', decision: 'confirm',
+  await assert.rejects(send(e, command('o-again', 'plan.occurrence', { contract: 'd77', recurrenceId: 'tv', due: '2026-06-20', decision: 'confirm',
     movement: { type: 'expense', date: '2026-06-20', minor: '999', cardId: 'credit-card', categoryId: 'subs', reason: 'TV' } })), { code: 'OCCURRENCE_ALREADY_DECIDED' })
   assert.ok(await claim(port, 'card-event', 'imp-card.0'), 'a card purchase, with its card claim')
   await e.verify()
@@ -214,7 +215,7 @@ test('M3/M4 · generativo (seed 11, 29, 47): invarianti di calendario, conferme,
         const due = ['2026-06-05', '2026-07-05'][Math.floor(r() * 2)]
         const decision = r() < 0.7 ? 'confirm' : 'skip'
         const input = decision === 'confirm' ? { movement: { type: 'expense', date: '2026-07-05' > due ? due : '2026-07-05', minor: '3900', accountId: 'bank', categoryId: 'subs', reason: 'Palestra' } } : {}
-        try { await send(e, command(`occ-${seedValue}-${step}`, 'plan.occurrence', { recurrenceId: 'gym', due, decision, ...input })); assert.ok(!confirmed.has(due), 'second decision accepted'); confirmed.add(due) }
+        try { await send(e, command(`occ-${seedValue}-${step}`, 'plan.occurrence', { contract: 'd77', recurrenceId: 'gym', due, decision, ...input })); assert.ok(!confirmed.has(due), 'second decision accepted'); confirmed.add(due) }
         catch (error) { assert.ok(['OCCURRENCE_ALREADY_DECIDED', 'OCCURRENCE_INVALID'].includes(error.code), error.code); if (error.code === 'OCCURRENCE_ALREADY_DECIDED') assert.ok(confirmed.has(due)) }
       } else if (choice < 0.85) {
         const count = 1 + Math.floor(r() * 30)
@@ -247,8 +248,8 @@ test('M4 · giroconto importato che sostituisce il movimento già registrato sul
   const before = canonical((await e.query()).totals)
   const row = { ref: 0, op: 'create', replaces: 'in1', source: { key: 'id:' + 'c'.repeat(40) },
     movement: { type: 'transfer', date: '2026-07-05', minor: '20000', accountId: 'bank', to: 'saving', reason: 'Giroconto' } }
-  const batch = id => command(id, 'import.batch', { batch: { target: { accountId: 'bank' }, profileId: null, label: 'Giroconto', namespace: 'csv', counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } }, rows: [row] })
-  await assert.rejects(send(e, command('bad', 'import.batch', { batch: { target: { accountId: 'bank' }, profileId: null, label: 'x', namespace: 'csv', counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } },
+  const batch = id => command(id, 'import.batch', { contract: 'd77', batch: { target: { accountId: 'bank' }, profileId: null, label: 'Giroconto', namespace: 'csv', counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } }, rows: [row] })
+  await assert.rejects(send(e, command('bad', 'import.batch', { contract: 'd77', batch: { target: { accountId: 'bank' }, profileId: null, label: 'x', namespace: 'csv', counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } },
     rows: [{ ...row, movement: { ...row.movement, minor: '19999' } }] })), { code: 'IMPORT_TRANSFER_MIRROR_INVALID' })
   await send(e, batch('tr1'))
   const after = (await e.query()).totals

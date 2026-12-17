@@ -7,7 +7,8 @@ import * as I from '../../../engine/phase03/insights.js'
 import { matchMerchant, normalizeMerchant } from '../../../engine/phase03/metadata.js'
 import { subscriptionView } from '../../../engine/phase03/radar.js'
 import { readHistory } from '../history/source.js'
-import { readPlans, slug } from '../m34/source.js'
+import { paymentHistory, readPlans, slug } from '../m34/source.js'
+import { coverageFor } from '../p03/coverage.js'
 
 let cache = null
 export const invalidateAnalysis = () => { cache = null }
@@ -30,14 +31,16 @@ export async function analysisBase() {
   const labels = new Map(h.ledger.map(a => [a.id, categories.get(a.id)?.label ?? a.label]))
   const structureOf = I.structureResolver(plans.records, parentOf, { iconOf: id => categories.get(id)?.icon, labelOf: id => labels.get(id) ?? id })
   const all = I.lines(h.movements, id => classes.get(id), { parentOf, merchantOf, structureOf })
-  const subscriptions = plans.recurrences.filter(r => r.kind === 'subscription').map(r => subscriptionView(r,
-    Object.entries(plans.decisions[r.id] ?? {}).filter(([, d]) => d?.minor).sort(([a], [b]) => a < b ? -1 : 1).map(([date, d]) => ({ date, minor: d.minor }))))
+  const subscriptions = plans.recurrences.filter(r => r.kind === 'subscription').map(r => subscriptionView(r, paymentHistory(plans, r.id)))
   const dismissed = new Set(plans.records.filter(r => r.kind === 'dismissal' && r.state === 'active').map(r => r.key))
   // The name shown for a merchant: its confirmed name, or the most recent description that produced the key.
   const display = new Map()
   for (const l of all) if (l.merchant && !l.merchant.startsWith('M:') && !display.has(l.merchant)) display.set(l.merchant, h.byId.get(l.rootId)?.reason ?? l.merchant)
   const book = await data.store.port.transaction(['books'], 'readonly', tx => tx.get('books', ctx.activeBookId))
-  cache = { key, h, plans, all, classes, categories, parentOf, structureOf, subscriptions, dismissed, merchantName, display, closedThrough: book?.meta.closed.at(-1) ?? null,
+  // D76: coverage from the person's declaration, closed periods and open differences; the first recorded economic
+  // movement only marks where observed data begin (never completeness).
+  const coverage = await coverageFor(I.dataStart(all), h.today)
+  cache = { key, h, plans, all, classes, categories, parentOf, structureOf, coverage, subscriptions, dismissed, merchantName, display, closedThrough: book?.meta.closed.at(-1) ?? null,
     today: h.today, isDismissed: k => dismissed.has(slug('m5:' + k)) }
   return cache
 }
