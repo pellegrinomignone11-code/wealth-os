@@ -1,0 +1,11 @@
+✔ M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimenti; viste e periodi (13440.499916ms)
+✔ P03-T1/T2/T3: categorie (nuova, sottocategoria, archivio e ripristino), esercenti con alias, regole (42930.121277ms)
+✔ P03-T4: operazioni multiple — anteprima, una sola operazione atomica, esclusioni motivate, totali invariati (28308.879773ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 85018.368904

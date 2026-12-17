@@ -1,0 +1,11 @@
+✔ M3: Radar in Home, suggerimento accettato, abbonamento, F-2, scadenza decisa una sola volta, sospensione (12943.790116ms)
+✔ M4: CSV → conto → formato → anteprima → import atomico → reimport duplicati → storico → annullamento (23356.477384ms)
+✔ M4: giroconto importato sul conto di risparmio — sostituisce il movimento già registrato, nessun doppio conteggio (13946.23194ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 50577.794462

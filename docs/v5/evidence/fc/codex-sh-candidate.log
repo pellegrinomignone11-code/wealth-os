@@ -1,0 +1,10 @@
+✔ SH-UI-1 · §3 D68 tra due schede: conferma su condizioni superate respinta e scadenza riaperta con i nuovi valori; §2 chiusura al coperto (12957.691064ms)
+✔ SH-UI-2 · §4 D83: libro incompatibile della build precedente protetto all’avvio, consultabile, recupero esplicito (3276.32567ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 16573.298379
