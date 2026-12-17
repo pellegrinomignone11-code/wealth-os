@@ -10,6 +10,8 @@
 // load this engine at all.
 
 // Errors of the replay that are not about the book's content: they say nothing on its compatibility.
+import { classifyReplay, protectionKind, protectionReason } from './reconstruction.js'
+
 const TRANSIENT = new Set(['STALE_CONTEXT', 'PURGE_PENDING', 'BOOK_NOT_AVAILABLE', 'QUOTA_EXCEEDED'])
 
 // → { state: 'none' } (no active book), { state: 'compatible', verified }, { state: 'protected', reason, since }.
@@ -20,16 +22,27 @@ export async function guardBook(engine, port) {
     const bookId = context.activeBookId
     const { book, protection } = await port.transaction(['books', 'records'], 'readonly', async tx =>
       ({ book: await tx.get('books', bookId), protection: await tx.get('records', [bookId, 'protection:book']) }))
-    if (protection?.state === 'active') return { state: 'protected', reason: protection.value.reason, since: protection.value.since, bookId }
-    if (!(book?.capabilities ?? []).includes('d77-association')) return { state: 'compatible', verified: false, bookId }
+    // FC-04: the barrier mark (indexed-db.js) is lifted only on the context that was verified or protected.
+    const lift = async () => { if ((context.unverified ?? []).includes(bookId)) await engine.clearVerification(context) }
+    if (protection?.state === 'active') {
+      try { await lift() } catch (error) { if (error.code === 'STALE_CONTEXT') continue; throw error }
+      return { state: 'protected', reason: protection.value.reason, kind: protectionKind(protection.value.reason), since: protection.value.since, bookId }
+    }
+    if (!(book?.capabilities ?? []).includes('d77-association')) {
+      try { await lift() } catch (error) { if (error.code === 'STALE_CONTEXT') continue; throw error }
+      return { state: 'compatible', verified: false, bookId }
+    }
     let failure = null
     try { await engine.verify(bookId) } catch (error) {
       if (!error?.code || TRANSIENT.has(error.code)) throw error
-      failure = error.code
+      failure = classifyReplay(error) // FC-06: economic, derived projection or corruption
     }
-    if (failure === null) return { state: 'compatible', verified: true, bookId }
+    if (failure === null) {
+      try { await lift() } catch (error) { if (error.code === 'STALE_CONTEXT') continue; throw error }
+      return { state: 'compatible', verified: true, bookId }
+    }
     try {
-      const result = await engine.dispatch({ id: 'd83-protect', action: 'book.protect', rule: 'D83', reason: 'Replay non riuscito: ' + failure }, context)
+      const result = await engine.dispatch({ id: 'd83-protect', action: 'book.protect', rule: 'D83', reason: protectionReason(failure) }, context)
       void result
     } catch (error) {
       if (error.code === 'STALE_CONTEXT') continue // another book or generation now: guard that one

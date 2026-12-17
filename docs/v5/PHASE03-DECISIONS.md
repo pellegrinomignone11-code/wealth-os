@@ -204,3 +204,38 @@ di produzione.»
   rifiuta ogni scrittura al libro con `BOOK_PROTECTED`, nella transazione stessa, anche indiretta o concorrente.
 - Recupero esplicito: foglio «Libro protetto» → nuovo libro; il protetto resta `retained`, intatto. Dettagli in
   `P03-STRUCTURAL-HARDENING.md` § 4.
+
+## D84–D88 — Final Corrective Engineering FC-01–FC-06 (Product Owner, 17/12/2026, definitive)
+
+Registrate dal mandato «Wealth OS — V5 Phase 03 — Final Corrective Engineering FC-01–FC-06 · Consolidated Closure».
+Dove il testo del mandato è disponibile alla lettera è citato tra virgolette; il resto è una sintesi dichiarata come tale.
+Implementazione, test ed evidenze: `P03-FC-CLOSURE.md`.
+
+### D84 — Regolarizzazione su carta
+
+Sintesi: la regolarizzazione di una scadenza tramite la carta associata resta ammessa. Il pagamento tramite il conto di
+addebito della carta non è ammesso in questa fase ed è rinviato all'Excellence Backlog (EB-18).
+
+### D85 — Aggregazione delle scadenze
+
+Sintesi della prima parte: oltre 400 scadenze maturate per piano l'aggregazione è ammessa «esclusivamente come soluzione
+di presentazione». Testo: «Ogni singola scadenza deve restare recuperabile, consultabile e regolarizzabile. Tutti gli
+importi devono concorrere integralmente ai calcoli finanziari.»
+
+### D86 — Immutabilità storica delle obbligazioni
+
+«Una scadenza già maturata conserva le condizioni economiche e lo strumento validi al momento della sua maturazione,
+salvo una successiva modifica esplicita, autorizzata e tracciata. La modifica, sospensione, terminazione, riattivazione o
+eliminazione di una ricorrenza non può alterare implicitamente le obbligazioni pregresse o invalidare pagamenti già
+eseguiti.»
+
+### D87 — Identità delle conferme finanziarie
+
+«Ogni operazione finanziaria confermata dall'utente deve essere vincolata al libro, alla generazione e alle condizioni
+economiche effettivamente presentate. Un cambio di libro o generazione invalida l'autorizzazione precedente anche quando
+tutti gli importi e gli identificativi economici risultano identici.»
+
+### D88 — Completezza dei calcoli finanziari
+
+«I limiti di visualizzazione, paginazione, aggregazione e ottimizzazione non possono produrre omissioni economiche
+silenziose. Se un risultato non è calcolabile integralmente, deve risultare esplicitamente incompleto o N/D.»

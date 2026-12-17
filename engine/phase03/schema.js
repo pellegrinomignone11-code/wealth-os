@@ -4,7 +4,9 @@
 // transaction, and every later backup of it is envelope 4. Readers that predate this file refuse both (fail-fast).
 import { requireThat } from '../domain/money.js'
 
-export const P03_VERSIONS = /* @__PURE__ */ Object.freeze({ database: 3, dataset: 3, backup: 4, archive: 2 })
+// database 4 (FC-04, D83 barrier): same stores as 3. Opening it closes the connections of builds that know only 3, which
+// can then never open it again (VersionError); the upgrade marks the books those builds wrote as unverified.
+export const P03_VERSIONS = /* @__PURE__ */ Object.freeze({ database: 4, dataset: 3, backup: 4, archive: 2 })
 
 // IndexedDB stores added by database version 3 (additive: no existing store changes).
 export const P03_STORES = /* @__PURE__ */ Object.freeze({

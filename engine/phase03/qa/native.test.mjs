@@ -407,3 +407,105 @@ test('P03-N8: D83 con due connessioni — libro incompatibile della build preced
     assert.deepEqual(result, { guards: ['protected', 'protected'], writes: ['BOOK_PROTECTED', 'BOOK_PROTECTED'], protections: 1, sameEvents: true, retained: 'retained', afterRecovery: 'compatible' })
   } finally { await context.close() }
 })
+
+// FC-04 (D83 across builds) — the database barrier. A connection of the protocol of earlier builds (IndexedDB version 3,
+// as 85927fd, 27be097 and 0c44ada open it) on the same database as this build (version 4). The real earlier builds are
+// exercised by scripts/probes/fc/d83-cross-build.mjs; here the protocol, with the books those builds wrote (fixtures).
+test('P03-N9: FC-04 barriera D83 tra build — upgrade bloccato non concluso, connessione precedente chiusa e mai riaperta, nessuna scrittura prima della verifica', { timeout: 120000 }, async () => {
+  const fixtures = Object.fromEntries(['prev-27be097-out-of-order', 'prev-85927fd-reversed-partial', 'prev-27be097-compatible']
+    .map(name => [name, JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url)))]))
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async fixtures => {
+      const { qa } = window
+      const [{ STORES }, { ACCOUNT_STORES }, { P03_STORES }] = await Promise.all([import('../engine/persistence/schema.js'),
+        import('../engine/accounts/schema.js'), import('../engine/phase03/schema.js')])
+      const all = { ...STORES, ...ACCOUNT_STORES, ...P03_STORES }
+      const req = r => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+      // The earlier protocol: version 3, same stores; `polite` closes on versionchange as the earlier adapter does.
+      const openOld = (name, polite) => new Promise((resolve, reject) => {
+        const r = indexedDB.open(name, 3)
+        r.onupgradeneeded = () => { for (const [s, { key, indexes = [] }] of Object.entries(all)) { const o = r.result.createObjectStore(s, { keyPath: key }); for (const [i, p, u] of indexes) o.createIndex(i, p, { unique: u }) } }
+        r.onsuccess = () => { if (polite) r.result.onversionchange = () => r.result.close(); resolve(r.result) }
+        r.onerror = () => reject(r.error)
+      })
+      const load = (db, dump) => new Promise((resolve, reject) => {
+        const tx = db.transaction(Object.keys(dump.rows), 'readwrite')
+        for (const [s, rows] of Object.entries(dump.rows)) for (const row of rows) tx.objectStore(s).put(row)
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error)
+      })
+      const oldWrite = async db => { try { const tx = db.transaction(['retired'], 'readwrite'); tx.objectStore('retired').put({ id: 'old-write' }); await new Promise((res, rej) => { tx.oncomplete = res; tx.onabort = tx.onerror = () => rej(tx.error) }); return 'OK' } catch (error) { return error.name } }
+      const code = async f => { try { await f(); return 'OK' } catch (error) { return error instanceof DOMException ? error.name : error.code ?? error.name } }
+      const engineOf = (port, dump) => qa.createEngine(port, { accountsEnabled: true, phase03: qa.PHASE03, clock: () => ({ today: dump.today, timestamp: dump.today + 'T11:00:00.000Z' }) })
+      const income = id => qa.command(id, 'money.record', { movement: { type: 'income', date: '2026-07-10', minor: '100', accountId: 'bank', categoryId: 'income', reason: 'Synthetic' } })
+      const journal = port => port.transaction(['journal'], 'readonly', tx => tx.list('journal', [])).then(rows => rows.length)
+      const out = {}
+      for (const [name, dump] of Object.entries(fixtures)) {
+        await qa.drop(name)
+        // A tab of the earlier build that keeps its connection and never answers versionchange.
+        const stubborn = await openOld(name, false)
+        await load(stubborn, dump)
+        const blocked = []
+        let opened = false
+        const opening = qa.openPhase03IndexedDB({ name, onBlocked: info => blocked.push(info.version) }, qa.PHASE03).then(port => { opened = true; return port })
+        await new Promise(resolve => setTimeout(resolve, 400))
+        const pendingWhileBlocked = !opened
+        const writeWhileBlocked = await oldWrite(stubborn) // before the upgrade: it is part of what is verified next
+        stubborn.close()
+        const port = await opening
+        // Another tab of the earlier build, opened before and polite: closed by the barrier, never reopened.
+        const unverified = (await port.transaction(['control'], 'readonly', tx => tx.get('control', 'active'))).unverified
+        const reopenOld = await code(() => openOld(name, true))
+        const raw = engineOf(port, dump)
+        const events = await journal(port)
+        const beforeGuard = await code(() => qa.send(raw, income('before-guard')))
+        const guard = await qa.guardBook(raw, port)
+        const afterGuardMark = (await raw.context()).unverified ?? []
+        const afterGuard = await code(() => qa.send(raw, income('after-guard')))
+        const written = await journal(port) - events
+        // Explicit way out: a new book; the previous one stays, retained, untouched.
+        let reset = null
+        if (guard.state === 'protected') {
+          const expected = await raw.context()
+          const fresh = await raw.stageEmpty('fc04-new', 'Europe/Rome', expected)
+          await raw.activate(fresh.bookId, expected, fresh.checksum)
+          reset = { retained: (await raw.catalog()).books.find(b => b.id === expected.activeBookId)?.status, write: await code(() => qa.send(raw, qa.command('fc04-acct', 'account', { account: { id: 'food', class: 'expense', label: 'food', currency: 'EUR', openingDate: '2000-01-01', monetary: false } }))) }
+        }
+        port.close()
+        out[name] = { blocked, pendingWhileBlocked, writeWhileBlocked, unverified, reopenOld, beforeGuard, guard: guard.state, afterGuardMark, afterGuard, written, reset }
+      }
+      // A polite earlier tab open during the upgrade: closed by versionchange; its next write fails, nothing reaches the book.
+      const name = 'fc04-polite'
+      await qa.drop(name)
+      const polite = await openOld(name, true)
+      await load(polite, fixtures['prev-27be097-out-of-order'])
+      const port = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const politeAfter = await oldWrite(polite)
+      const retiredRows = await port.transaction(['retired'], 'readonly', tx => tx.list('retired'))
+      port.close()
+      out.polite = { politeAfter, oldRows: retiredRows.filter(r => r.id === 'old-write').length }
+      return out
+    }, fixtures)
+    for (const name of ['prev-27be097-out-of-order', 'prev-85927fd-reversed-partial']) {
+      const r = result[name]
+      assert.deepEqual(r.blocked, [4], name)
+      assert.equal(r.pendingWhileBlocked, true, name + ': a blocked upgrade is not reported as done')
+      assert.equal(r.writeWhileBlocked, 'OK')
+      assert.equal(r.unverified.length, 1)
+      assert.equal(r.reopenOld, 'VersionError', name + ': the earlier protocol never reopens it')
+      assert.equal(r.beforeGuard, 'BOOK_UNVERIFIED', name + ': no write before the first verification, this build included')
+      assert.equal(r.guard, 'protected')
+      assert.deepEqual(r.afterGuardMark, [])
+      assert.equal(r.afterGuard, 'BOOK_PROTECTED')
+      assert.equal(r.written, 0, 'no movement: the protection is an audit command, not a journal event')
+      assert.equal(r.reset.retained, 'retained')
+      assert.equal(r.reset.write, 'OK')
+    }
+    const ok = result['prev-27be097-compatible']
+    assert.deepEqual({ ...ok, blocked: ok.blocked.length }, { blocked: 1, pendingWhileBlocked: true, writeWhileBlocked: 'OK', unverified: ok.unverified, reopenOld: 'VersionError',
+      beforeGuard: ok.unverified?.length ? 'BOOK_UNVERIFIED' : 'OK', guard: 'compatible', afterGuardMark: [], afterGuard: 'OK', written: ok.unverified?.length ? 1 : 2, reset: null })
+    assert.deepEqual(result.polite, { politeAfter: 'InvalidStateError', oldRows: 0 })
+  } finally { await context.close() }
+})

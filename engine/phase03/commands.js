@@ -15,20 +15,31 @@ import { integer, requireThat } from '../domain/money.js'
 import { allocateRefund, effectiveParts, explicitRefund, residuals, text } from './allocation.js'
 import { normalizeMerchant } from './metadata.js'
 import { validDeclaration } from './coverage.js'
-import { conditionsOf, economicGross, paymentFact, settlement } from './settlement.js'
-import { isLifecycleDue, minorAt, versionsOf } from './dues.js'
+import { conditionsOf, economicGross, instrumentsOf, paymentFact, paysWith, settlement } from './settlement.js'
+import { isLifecycleDue, minorAt, termsAt, versionAt, versionsOf } from './dues.js'
 
 export const P03_ACTIONS = new Set(['meta.put', 'meta.retire', 'money.correct', 'money.reclassify', 'plan.occurrence', 'import.batch', 'import.undo', 'book.protect'])
 const POSTING_CLAIMS = new Set(['posted', 'refund-total', 'source', 'opening', 'reclassification'])
 const entry = (accountId, amount) => ({ accountId, minor: amount.toString() })
 const fail = code => requireThat(false, code)
 
+const confirmedOperation = command => {
+  const action = command?.action
+  return (action === 'plan.occurrence' && command.contract === 'd77') || (action === 'import.batch' && command.contract === 'd77') ||
+    action === 'import.undo' || action === 'money.reclassify' || action === 'money.reverse' || action === 'money.correct' ||
+    (action === 'money.record' && command.movement?.type === 'refund' && command.movement?.confirmed !== undefined) ||
+    ((action === 'meta.put' || action === 'meta.retire') && command.kind === 'recurrence')
+}
 export async function planPhase03(meta, command, clock, reader, live = false) {
   const action = command?.action
   // D83: a book found incompatible with the rules of this build is protected; from then on it takes no write at all
   // (direct, indirect or from another connection: the check runs in the write transaction of every command).
   requireThat((await reader.getExtra?.('records', 'protection:book'))?.state !== 'active', 'BOOK_PROTECTED')
   const movement = command?.movement
+  // D87 (FC-03): an operation the person confirms on what a screen showed (the conditions of a due, an imported file, a
+  // refund or reclassification preview, an economic edit of a plan) is written live only with the scope it was confirmed
+  // on; the engine checks that scope against the active book and generation in this same transaction (engine.js).
+  if (live && !reader.replaying && confirmedOperation(command)) requireThat(reader.scoped === true, 'CONFIRMATION_SCOPE_REQUIRED')
   // P03-T3: new ordinary movements, corrections, reclassification targets and imported rows never use an archived category.
   if (action === 'money.record' && movement && typeof movement === 'object' && movement.type !== 'refund')
     await activeCategories(reader, [movement.categoryId, ...(Array.isArray(movement.split) ? movement.split.map(p => p?.categoryId) : [])])
@@ -104,10 +115,11 @@ async function activeCategories(reader, ids) {
 const TAG = /^[^\u0000-\u001f\u007f]{1,40}$/
 async function metadata(meta, command, clock, reader, live = false) {
   const put = command.action === 'meta.put'
-  record(command, ['id', 'action', 'kind', 'key', 'expectedVersion', ...(put ? ['value'] : []), ...(put && command.kind === 'recurrence' ? ['contract'] : [])])
+  record(command, ['id', 'action', 'kind', 'key', 'expectedVersion', ...(put ? ['value'] : []), ...(command.kind === 'recurrence' ? ['contract'] : [])])
   // Structural Hardening § 1: a live plan carries the lifecycle contract, so that each version is kept with the day it
-  // was recorded (dues.js). Commands recorded before it replay as they were (no version rows).
-  const lifecycle = put && command.kind === 'recurrence' && command.contract === 'lifecycle'
+  // was recorded (dues.js). Commands recorded before it replay as they were (no version rows). FC-01: a deletion may
+  // carry it too, and then records the day the plan stopped maturing dues as a version (ended on that day).
+  const lifecycle = command.kind === 'recurrence' && command.contract === 'lifecycle'
   requireThat(command.contract === undefined || lifecycle, 'META_INVALID')
   if (put && command.kind === 'recurrence') requireThat(lifecycle || !live || reader.replaying, 'RECURRENCE_CONTRACT_REQUIRED')
   const id = identifier(command.id)
@@ -174,6 +186,19 @@ async function metadata(meta, command, clock, reader, live = false) {
   if (lifecycle) {
     const versionRow = (version, value) => ({ id: `recurrence-version:${key}:${version}`, kind: 'recurrence-version', key: `${key}:${version}`, target: key,
       version: 1, state: 'active', value, commandId: id, updatedAt: clock.timestamp })
+    // FC-01 (D86): the deletion of a plan is a version that ends it on that day; a plan deleted without one gets it when it
+    // is reactivated, so the days it was deleted never mature dues afterwards (no retroactive generation).
+    // A suspended plan stays suspended (it matured nothing); an active or later-ending one ends on that day.
+    const stop = (value, on) => value.state === 'suspended' ? value : { ...value, state: 'ended', endedOn: value.state === 'ended' && value.endedOn < on ? value.endedOn : on }
+    const ended = (version, on, value) => versionRow(version, { version, recordedOn: on, value: stop(value, on) })
+    if (old?.state === 'retired' && !await reader.getExtra('records', `recurrence-version:${key}:${old.version}`))
+      changes.push({ store: 'records', row: ended(old.version, old.updatedAt.slice(0, 10), old.value) })
+    if (!put) {
+      if (!await reader.getExtra('records', `recurrence-version:${key}:${old.version}`))
+        changes.push({ store: 'records', row: versionRow(old.version, { version: old.version, recordedOn: null, value: old.value, legacy: true, changedOn: old.updatedAt.slice(0, 10) }) })
+      changes.push({ store: 'records', row: ended(row.version, clock.today, old.value) })
+      return finish(meta, command, clock, null, { changes, result: { recordId: rid, version: row.version }, capabilities: [KIND_CAPABILITY[command.kind]] })
+    }
     // A plan of an earlier build gets its last known version, in force from its anchor; its pause or end started at
     // the latest on its last change (changedOn), the only date the record keeps.
     if (old?.state === 'active' && !await reader.getExtra('records', `recurrence-version:${key}:${old.version}`))
@@ -523,13 +548,13 @@ export async function paidAmount(reader, event, direction) {
   return { gross, net: gross - refunded }
 }
 // The fact of a payment as the ledger shows it in this transaction: the same paymentFact the read model uses.
-async function factOf(reader, eventId, value, eventFor = null) {
+async function factOf(reader, eventId, value, eventFor = null, instruments = [value]) {
   const event = (eventFor ? await eventFor(eventId) : null) ?? await reader.getEvent(eventId)
   if (!event) return undefined
   const classOf = await classes(reader, event.postings.map(line => line.accountId))
   const refunded = Object.values(await reader.getClaim('refund-total', eventId) ?? {}).reduce((t, v) => t + integer(v), 0n)
   return paymentFact({ event, reversed: await reader.getClaim('reversal', eventId), refunded,
-    cardId: (await reader.getClaim('card-event', eventId))?.cardId ?? null, classOf }, value)
+    cardId: (await reader.getClaim('card-event', eventId))?.cardId ?? null, classOf }, value, instruments)
 }
 // The versions of a plan (dues.js): the version rows written with the lifecycle contract, by targeted reads.
 async function versionsFor(reader, key, rec) {
@@ -570,15 +595,22 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
   // The rule follows what the command records (its `confirmed` conditions), never whether it runs live or in replay.
   requireThat(input.confirmed !== undefined || !bound, 'OCCURRENCE_CONFIRMATION_REQUIRED')
   const lifecycleRule = input.confirmed !== undefined
-  requireThat(Boolean(previous) || (lifecycleRule ? isLifecycleDue(versions, input.due, today) : onSchedule), 'OCCURRENCE_INVALID')
-  requireThat(rec.state === 'active' || ['partial', 'confirmed', 'linked'].includes(previous?.state), 'PLAN_NOT_FOUND')
+  // FC-01 (D86): a deleted plan keeps its dues matured up to the day it was deleted (bound decisions); nothing after it.
+  const retiredOn = rec.state === 'active' ? null : rec.updatedAt.slice(0, 10)
+  requireThat(Boolean(previous) || (lifecycleRule ? isLifecycleDue(versions, input.due, today, retiredOn) : onSchedule), 'OCCURRENCE_INVALID')
+  requireThat(rec.state === 'active' || ['partial', 'confirmed', 'linked'].includes(previous?.state) ||
+    (lifecycleRule && input.due <= retiredOn && (!previous || ['postponed', 'reopened'].includes(previous.state))), 'PLAN_NOT_FOUND')
   const base = minorAt(versions, input.due)
-  const direction = INCOME_DUE_KINDS.has(value.kind) ? 'in' : 'out'
+  // D86 (FC-02): the due keeps the terms of the version in force on its date. Bound decisions (lifecycle rule) are
+  // computed on them and accept payments on any instrument the plan had; decisions recorded before replay as planned then.
+  const terms = lifecycleRule ? termsAt({ id: key0, ...value }, versions, input.due) : value
+  const instruments = lifecycleRule ? instrumentsOf(versions) : [value]
+  const direction = INCOME_DUE_KINDS.has(terms.kind) ? 'in' : 'out'
   let state = null
   if (previous && ['partial', 'confirmed', 'linked'].includes(previous.state)) {
     const facts = new Map()
-    for (const p of previous.payments ?? [{ eventId: previous.eventId }]) facts.set(p.eventId, await factOf(reader, p.eventId, value))
-    state = settlement(value, previous, facts, base)
+    for (const p of previous.payments ?? [{ eventId: previous.eventId }]) facts.set(p.eventId, await factOf(reader, p.eventId, terms, null, instruments))
+    state = settlement(terms, previous, facts, base)
   }
   const obligation = state ? state.obligation : base
   const covered = state ? state.covered : 0n
@@ -608,9 +640,11 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
       requireThat(event && !['reversal', 'refund', 'opening', 'reclassification'].includes(event.kind) && !await reader.getClaim('reversal', eventId), 'OCCURRENCE_INVALID')
       requireThat(!claims.has('occurrence-event|' + eventId) && !await reader.getClaim('occurrence-event', eventId), 'OCCURRENCE_ALREADY_DECIDED')
       requireThat(DIRECTION_KINDS[direction].has(event.kind), 'OCCURRENCE_LINK_DIRECTION')
-      if (value.cardId) requireThat((await reader.getClaim('card-event', eventId))?.cardId === value.cardId, 'OCCURRENCE_LINK_ACCOUNT')
-      else if (value.accountId) requireThat(event.kind !== 'cardPurchase' && event.postings.some(line => line.accountId === value.accountId &&
-        (direction === 'in' ? integer(line.minor) > 0n : integer(line.minor) < 0n)), 'OCCURRENCE_LINK_ACCOUNT')
+      // The instrument: the plan's as it is now, or (lifecycle rule) the one of the due's version or of the version in force
+      // on the payment's date — the same set the read model accepts (D86).
+      const cardOf = (await reader.getClaim('card-event', eventId))?.cardId ?? null
+      const allowed = lifecycleRule ? [value, terms, versionAt(versions, event.date).value] : [value]
+      requireThat(allowed.some(i => paysWith(i, event, cardOf, direction)), 'OCCURRENCE_LINK_ACCOUNT')
       const { net } = await paidAmount(reader, event, direction)
       requireThat(net > 0n, 'OCCURRENCE_LINK_DIRECTION')
       // Each earlier payment counts for what it is worth now (settlement.js): a reversed one counts nothing and leaves

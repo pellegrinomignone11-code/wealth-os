@@ -94,3 +94,11 @@ F003-1 resta un blocco di produzione aperto. Questa strategia non ipotizza il su
 1. Database aggiornato anche quando arriva solo C2 (proposta), oppure un'altra barriera che le build precedenti rispettano?
 2. `capabilities` nei metadati del libro, oppure in uno store di controllo separato, già letto prima della verifica?
 3. Involucro 4 sempre con `capabilities`, anche con un insieme vuoto, oppure mai prodotto per libri senza capacità P03 (proposta)?
+
+## Aggiornamento FC-04 (17/12/2026) — database Phase 03 versione 4
+
+Il database Phase 03 (`wealth-os-phase03`, nell'app QA `wealth-os-p03-qa`) passa dalla versione 3 alla **4**, con gli
+stessi store. Il passaggio non cambia dataset (3) né involucro di backup (4): è una barriera di protocollo (F-2) contro le
+build QA precedenti (85927fd, 27be097, 0c44ada), che aprono la versione 3. La transazione di upgrade marca come «da
+verificare» i libri con capacità `d77-association`; nessuna scrittura li raggiunge prima della guardia D83
+(`BOOK_UNVERIFIED`). Procedura, prove e limiti: `P03-FC-CLOSURE.md` § FC-04.

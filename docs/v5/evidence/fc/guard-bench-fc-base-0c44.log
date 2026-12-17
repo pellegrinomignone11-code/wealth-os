@@ -1,0 +1,4 @@
+{"node":"v24.24.0","browser":"158.0.8127.88","cpu":"Intel(R) Xeon(R) Processor","platform":"linux","metric":"guardBook native IndexedDB after reopening, 5 samples"}
+{"n":100,"bytes":29210,"ms":[26.3,23.6,24.4,27.8,28.1]}
+{"n":1000,"bytes":265010,"ms":[177.2,170.9,167.2,167.8,163.4]}
+{"n":10000,"bytes":2632010,"ms":[1607.6,1571.3,1584.6,1654,1631.5]}

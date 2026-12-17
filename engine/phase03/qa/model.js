@@ -7,6 +7,10 @@
 //     closing it at the covered amount (settle) makes the covered amount the obligation;
 //   · a payment counts for its amount minus its refunds; a reversed payment counts zero;
 //   · residue = obligation − Σ counts (never below zero); paidOn = latest economic date among payments that count.
+//   · FC-01 (D86): deleting a plan is a version ended on that day (a suspended plan stays suspended): the dues matured up
+//     to it stay owed, nothing matures while it is deleted, a reactivation is a new version from its day;
+//   · FC-02 (D86): a payment accepted once keeps counting whatever later edits change (account, card, amount): the
+//     instrument of a version only decides which new payments are accepted (current, or the due's own instrument).
 
 const pad = n => String(n).padStart(2, '0')
 const parse = date => date.split('-').map(Number)
@@ -22,7 +26,7 @@ const plusMonths = (date, months) => {
 }
 
 export function createModel(anchor, minor, today) {
-  return { anchor, versions: [{ from: null, state: 'active', minor, endedOn: null, recordedOn: today }], version: 1, dues: new Map(), retired: false }
+  return { anchor, versions: [{ from: null, state: 'active', minor, endedOn: null, recordedOn: today, accountId: 'bank', cardId: null }], version: 1, dues: new Map(), retired: false }
 }
 // The version in force on a date: the last one recorded on or before it; the first one also covers the past.
 const inForce = (plan, date) => {
@@ -46,6 +50,19 @@ export function matured(plan, today) {
   return list
 }
 export const amountAt = (plan, date) => BigInt(inForce(plan, date).minor)
+export const instrumentAt = (plan, date) => { const v = inForce(plan, date); return { accountId: v.accountId, cardId: v.cardId } }
+export const currentInstrument = plan => { const v = plan.versions.at(-1); return { accountId: v.accountId, cardId: v.cardId } }
+// Deletion and reactivation (FC-01): versions of the plan like any edit.
+export function retire(plan, today) {
+  const last = plan.versions.at(-1)
+  const patch = last.state === 'suspended' ? {} : { state: 'ended', endedOn: last.state === 'ended' && last.endedOn < today ? last.endedOn : today }
+  change(plan, today, patch)
+  plan.retired = true
+}
+export function reactivate(plan, today, patch) {
+  change(plan, today, patch)
+  plan.retired = false
+}
 
 // A due's ledger in the model: { obligation, payments: [{ id, date, amount, refunded, reversed }], skipped }.
 export const counts = p => p.reversed ? 0n : p.amount - p.refunded
@@ -59,7 +76,7 @@ export function state(plan, date) {
 }
 // What the Radar must show as still owed today: every matured due (decided ones too, whatever the plan is now).
 export function owed(plan, today) {
-  const dates = new Set(plan.retired ? [] : matured(plan, today))
+  const dates = new Set(matured(plan, today))
   for (const [date, due] of plan.dues) if (!due.skipped && date <= today) dates.add(date)
   const list = []
   for (const date of [...dates].sort()) {

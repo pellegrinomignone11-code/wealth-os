@@ -1,0 +1,14 @@
+file://<candidate>/engine/domain/money.js:5
+  if (!condition) throw Object.assign(new Error(message), { code })
+                                      ^
+
+Error: CONFIRMATION_SCOPE_REQUIRED
+    at requireThat (file://<candidate>/engine/domain/money.js:5:39)
+    at planPhase03 (file://<candidate>/engine/phase03/commands.js:42:65)
+    at async applyCommand (file://<candidate>/engine/application/engine.js:157:20)
+    at async file://<candidate>/engine/application/engine.js:516:25
+    at async run (file://<candidate>/engine/persistence/memory.js:50:24) {
+  code: 'CONFIRMATION_SCOPE_REQUIRED'
+}
+
+Node.js v24.24.0

@@ -119,7 +119,7 @@ async function draw() {
 }
 
 function openQuick(mode = 'expense') {
-  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now() }
+  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now(), scope: data.shownScope() } // D87
   setMode(ui.sheet, mode)
 }
 // Spesa · Entrata: same sheet and command id; switching mode reloads suggestions and defaults for that kind.
@@ -144,8 +144,8 @@ async function confirm(s) {
   if (s.warning && performance.now() - s.warning.at < 600) return // a double tap is not a second decision
   s.busy = true; await render()
   const result = await data.recordMovement({ kind: s.mode, id: s.id, merchant: s.merchant.trim(), minor: s.minor, categoryId: s.categoryId,
-    method: s.method, date: s.date, openedAt: s.openedAt, scope: __PHASE03__ ? s.scope : null }) // Ripeti: only in its own book
-  ui.sheet = { kind: 'done', ...result }
+    method: s.method, date: s.date, openedAt: s.openedAt, scope: s.scope }) // D87: only in the book the sheet was opened on (Ripeti too)
+  ui.sheet = { kind: 'done', ...result, scope: s.scope }
 }
 
 const actions = {
@@ -173,13 +173,13 @@ const actions = {
   repeat: s => { if (s.last) apply(s, s.last) },
   mode: (s, el) => { if (el.dataset.id !== s.mode) setMode(s, el.dataset.id) },
   confirm,
-  undo: async s => { await data.undoExpense(s.item); ui.sheet = null },
+  undo: async s => { await data.undoExpense(s.item, s.scope); ui.sheet = null },
   retry: async () => {}, // the handler renders again
   reset: async () => { app.innerHTML = bootScreen(); await data.reset(progress); ui.tab = 'home' },
-  difference: async (s, el) => { ui.sheet = { kind: 'difference', row: await data.differenceRow(el.dataset.id), categoryId: null } },
-  classify: async (s, el) => { s.busy = true; await render(); await data.classifyDifference(s.row, el.dataset.choice, s.categoryId); ui.sheet = null },
-  hold: async (s, el) => { ui.sheet = { kind: 'hold', ...await data.holdDetail(el.dataset.id) } },
-  release: async s => { s.busy = true; await render(); await data.releaseHold(s.hold.id, s.paid?.id); ui.sheet = null },
+  difference: async (s, el) => { const scope = data.shownScope(); ui.sheet = { kind: 'difference', row: await data.differenceRow(el.dataset.id), categoryId: null, scope } },
+  classify: async (s, el) => { s.busy = true; await render(); await data.classifyDifference(s.row, el.dataset.choice, s.categoryId, s.scope); ui.sheet = null },
+  hold: async (s, el) => { const scope = data.shownScope(); ui.sheet = { kind: 'hold', ...await data.holdDetail(el.dataset.id), scope } },
+  release: async s => { s.busy = true; await render(); await data.releaseHold(s.hold.id, s.paid?.id, s.scope); ui.sheet = null },
   'keep-hold': async s => { await data.keepHold(s.hold.id); ui.sheet = null }
 }
 
@@ -198,6 +198,9 @@ app.addEventListener('click', async event => {
     await render()
   } catch (error) {
     if (ui.sheet) ui.sheet.busy = false
+    // D87: the sheet belonged to another book or activation: it closes, the screens are read again from the active book,
+    // and the operation needs a new, explicit confirmation there.
+    if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } }
     toast(error.code ?? error.message)
     await render()
   }
@@ -217,9 +220,14 @@ const MESSAGES = {
   ABORTED: 'Non registrata: l’operazione è stata interrotta. Nulla è stato salvato.',
   STORAGE_DENIED: 'L’archivio del dispositivo non è accessibile. Nulla è stato salvato.',
   CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
+  UPGRADE_BLOCKED: 'Aggiornamento in attesa: Wealth OS è aperto in un’altra scheda con una versione precedente. Chiudi quella scheda; nulla è stato modificato.',
+  BOOK_UNVERIFIED: 'Libro non ancora verificato da questa versione: nessuna modifica è stata salvata. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
   RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.',
-  ...(__PHASE03__ ? { BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato. Nulla è stato salvato.', BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
+  // D87: a confirmation belongs to the book it was prepared on; after a change of book nothing is written.
+  BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato dopo l’apertura. Nulla è stato salvato: controlla i dati aggiornati e conferma di nuovo.',
+  SCOPE_REQUIRED: 'Non registrata: riapri l’operazione e conferma di nuovo. Nulla è stato salvato.',
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
     BOOK_PROTECTED: 'Non registrata: questo libro è protetto e si consulta in sola lettura. Da Altro puoi creare un nuovo libro.' } : {})
 }
 function toast(code) {
@@ -242,6 +250,7 @@ if (__PHASE03__) {
 
 app.innerHTML = bootScreen()
 data.boot(progress, {
-  onBlocked: () => toast('CONNECTION_CLOSED'),
+  // FC-04: a tab of an earlier build keeps the database open: the upgrade waits, and says so (never reported as done).
+  onBlocked: () => { const boot = document.querySelector('#boot'); if (boot) boot.textContent = MESSAGES.UPGRADE_BLOCKED; else toast('UPGRADE_BLOCKED') },
   onVersionChange: () => toast('CONNECTION_CLOSED')
 }).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; else if (__PHASE03__ && data.protectedBook()) ui.sheet = { kind: 'protected' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })

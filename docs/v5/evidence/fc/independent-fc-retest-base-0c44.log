@@ -1,0 +1,19 @@
+PASS 61/62/63/90/180/365 days, no duplicate dates
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+0 !== 4
+
+    at file://<candidate>/scripts/probes/fc/independent-fc-retest.mjs:34:139 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 0,
+  expected: 4,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.24.0

@@ -48,6 +48,8 @@ export function legacyView(found) {
 export function protectedView(p) {
   return `<div class="quick flow" role="alertdialog" aria-modal="true" aria-label="Libro protetto">${head('Libro protetto')}
     <p class="body-muted">Questo libro è stato scritto da una build precedente con regole che questa versione non può riprodurre${p?.since ? ' (verifica del ' + escape(p.since.split('-').reverse().join('/')) + ')' : ''}. Per proteggerlo non accetta nuove registrazioni.</p>
+    ${p?.kind === 'projection' ? `<p class="body-muted" data-protection="projection">${escape(p.reason)} Questa versione calcola la data di pagamento come la più recente tra i pagamenti validi; la build precedente usava l’ultimo pagamento registrato.</p>`
+      : p?.kind === 'corruption' ? `<p class="body-muted" data-protection="corruption">L’archivio non corrisponde al registro dei movimenti: non è una differenza di regole.</p>` : ''}
     <p class="body-muted">Resta sul dispositivo così com’è: niente viene cancellato o modificato. ${QA_BUILD ? 'Per continuare, crea un nuovo libro dimostrativo con dati sintetici.' : 'Per continuare, crea un nuovo libro.'}</p>
     <button class="primary" data-action="protected-new" ${p?.busy ? 'disabled' : ''}>${glyph('repeat', ICON)}<span>${QA_BUILD ? 'Crea un nuovo libro dimostrativo' : 'Crea un nuovo libro'}</span></button>
     <button class="secondary" data-action="protected-read">Consulta in sola lettura</button></div>`

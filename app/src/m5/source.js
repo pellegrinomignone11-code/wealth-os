@@ -16,10 +16,23 @@ const nextId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().to
 export const commit = (command, scope) => data.commit(command, scope)
 
 // The analytic base: history, records, lines. Keyed by book + generation + revision (Feature-First § 8).
-export async function analysisBase() {
+export async function analysisBase(attempt = 0) {
   const ctx = await data.store.engine.context()
   const key = `${ctx.activeBookId}|${ctx.generation}|${ctx.revision}`
   if (cache?.key === key) return cache
+  const built = await buildBase(ctx, key)
+  // D87: a base read across a change of book or activation is never kept: it is read again from the active book.
+  const now = await data.currentScope()
+  if (![now, built.h.scope, built.plans.scope].every(x => data.sameScope(built.scope, x))) {
+    if (attempt === 2) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+    return analysisBase(attempt + 1)
+  }
+  cache = built
+  return cache
+}
+// D87: the scope of the analysis on screen; pages opened on it are bound to it.
+export const baseScope = () => cache?.scope ?? data.shownScope()
+async function buildBase(ctx, key) {
   const [h, plans] = [await readHistory(), await readPlans()]
   const classes = new Map(h.ledger.map(a => [a.id, a.class]))
   const categories = categoryMeta(plans.records)
@@ -40,9 +53,8 @@ export async function analysisBase() {
   // D76: coverage from the person's declaration, closed periods and open differences; the first recorded economic
   // movement only marks where observed data begin (never completeness).
   const coverage = await coverageFor(I.dataStart(all), h.today)
-  cache = { key, h, plans, all, classes, categories, parentOf, structureOf, coverage, subscriptions, dismissed, merchantName, display, closedThrough: book?.meta.closed.at(-1) ?? null,
+  return { key, scope: data.scopeOf(ctx), h, plans, all, classes, categories, parentOf, structureOf, coverage, subscriptions, dismissed, merchantName, display, closedThrough: book?.meta.closed.at(-1) ?? null,
     today: h.today, isDismissed: k => dismissed.has(slug('m5:' + k)) }
-  return cache
 }
 export const merchantLabel = (base, key) => key?.startsWith('M:') ? base.merchantName.get(key.slice(2)) ?? key.slice(2) : base.display?.get(key) ?? key ?? '—'
 
@@ -50,18 +62,18 @@ export const merchantLabel = (base, key) => key?.startsWith('M:') ? base.merchan
 export function categoryMeta(records) {
   return new Map(records.filter(r => r.kind === 'category' && r.state === 'active').map(r => [r.key, { ...r.value, version: r.version }]))
 }
+// D87: the list carries `scope`, the book and activation it was read from.
 export async function categoryCatalog() {
-  const id = (await data.store.engine.context()).activeBookId
-  const [ledger, records] = await data.store.port.transaction(['accounts', 'records'], 'readonly', async tx => [await tx.list('accounts', [id]), await tx.list('records', [id])])
+  const { value: [ledger, records, audit], scope } = await data.scopedRead(({ activeBookId: id }) => data.store.port.transaction(['accounts', 'records', 'audit'], 'readonly',
+    async tx => [await tx.list('accounts', [id]), await tx.list('records', [id]), await tx.list('audit', [id])]))
   const meta = categoryMeta(records)
-  const audit = await data.store.port.transaction(['audit'], 'readonly', tx => tx.list('audit', [id]))
   const created = new Map(audit.filter(r => r.command.action === 'account').map((r, i) => [r.command.account.id, i]))
   const list = ledger.filter(a => ['expense', 'income'].includes(a.class) && !['expense', 'income'].includes(a.id)).map(a => {
     const m = meta.get(a.id)
     return { id: a.id, class: a.class, label: m?.label ?? a.label, icon: m?.icon ?? null, parentId: m?.parentId ?? null, order: m?.order ?? 5000 + (created.get(a.id) ?? 0),
       archived: m?.archived ?? false, version: m?.version ?? 0, ledgerLabel: a.label }
   })
-  return list.sort((a, b) => a.order - b.order || (a.label < b.label ? -1 : 1))
+  return Object.assign(list.sort((a, b) => a.order - b.order || (a.label < b.label ? -1 : 1)), { scope })
 }
 export async function saveCategory(key, version, value, scope) {
   const r = await commit({ id: nextId('p03-cat'), action: 'meta.put', kind: 'category', key, expectedVersion: version, value }, scope)
@@ -71,13 +83,12 @@ export async function saveCategory(key, version, value, scope) {
 // A new category is a new ledger account (identifier fixed for ever) and its description record. The account opens
 // in the first month that is not closed; if the description fails the category stays, top level, and can be edited.
 export async function createCategory({ label, cls, icon, parentId, order }, scope) {
-  const ctx = await data.store.engine.context()
-  const book = await data.store.port.transaction(['books'], 'readonly', tx => tx.get('books', ctx.activeBookId))
+  const book = await data.store.port.transaction(['books'], 'readonly', tx => tx.get('books', scope.activeBookId))
   const closed = book?.meta.closed.at(-1)
   const opening = closed ? nextMonth(closed) + '-01' : '2000-01-01'
   const key = 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
   await commit({ id: 'p03-newcat-' + key, action: 'account', account: { id: key, class: cls, label: label.slice(0, 40), currency: 'EUR', openingDate: opening, monetary: false } }, scope)
-  await saveCategory(key, 0, { label, icon, parentId, order, archived: false }, await data.currentScope())
+  await saveCategory(key, 0, { label, icon, parentId, order, archived: false }, scope)
   return key
 }
 const nextMonth = month => { const [y, m] = month.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}` }

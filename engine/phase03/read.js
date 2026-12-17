@@ -1,8 +1,8 @@
 // Phase 03 · Structural Hardening — the read side of the Radar, shared by the app (app/src/m34/source.js), the QA tests
 // and the probes: plans, their lifecycle versions, decisions and the settlement of every decided due, read in ONE
 // readonly transaction with the same functions the engine uses when it records a decision (settlement.js, dues.js).
-import { conditionsOf, paymentFact, paymentsOf, settlement } from './settlement.js'
-import { minorAt, versionsOf } from './dues.js'
+import { conditionsOf, instrumentsOf, paymentFact, paymentsOf, settlement } from './settlement.js'
+import { minorAt, termsAt, versionsOf } from './dues.js'
 
 const splitKey = key => { const i = key.lastIndexOf(':'); return [key.slice(0, i), key.slice(i + 1)] }
 
@@ -12,8 +12,8 @@ export async function readRadar(port, bookId) {
     const [records, occurrences, sources] = [await tx.list('records', [bookId]), await tx.list('claims', [bookId, 'occurrence']), await tx.list('claims', [bookId, 'import-source'])]
     const plan = r => ({ id: r.key, version: r.version, ...r.value })
     const recurrences = records.filter(r => r.kind === 'recurrence' && r.state === 'active').map(plan)
-    // A deleted plan keeps the dues already decided on it and still open (dues.js): nothing else.
-    const retired = records.filter(r => r.kind === 'recurrence' && r.state !== 'active').map(r => ({ ...plan(r), retired: true }))
+    // FC-01 (D86): a deleted plan keeps its dues matured up to the day it was deleted and still owed (dues.js).
+    const retired = records.filter(r => r.kind === 'recurrence' && r.state !== 'active').map(r => ({ ...plan(r), retired: true, retiredOn: r.updatedAt.slice(0, 10) }))
     const versions = {}, changedOn = {}
     for (const r of records) {
       if (r.kind === 'recurrence-version') (versions[r.target] ??= []).push(r)
@@ -34,11 +34,15 @@ export async function readRadar(port, bookId) {
     }
     for (const r of [...recurrences, ...retired]) {
       const vs = versionsOf(r, versions[r.id] ?? [], changedOn[r.id] ?? null)
+      const instruments = instrumentsOf(vs)
       for (const [due, d] of Object.entries(decisions[r.id] ?? {})) {
         if (!d || !['confirmed', 'linked', 'partial'].includes(d.state)) continue
+        // D86: the due is read on the terms of the version in force on its date (direction, amount); its payments on
+        // any instrument the plan had (a later edit never reopens a due already paid).
+        const terms = termsAt(r, vs, due)
         const facts = new Map()
-        for (const p of paymentsOf(d)) { const x = await rawOf(p.eventId); if (x) facts.set(p.eventId, paymentFact(x, r)) }
-        decisions[r.id][due] = { ...d, integrity: settlement(r, d, facts, minorAt(vs, due)) }
+        for (const p of paymentsOf(d)) { const x = await rawOf(p.eventId); if (x) facts.set(p.eventId, paymentFact(x, terms, instruments)) }
+        decisions[r.id][due] = { ...d, integrity: settlement(terms, d, facts, minorAt(vs, due)) }
       }
     }
     return { records, recurrences, retired, versions, changedOn, decisions,

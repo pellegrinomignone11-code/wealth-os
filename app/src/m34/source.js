@@ -5,6 +5,7 @@
 import * as data from '../app/data.js'
 import { calendar, detect, forecast, startingLiquidity, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
 import { conditionsIn, readRadar } from '../../../engine/phase03/read.js'
+import { aggregatedPage, dueAt, versionsOf } from '../../../engine/phase03/dues.js'
 import { classify, decode, detectDateFormat, detectDecimal, parseCSV, proposeMapping, readRows, sourceKey, summary, IMPORT_LIMIT } from '../../../engine/phase03/import.js'
 import { normalizeMerchant } from '../../../engine/phase03/metadata.js'
 import { sha256 } from '../../../engine/application/canonical.js'
@@ -12,18 +13,29 @@ import { liquidityBreakdown } from '../../../engine/experimental/card-matching.j
 import { readHistory } from '../history/source.js'
 
 export { KINDS, IMPORT_LIMIT }
-const book = async () => (await data.store.engine.context()).activeBookId
 const scopeNow = () => data.currentScope()
 
 // The Radar state: plans, their lifecycle versions, decisions with the settlement of every decided due — read in one
 // transaction by engine/phase03/read.js, with the rules the engine applies when it records a decision (D77). Decisions
 // of earlier QA builds are checked the same way and never rewritten. Plus the configuration records of the screens.
+// D87: the state carries the `scope` (book, generation) it was read from; every sheet opened on it is bound to it.
 export async function readPlans() {
-  const state = await readRadar(data.store.port, await book())
+  const { value: state, scope } = await data.scopedRead(s => readRadar(data.store.port, s.activeBookId))
   const { records } = state
-  return { ...state, dismissed: new Set(records.filter(r => r.kind === 'dismissal' && r.state === 'active').map(r => r.key)),
+  return { ...state, scope, dismissed: new Set(records.filter(r => r.kind === 'dismissal' && r.state === 'active').map(r => r.key)),
     rules: records.filter(r => r.kind === 'rule'), merchants: records.filter(r => r.kind === 'merchant'),
     profiles: records.filter(r => r.kind === 'profile' && r.state === 'active'), imports: records.filter(r => r.kind === 'import').sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1) }
+}
+// FC-05 (D85): the dues an aggregated row summarizes, one page at a time (oldest first), and any one due of a plan.
+const planOf = (plans, id) => [...plans.recurrences, ...plans.retired].find(x => x.id === id)
+const optionsOf = (plans, r, today) => ({ decisions: plans.decisions[r.id] ?? {}, today, versions: versionsOf(r, plans.versions[r.id] ?? [], plans.changedOn[r.id] ?? null), retiredOn: r.retiredOn ?? null })
+export function aggregatedDues(plans, recurrenceId, today, offset, size = 50) {
+  const r = planOf(plans, recurrenceId)
+  return r ? aggregatedPage(r, { ...optionsOf(plans, r, today), offset, size }) : []
+}
+export function dueItem(plans, recurrenceId, due, today) {
+  const r = planOf(plans, recurrenceId)
+  return r ? dueAt(r, optionsOf(plans, r, today), due) : null
 }
 // D68: the conditions of a due the person is looking at (its obligation, what is covered, the plan version).
 export const conditionsOfDue = (plans, item) => conditionsIn(plans, item.recurrenceId, item.due)

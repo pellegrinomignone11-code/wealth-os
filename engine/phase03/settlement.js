@@ -17,14 +17,27 @@ export function economicGross(postings, classOf, direction) {
 }
 // The fact of one payment, as the ledger shows it now. raw: { event, reversed, refunded (BigInt), cardId (of the card
 // claim, or null), classOf }. account: the movement moves the due's account, or is a purchase on the due's card.
-export function paymentFact({ event, reversed, refunded, cardId, classOf }, recurrence) {
+// D86 (FC-02): `instruments` — every account or card the due may be paid with: by default the recurrence's own; for a
+// plan with lifecycle versions, the instrument of each of its versions (instrumentsOf). An edit of the plan never turns a
+// payment already recorded into «not this due's account»: a movement on an instrument the plan never had still is.
+export function paymentFact({ event, reversed, refunded, cardId, classOf }, recurrence, instruments = [recurrence]) {
   const direction = directionOf(recurrence)
   const net = economicGross(event.postings, classOf, direction) - refunded
-  const account = recurrence.cardId ? cardId === recurrence.cardId
-    : recurrence.accountId ? event.kind !== 'cardPurchase' && event.postings.some(l => l.accountId === recurrence.accountId &&
-      (direction === 'in' ? BigInt(l.minor) > 0n : BigInt(l.minor) < 0n))
-      : true
+  const account = instruments.some(i => paysWith(i, event, cardId, direction))
   return { kind: event.kind, date: event.date, reversed: Boolean(reversed), net, account }
+}
+// Does the movement move this instrument ({ accountId, cardId }) in the due's direction? A plan with neither accepts any.
+export function paysWith(instrument, event, cardId, direction) {
+  if (instrument.cardId) return cardId === instrument.cardId
+  if (instrument.accountId) return event.kind !== 'cardPurchase' && event.postings.some(l => l.accountId === instrument.accountId &&
+    (direction === 'in' ? BigInt(l.minor) > 0n : BigInt(l.minor) < 0n))
+  return true
+}
+// The instruments a plan had over its versions (dues.js versionsOf), each once.
+export function instrumentsOf(versions) {
+  const out = new Map()
+  for (const v of versions) out.set(`${v.value.accountId ?? ''}|${v.value.cardId ?? ''}`, { accountId: v.value.accountId ?? null, cardId: v.value.cardId ?? null })
+  return [...out.values()]
 }
 
 // The payments a decision relied on, in the order they were recorded (registration order, D79).

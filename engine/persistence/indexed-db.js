@@ -26,10 +26,32 @@ export function openAccountsIndexedDB(options = {}) {
 
 // D66 barrier: a Phase 03 database is IndexedDB version 3 (Phase 02 stores plus the Phase 03 ones, created additively on
 // upgrade). A release that knows only version 2 cannot open it (VersionError → INCOMPATIBLE_DATABASE) and writes nothing.
+//
+// FC-04 (D83 across builds): version 4 is a barrier. Builds that open version 3 (85927fd, 27be097, 0c44ada) get
+// `versionchange` and close; they can never reopen it. While one of them keeps its connection, the upgrade is blocked:
+// onBlocked is called and the opening stays pending (never reported as done). The upgrade transaction itself, exclusive
+// on the whole database, marks every book written under the earlier D77 rules as unverified in the control row, so no
+// write reaches it, from this build or any later one, before the guard has replayed it (BOOK_UNVERIFIED).
 export function openPhase03IndexedDB(options = {}, phase03) {
   requireThat(phase03?.versions?.database > ACCOUNT_VERSIONS.database, 'INCOMPATIBLE_DATABASE')
   return openDatabase({ name: 'wealth-os-phase03', ...options, version: phase03.versions.database }, phase03.versions.database,
-    { ...ACCOUNT_STORES, ...phase03.stores })
+    { ...ACCOUNT_STORES, ...phase03.stores }, markUnverified)
+}
+
+const BARRIER = 4
+function markUnverified(tx, oldVersion) {
+  if (oldVersion === 0 || oldVersion >= BARRIER) return
+  const control = tx.objectStore('control')
+  const reading = control.get('active')
+  reading.onsuccess = () => {
+    const row = reading.result
+    if (!row) return
+    const books = tx.objectStore('books').getAll()
+    books.onsuccess = () => {
+      const marked = books.result.filter(book => (book.capabilities ?? []).includes('d77-association')).map(book => book.id).sort()
+      if (marked.length) control.put({ ...row, unverified: [...new Set([...(row.unverified ?? []), ...marked])].sort() })
+    }
+  }
 }
 
 export function openIndexedDB(options = {}) {
@@ -40,19 +62,20 @@ function openDatabase({
   factory = globalThis.indexedDB, range = globalThis.IDBKeyRange,
   name = 'wealth-os-phase01', version = VERSIONS.database, storage = globalThis.navigator?.storage,
   onBlocked = () => {}, onVersionChange = () => {}
-} = {}, supportedVersion, extraStores) {
+} = {}, supportedVersion, extraStores, migrate = null) {
   requireThat(factory && range, 'INDEXEDDB_UNAVAILABLE')
   // Only versions known to this adapter are writable. Upgrade tests seed a separate older DB.
   requireThat(version === supportedVersion, 'INCOMPATIBLE_DATABASE')
   const opening = factory.open(name, version)
   opening.onblocked = () => onBlocked({ name, version })
-  opening.onupgradeneeded = () => {
+  opening.onupgradeneeded = event => {
     const db = opening.result
     for (const [store, { key, indexes = [] }] of Object.entries({ ...STORES, ...extraStores })) {
       if (db.objectStoreNames.contains(store)) continue
       const objectStore = db.createObjectStore(store, { keyPath: key })
       for (const [index, path, unique] of indexes) objectStore.createIndex(index, path, { unique })
     }
+    if (migrate) migrate(opening.transaction, event.oldVersion)
   }
   return requestResult(opening).then(db => {
     let closed = false

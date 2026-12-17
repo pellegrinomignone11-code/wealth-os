@@ -51,6 +51,8 @@ async function radar(h, days = 30) {
 }
 const dues = async (h, key, days) => (await radar(h, days)).filter(i => i.recurrenceId === key && i.date <= h.time.today).map(i => [i.due, i.status, i.amount])
 const claim = async (h, key) => { const id = await bookOf(h); return (await h.port.transaction(['claims'], 'readonly', tx => tx.get('claims', [id, 'occurrence', key])))?.value }
+// D87: a raw dispatch as the app sends it — with the scope (book, generation) of the context it is sent with.
+const sendScoped = async (engine, cmd) => { const c = await engine.context(); return engine.dispatch({ ...cmd, scope: { activeBookId: c.activeBookId, generation: c.generation } }, c) }
 const rejectsUnchanged = async (h, attempt, code) => {
   const before = await h.e.exportBackup()
   await assert.rejects(attempt(), { code })
@@ -199,9 +201,11 @@ test('SH-10b · §3 modifica concorrente della ricorrenza (versione) richiede un
 test('SH-10c · §3 senza condizioni nessuna decisione live; senza contratto nessuna ricorrenza live', async () => {
   const h = await book(); await plan(h, 'r', '2000', '2026-06-25')
   h.time.today = '2026-06-26'
-  await rejectsUnchanged(h, () => send(h.raw, command('raw', 'plan.occurrence', { contract: 'd77', recurrenceId: 'r', due: '2026-06-25', decision: 'confirm', movement: movement('2026-06-26', '2000') })), 'OCCURRENCE_CONFIRMATION_REQUIRED')
-  await rejectsUnchanged(h, () => send(h.raw, command('raw-rec', 'meta.put', { kind: 'recurrence', key: 'z', expectedVersion: 0, value: value('z', '100', '2026-06-25') })), 'RECURRENCE_CONTRACT_REQUIRED')
-  await rejectsUnchanged(h, () => send(h.raw, command('raw-rec2', 'meta.put', { kind: 'recurrence', key: 'z', expectedVersion: 0, contract: 'other', value: value('z', '100', '2026-06-25') })), 'META_INVALID')
+  // FC-03 (D87): first of all, a live confirmed operation without the scope it was confirmed on is refused.
+  await rejectsUnchanged(h, () => send(h.raw, command('raw', 'plan.occurrence', { contract: 'd77', recurrenceId: 'r', due: '2026-06-25', decision: 'confirm', movement: movement('2026-06-26', '2000') })), 'CONFIRMATION_SCOPE_REQUIRED')
+  await rejectsUnchanged(h, () => sendScoped(h.raw, command('raw', 'plan.occurrence', { contract: 'd77', recurrenceId: 'r', due: '2026-06-25', decision: 'confirm', movement: movement('2026-06-26', '2000') })), 'OCCURRENCE_CONFIRMATION_REQUIRED')
+  await rejectsUnchanged(h, () => sendScoped(h.raw, command('raw-rec', 'meta.put', { kind: 'recurrence', key: 'z', expectedVersion: 0, value: value('z', '100', '2026-06-25') })), 'RECURRENCE_CONTRACT_REQUIRED')
+  await rejectsUnchanged(h, () => sendScoped(h.raw, command('raw-rec2', 'meta.put', { kind: 'recurrence', key: 'z', expectedVersion: 0, contract: 'other', value: value('z', '100', '2026-06-25') })), 'META_INVALID')
 })
 test('SH-11 · §3 riga C3 con condizioni superate: intero lotto rifiutato, nulla scritto', async () => {
   const h = await book(); await plan(h, 'isp', '2500', '2026-06-25')
@@ -221,13 +225,13 @@ test('SH-12 · §3 idempotenza e ricevuta: stesso comando → stesso risultato; 
   h.time.today = '2026-06-26'
   const shown = await conditionsFor(h.port, await bookOf(h), 'mob', '2026-06-25')
   const cmd = command('m1', 'plan.occurrence', { contract: 'd77', recurrenceId: 'mob', due: '2026-06-25', decision: 'confirm', confirmed: shown, movement: movement('2026-06-25', '1000') })
-  const first = await send(h.raw, cmd)
+  const first = await sendScoped(h.raw, cmd)
   const raw = await h.e.exportBackup()
-  const again = await send(h.raw, cmd)
+  const again = await sendScoped(h.raw, cmd)
   assert.deepEqual([again.id, again.eventIds, again.retry], [first.id, first.eventIds, true])
   assert.equal(await h.e.exportBackup(), raw)
   assert.deepEqual((await h.raw.receipt(cmd, await h.raw.context())).eventIds, first.eventIds)
-  await assert.rejects(send(h.raw, { ...cmd, confirmed: { ...shown, covered: '1' } }), { code: 'COMMAND_PAYLOAD_MISMATCH' })
+  await assert.rejects(sendScoped(h.raw, { ...cmd, confirmed: { ...shown, covered: '1' } }), { code: 'COMMAND_PAYLOAD_MISMATCH' })
 })
 
 // ---------- §5 financial dates ----------
@@ -270,7 +274,9 @@ for (const name of ['prev-27be097-out-of-order.json', 'prev-85927fd-reversed-par
       .map(async s => [s, await h.port.transaction([s], 'readonly', tx => tx.list(s, []))])))
     const guarded = await guardBook(h.raw, h.port)
     assert.equal(guarded.state, 'protected')
-    assert.match(guarded.reason, /^Replay non riuscito: /)
+    // FC-06: the 27be097 book differs only in a derived payment date; the 85927fd one is economically incompatible.
+    if (name.includes('out-of-order')) assert.deepEqual([guarded.kind, guarded.reason], ['projection', 'Date ricostruite: una data di pagamento derivata differisce (scadenza 03/07: 05/07 → 09/07). Registro e importi identici.'])
+    else assert.deepEqual([guarded.kind, guarded.reason], ['economic', 'Replay non riuscito: BOOK_CONTRACT_INCOMPATIBLE'])
     assert.deepEqual(await guardBook(h.raw, h.port), guarded, 'a second guard writes nothing more')
     // Every write is refused, indirect and planned ones too.
     for (const [cmdId, action, fields] of [
@@ -329,4 +335,20 @@ test('SH-18 · backup, ripristino e replay: righe di versione, regolarizzazioni,
   const st = await t2.raw.stageRestore({ bookId: 'book-restored-2', raw: raw2, expected: pv.expected, confirmation: pv.confirmation })
   await t2.raw.activate(st.bookId, pv.expected, st.checksum)
   assert.equal((await guardBook(t2.raw, t2.port)).state, 'protected')
+})
+
+// FC UI «Pagato più del dovuto»: a due settled after a refund, then the refund is reversed. The payments now cover more
+// than the obligation: nothing is owed, the surplus is the actual one, no operation uses it.
+test('FC-OVER · rimborso, regolarizzazione e storno del rimborso: eccedenza effettiva, nulla da pagare, nessun riuso', async () => {
+  const h = await book(); await plan(h, 'ph', '3000', '2026-06-25')
+  h.time.today = '2026-06-26'; await pay(h, 'f1', 'ph', '2026-06-25', '2026-06-25', '3000')
+  h.time.today = '2026-06-28'; await refund(h, 'rf1', 'f1', '1000', '3000')
+  await pay(h, 'f3', 'ph', '2026-06-25', '2026-06-28', '1000')
+  await reverse(h, 'rrf1', 'rf1')
+  const all = await radar(h, 0)
+  const item = all.find(i => (i.recurrenceId ?? i.id) === 'ph' && i.date === '2026-06-25')
+  // To verify (the coverage differs from the obligation), nothing owed, the actual surplus (the view: «Pagato più del dovuto»).
+  assert.deepEqual([item?.status, item?.amount, item?.surplus], ['verify', 0n, 1000n])
+  await rejectsUnchanged(h, () => pay(h, 'f4', 'ph', '2026-06-25', '2026-06-28', '1000'), 'OCCURRENCE_ALREADY_DECIDED')
+  await h.e.verify()
 })

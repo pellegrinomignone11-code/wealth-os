@@ -14,13 +14,18 @@ const INCOME = new Set(['income', 'salary', 'pension'])
 const KIND_ICON = { subscription: 'subscriptions', salary: 'salary', pension: 'salary', income: 'salary', mortgage: 'bank', loan: 'bank', leasing: 'transport',
   insurance: 'shield', bill: 'doc', expense: 'calendar', other: 'calendar', card: 'accounts' }
 const STATE_LABEL = { active: 'Attivo', suspended: 'Sospeso', ended: 'Terminato' }
+// «Pagato più del dovuto»: nothing owed and the payments cover more than the obligation — the surplus is shown, no
+// operation is proposed on it.
+const OVERPAID = 'Pagato più del dovuto'
+const over = i => (i.surplus ?? 0n) > 0n && i.amount === 0n
 const signed = i => money(i.sign * i.amount, { sign: true, cls: i.sign > 0n ? 'positive' : '' })
 // Structural Hardening: a due still owed is always openable (a residue is regularized there); matured dues beyond the
 // listing limit come as one row of their plan, counted in the forecast.
+// FC-05 (D85): the aggregated row opens the list of the dues it summarizes, each one openable.
 const itemRow = i => i.aggregated ? E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: STATUS.overdue,
-  detail: `${i.aggregated.count} scadenze maturate dal ${day(i.aggregated.from)} al ${day(i.aggregated.to)}, da confermare`, trailing: signed(i), action: 'm34-open', id: 'recurrence|' + i.recurrenceId })
-  : E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: STATUS[i.status] ?? i.status,
-  detail: `${day(i.date)}${i.paidOn && i.paidOn !== i.date ? ` · pagato il ${day(i.paidOn)}` : ''}${i.status === 'partial' || i.status === 'verify' ? ` · restano ${plain(i.amount)}` : ''}${i.reason ? ' · ' + i.reason : ''}${i.estimated ? ' · importo stimato' : i.confirmed ? ' · importo confermato' : ''}`, trailing: signed(i),
+  detail: `${i.aggregated.count} scadenze maturate dal ${day(i.aggregated.from)} al ${day(i.aggregated.to)}, da confermare · apri l’elenco`, trailing: signed(i), action: 'm34-open', id: 'aggregate|' + i.recurrenceId })
+  : E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: over(i) ? OVERPAID : STATUS[i.status] ?? i.status,
+  detail: `${day(i.date)}${i.paidOn && i.paidOn !== i.date ? ` · pagato il ${day(i.paidOn)}` : ''}${over(i) ? ` · eccedenza ${plain(i.surplus)}` : i.status === 'partial' || i.status === 'verify' ? ` · restano ${plain(i.amount)}` : ''}${i.reason ? ' · ' + i.reason : ''}${i.estimated ? ' · importo stimato' : i.confirmed ? ' · importo confermato' : ''}`, trailing: signed(i),
   action: 'm34-open', id: 'occurrence|' + i.recurrenceId + '|' + i.due })
 
 // ---------- Home: one row inside the Phase 03 links (Home sections unchanged, D63) ----------
@@ -86,6 +91,19 @@ export function calendarView(st, c) {
       ['Pagato in parte', 'Pagamento parziale: il resto è ancora dovuto'], ['Da verificare', 'Importo, data o associazione da controllare'], ['Scaduto, da confermare', 'Data passata, mai considerata pagata'], ['Saltato', 'Escluso dalla previsione']]))}` })
 }
 
+// FC-05 (D85): the dues summarized by an aggregated row, oldest first, one page at a time. Every one stays a due of its
+// own (openable, payable, skippable); the total is the exact one counted in the forecast.
+export function aggregateView(a) {
+  const first = a.offset + 1, last = a.offset + a.items.length
+  const nav = [a.offset > 0 ? E.secondary('radar-agg-page', 'Scadenze precedenti', '-1') : '', last < a.total.count ? E.secondary('radar-agg-page', 'Scadenze successive', '1') : ''].join('')
+  return E.page({ cls: 'radar', title: a.label, back: 'm34-back', body: `
+    ${E.hero({ label: `${a.total.count} scadenze maturate da confermare`, value: money(a.total.amount), context: `dal ${day(a.total.from)} al ${day(a.total.to)}` })}
+    ${E.note(a.retired ? 'Piano eliminato: queste scadenze sono maturate prima dell’eliminazione e restano dovute finché non le registri, associ o salti.'
+      : 'Le scadenze più vecchie sono riunite in una riga del calendario per leggibilità: ognuna resta una scadenza a sé, da aprire e decidere.')}
+    ${E.section(`Scadenze ${first}–${last} di ${a.total.count}`, a.items.length ? E.rows(a.items.map(itemRow)) : '<p class="caption">Nessuna scadenza in questa pagina.</p>')}
+    ${nav}` })
+}
+
 // D77: an amount different from what is due needs an explicit choice; «partial» leaves the rest open.
 export const differenceChoice = (o, amount) => amount === null || amount === undefined || amount === o.item.amount ? ''
   : `<p class="label ed-gap">Importo diverso dal previsto (${plain(o.item.amount)})</p>${E.segmented('radar-difference', [['final', 'Importo reale della scadenza'], ...(amount < o.item.amount ? [['partial', 'Pagamento parziale']] : [])], id => o.difference === id, 'Differenza')}`
@@ -116,16 +134,18 @@ export function occurrenceView(o, names) {
   }
   return E.page({ cls: 'radar', title: 'Dettaglio scadenza', back: 'm34-back', body: `
     <section class="ed-hero"><p class="label">${escape(i.label)}</p>
-      <p class="ed-figure">${money(i.amount)}</p><p class="ed-context">${escape(KIND_LABEL[i.kind] ?? '')} · ${E.status(STATUS[i.status] ?? i.status)}${i.estimated ? ' · importo stimato' : ''}</p></section>
+      <p class="ed-figure">${money(i.amount)}</p><p class="ed-context">${escape(KIND_LABEL[i.kind] ?? '')} · ${E.status(over(i) ? OVERPAID : STATUS[i.status] ?? i.status)}${i.estimated ? ' · importo stimato' : ''}</p></section>
     <div class="ed-rows">${E.kv('Scadenza prevista', escape(day(i.date)), 'calendar')}${i.date !== i.due ? E.kv('Scadenza originale', escape(day(i.due)), 'clock') : ''}
       ${i.paidOn ? E.kv('Pagato il (data del movimento)', escape(day(i.paidOn)), 'check') : ''}${i.status === 'partial' || i.status === 'verify' || i.difference && i.difference !== 'none' ? E.kv('Importo previsto / coperto', `${plain(i.expected)} / ${plain(i.paid)}`, 'coins') : ''}
       ${E.kv('Ricorrenza', escape(FREQ_LABEL[r.schedule.frequency]), 'repeat')}${E.kv('Categoria', escape(r.categoryId ? names.category(r.categoryId) : '—'), 'layers')}
-      ${E.kv('Conto / Carta', escape(names.method(r)), 'accounts')}</div>
+      ${E.kv('Conto / Carta', escape(names.method(i.accountId || i.cardId ? i : r)), 'accounts')}</div>
     ${i.payments.length > 1 ? `<div class="ed-rows">${i.payments.map((p, n) => E.kv(`Pagamento ${n + 1} (ordine di registrazione)`, escape(`${p.date ? day(p.date) : '—'} · ${plain(p.worth)}`), 'coins')).join('')}</div>` : ''}
-    ${i.reason ? E.note(`Da verificare: ${i.reason}. Conta solo ciò che i pagamenti coprono oggi; restano ${plain(i.amount)} da regolarizzare.`, 'alert') : ''}
+    ${r.retired ? E.note('Piano eliminato: questa scadenza è maturata prima dell’eliminazione e resta dovuta finché non la registri, associ o salti.', 'info') : ''}
+    ${over(i) ? E.note(`Pagato più del dovuto: i pagamenti coprono ${plain(i.paid)} su ${plain(i.expected)} previsti, ${plain(i.surplus)} in più. Nulla resta da pagare; l’eccedenza non viene usata per altre scadenze.`, 'info')
+      : i.reason ? E.note(`Da verificare: ${i.reason}. Conta solo ciò che i pagamenti coprono oggi; restano ${plain(i.amount)} da regolarizzare.`, 'alert') : ''}
     ${i.status === 'partial' ? E.note(`Pagamento parziale: restano ${plain(i.amount)} da pagare. Registra o associa il resto.`, 'alert') : ''}
     ${o.notice ? E.note(o.notice, 'alert') : ''}
-    ${done ? E.note(`${STATUS[i.status]}: questa scadenza non può essere decisa due volte.`, 'check') : actions}` })
+    ${done ? E.note(`${STATUS[i.status]}: questa scadenza non può essere decisa due volte.`, 'check') : over(i) ? '' : actions}` })
 }
 
 // ---------- Subscriptions and recurrences ----------

@@ -3,14 +3,16 @@
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
-import { classifyFile, conditionsOfDue, decide, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
+import { aggregatedDues, classifyFile, conditionsOfDue, decide, dueItem, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
   saveProfile, saveRecurrence, suggestions as findSuggestions, paymentHistory, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
 import * as V from './view.js'
 import { EDITORIAL_CSS } from '../p03/editorial.js'
 import { occurrences } from '../../../engine/phase03/radar.js'
 
 let hooks
-export const m34 = { days: 30, suggestions: null, notice: null, stack: [], imp: null, last: null }
+export const m34 = { days: 30, suggestions: null, suggestionsScope: null, notice: null, stack: [], imp: null, last: null }
+// D87: the scope of the Radar state on screen (book and generation it was read from), for a page opened on it.
+const shown = () => m34.last?.plans.scope ?? data.shownScope()
 const id = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 const iso = date => date.split('-').reverse().join('/')
 const amountText = m => `${m / 100n},${String(m % 100n).padStart(2, '0')}`
@@ -23,14 +25,16 @@ const MESSAGES = { OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza è già stata de
   IMPORT_DUPLICATE_SOURCE: 'Alcune righe risultano già importate: rianalizza il file.', IMPORT_TOO_LARGE: `Al massimo ${IMPORT_LIMIT} righe per importazione: dividi il file.`,
   IMPORT_REVIEW_PENDING: 'Decidi prima le righe «Da verificare».', IMPORT_UNDO_BLOCKED: 'Annullamento non possibile: periodo chiuso o movimenti già riconciliati.',
   ORIGINAL_HAS_REFUNDS: 'Annullamento non possibile: un movimento importato ha rimborsi collegati.', IMPORT_LINK_INVALID: 'Un movimento da associare non è più disponibile: rianalizza il file.',
-  IMPORT_TARGET_MISMATCH: 'Una riga non appartiene al conto scelto.', IMPORT_TRANSFER_MIRROR_INVALID: 'Il movimento corrispondente del giroconto è cambiato o non è più sostituibile: rianalizza il file.', BOOK_CHANGED: 'Il libro attivo è cambiato: nulla è stato registrato.', SENSITIVE_TEXT: 'Il testo sembra contenere dati sensibili.',
+  IMPORT_TARGET_MISMATCH: 'Una riga non appartiene al conto scelto.', IMPORT_TRANSFER_MIRROR_INVALID: 'Il movimento corrispondente del giroconto è cambiato o non è più sostituibile: rianalizza il file.', BOOK_CHANGED: 'Il libro attivo è cambiato dopo l’apertura: nulla è stato registrato. Controlla i dati aggiornati e conferma di nuovo.', SENSITIVE_TEXT: 'Il testo sembra contenere dati sensibili.',
   STALE_CONTEXT: 'Il libro è cambiato nel frattempo: riprova.',
+  SCOPE_REQUIRED: 'Riapri l’operazione e conferma di nuovo: nulla è stato registrato.',
   OCCURRENCE_CONDITIONS_CHANGED: 'La scadenza è cambiata nel frattempo (pagamenti, storni, rimborsi o ricorrenza): controlla i nuovi valori e conferma di nuovo.',
   OCCURRENCE_NOTHING_TO_SETTLE: 'Non c’è un residuo da chiudere: la scadenza è già saldata oppure non ha pagamenti associati.',
   OCCURRENCE_CONFIRMATION_REQUIRED: 'Conferma di nuovo la scadenza con i valori mostrati.', RECURRENCE_CONTRACT_REQUIRED: 'Salva di nuovo la ricorrenza.',
   BOOK_PROTECTED: 'Questo libro è protetto e si consulta in sola lettura: da Altro puoi creare un nuovo libro.' }
 export const say = error => MESSAGES[error?.code] ?? error?.code ?? 'Operazione non completata'
 const top = () => m34.stack.at(-1)
+const AGG_PAGE = 50
 const push = page => { m34.stack.push(page); scrollTo?.(0, 0) }
 
 export function installM34(h) {
@@ -135,6 +139,13 @@ export async function drawRadar() {
     case 'suggestion': return V.suggestionView(p.suggestion)
     case 'reminders': return V.remindersView(st)
     case 'occurrence': return V.occurrenceView(p, n)
+    case 'aggregate': {
+      // FC-05 (D85): the dues of an aggregated row, one page of 50 at a time, each one openable and decidable.
+      const total = st.summary.items.find(i => i.aggregated && i.recurrenceId === p.id)?.aggregated ?? null
+      const r = [...st.plans.recurrences, ...st.plans.retired].find(x => x.id === p.id)
+      if (!r || !total) { m34.stack.pop(); return drawRadar() }
+      return V.aggregateView({ total, label: r.label, retired: r.retired === true, offset: p.offset, size: AGG_PAGE, items: aggregatedDues(st.plans, p.id, st.today, p.offset, Math.min(AGG_PAGE, total.count - p.offset)) })
+    }
     default: return V.radarView(st)
   }
 }
@@ -165,21 +176,23 @@ function validateRecurrence(p) {
   p.valid = !p.error
 }
 const methods = () => Object.entries(data.choices().methods ?? {}).map(([key, x]) => [key, x.label ?? key])
-function openForm(r, preset = null) {
+function openForm(r, preset = null, scope = shown()) {
   const today = data.now().date
   const v = r ? structuredClone({ label: r.label, kind: r.kind, minor: r.minor, estimate: r.estimate, schedule: r.schedule, accountId: r.accountId, cardId: r.cardId,
     categoryId: r.categoryId, until: r.until, state: r.state, endedOn: r.endedOn }) : { label: '', kind: 'subscription', minor: '0', estimate: false,
     schedule: { anchor: today, frequency: 'monthly', interval: 1 }, accountId: null, cardId: null, categoryId: null, until: null, state: 'active', endedOn: null, ...preset }
   const p = { name: 'form', key: r?.id ?? null, version: r?.version ?? 0, value: v, text: amountText(BigInt(v.minor)), anchorText: iso(v.schedule.anchor),
-    untilText: v.until ? iso(v.until) : '', methods: methods(), categories: [...data.choices().expenseCategories, ...data.choices().incomeCategories], busy: false }
+    untilText: v.until ? iso(v.until) : '', methods: methods(), categories: [...data.choices().expenseCategories, ...data.choices().incomeCategories], busy: false, scope }
   validateRecurrence(p)
   push(p)
   return p
 }
 async function openOccurrence(recurrenceId, due) {
-  const st = m34.last ?? await radarState()
-  let item = st.summary.items.find(i => i.recurrenceId === recurrenceId && i.due === due)
-  if (!item) item = (await calendarState()).summary.items.find(i => i.recurrenceId === recurrenceId && i.due === due)
+  let st = m34.last ?? await radarState()
+  let item = st.summary.items.find(i => !i.aggregated && i.recurrenceId === recurrenceId && i.due === due)
+  if (!item) { st = await calendarState(); item = st.summary.items.find(i => !i.aggregated && i.recurrenceId === recurrenceId && i.due === due) }
+  // FC-05 (D85): a due summarized by an aggregated row is opened on its own, with the same rules.
+  if (!item) item = dueItem(st.plans, recurrenceId, due, st.today)
   if (!item) return
   const r = [...st.plans.recurrences, ...st.plans.retired].find(x => x.id === recurrenceId)
   const today = data.now().date
@@ -205,7 +218,9 @@ async function openOccurrence(recurrenceId, due) {
     // D68: the conditions shown here bind every decision taken on this sheet. A due still owed (a partial, a reversal,
     // a refund) is regularized here; one whose payments still cover something can also be closed at that amount.
     confirmed: conditionsOfDue(st.plans, item), canSettle: item.paid > 0n && ['partial', 'verify'].includes(item.status),
-    commandId: id('p03-occ'), busy: false }
+    commandId: id('p03-occ'), busy: false,
+    // D87: the conditions above were read from this book and activation; every decision of the sheet is bound to it.
+    scope: st.plans.scope }
   validateOccurrence(p)
   push(p)
 }
@@ -213,6 +228,7 @@ async function openOccurrence(recurrenceId, due) {
 // D68: conditions changed under the sheet (another tab, a reversal, a refund, an edit of the plan). Nothing was written;
 // the sheet opens again on the new values and waits for a new, explicit confirmation — never an automatic resend.
 async function failed(p, e) {
+  if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(e?.code)) return bookChanged(e)
   if (e?.code !== 'OCCURRENCE_CONDITIONS_CHANGED') { p.error = say(e); return }
   m34.last = null
   m34.stack.pop()
@@ -221,6 +237,17 @@ async function failed(p, e) {
   if (q?.name === 'occurrence') q.notice = say(e)
   else m34.notice = say(e)
 }
+
+// D87: a page prepared on another book or activation is closed (nothing was written); the Radar is read again from the
+// active book and the person decides again there.
+function bookChanged(e) {
+  m34.last = null; m34.suggestions = null; m34.suggestionsScope = null
+  m34.stack = m34.stack.length ? [{ name: 'radar' }] : []
+  if (m34.imp) m34.imp = { step: 'file', imports: [], importsScope: null, filter: 'all', limit: 60, selected: new Set(), from: m34.imp.from, notice: say(e) }
+  m34.notice = say(e)
+  invalidateHistory()
+}
+const fail = (target, e) => ['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(e?.code) ? bookChanged(e) : target(say(e))
 
 export const m34Actions = {
   radar: () => { hooks.ui.tab = 'radar'; hooks.ui.sheet = null; m34.notice = null; m34.suggestions = null; m34.stack = [{ name: 'radar' }]; scrollTo?.(0, 0) },
@@ -239,31 +266,33 @@ export const m34Actions = {
   'm34-open': async (s, el) => {
     const [kind, a, b] = el.dataset.id.split('|')
     if (kind === 'occurrence') return openOccurrence(a, b)
-    if (kind === 'recurrence') return push({ name: 'recurrence', id: a })
+    if (kind === 'recurrence') return push({ name: 'recurrence', id: a, scope: shown() })
+    if (kind === 'aggregate') return push({ name: 'aggregate', id: a, offset: 0, scope: shown() })
     if (kind === 'suggestion') return push({ name: 'suggestion', suggestion: m34.suggestions[Number(a)] })
     if (kind === 'import') return push({ name: 'import-detail', key: a })
   },
   'm34-new': (s, el) => { openForm(null, { kind: el.dataset.id === 'subscription' ? 'subscription' : 'bill' }) },
-  'm34-edit': async (s, el) => { const r = (await readPlans()).recurrences.find(x => x.id === el.dataset.id); if (r) openForm(r) },
+  'm34-edit': async (s, el) => { const plans = await readPlans(); const r = plans.recurrences.find(x => x.id === el.dataset.id); if (r) openForm(r, null, plans.scope) },
   'radar-horizon': (s, el) => { m34.days = Number(el.dataset.id) },
+  'radar-agg-page': (s, el) => { const p = top(); p.offset = Math.max(0, p.offset + Number(el.dataset.id) * AGG_PAGE); scrollTo?.(0, 0) },
   'radar-month': (s, el) => { const p = top(); const [y, mo] = p.month.split('-').map(Number); const t = y * 12 + mo - 1 + Number(el.dataset.id); p.month = `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; p.chosen = null },
   'radar-day': (s, el) => { const p = top(); p.chosen = p.chosen === el.dataset.id ? null : el.dataset.id },
   'radar-subtab': (s, el) => { top().tab = el.dataset.id },
-  'radar-analyze': async () => { m34.suggestions = await findSuggestions(await readPlans()) },
+  'radar-analyze': async () => { const plans = await readPlans(); m34.suggestions = await findSuggestions(plans); m34.suggestionsScope = plans.scope },
   'radar-accept': () => {
     const x = top().suggestion
     // The first due date is the next one after the last observed movement: the observed ones are history, not dues.
     const p = openForm(null, { label: x.label, kind: x.kind, minor: String(x.minor), estimate: x.estimate, schedule: { ...x.schedule, anchor: x.next ?? x.schedule.anchor },
-      categoryId: x.categoryId, ...(x.cardId ? { cardId: x.cardId } : { accountId: x.accountId }) })
+      categoryId: x.categoryId, ...(x.cardId ? { cardId: x.cardId } : { accountId: x.accountId }) }, m34.suggestionsScope)
     p.suggestion = x.key
     p.replace = true
   },
   'radar-dismiss': async () => {
     const x = top().suggestion
-    try { await dismiss(x.key, x.label, await data.currentScope()); m34.suggestions = m34.suggestions.filter(y => y !== x); m34.stack.pop() } catch (e) { m34.notice = say(e) }
+    try { await dismiss(x.key, x.label, m34.suggestionsScope); m34.suggestions = m34.suggestions.filter(y => y !== x); m34.stack.pop() } catch (e) { fail(t => { m34.notice = t }, e) }
   },
   'radar-dismiss-all': async () => {
-    try { for (const x of m34.suggestions ?? []) await dismiss(x.key, x.label, await data.currentScope()); m34.suggestions = [] } catch (e) { m34.notice = say(e) }
+    try { for (const x of m34.suggestions ?? []) await dismiss(x.key, x.label, m34.suggestionsScope); m34.suggestions = [] } catch (e) { fail(t => { m34.notice = t }, e) }
   },
   'radar-pick': (s, el) => {
     const p = top(), v = p.value, k = el.dataset.key, idv = el.dataset.id
@@ -279,21 +308,25 @@ export const m34Actions = {
     validateRecurrence(p); if (!p.valid || p.busy) return
     p.busy = true
     try {
-      await saveRecurrence(p.key ?? id('rec').slice(0, 40), p.version, p.value, await data.currentScope())
+      await saveRecurrence(p.key ?? id('rec').slice(0, 40), p.version, p.value, p.scope)
       m34.notice = null
       if (m34.suggestions && p.suggestion) m34.suggestions = m34.suggestions.filter(x => x.key !== p.suggestion)
       m34.stack.pop()
       if (p.replace && top()?.name === 'suggestion') m34.stack.pop()
-    } catch (e) { p.error = say(e) } finally { p.busy = false }
+    } catch (e) { fail(t => { p.error = t }, e) } finally { p.busy = false }
   },
   'radar-state': async (s, el) => {
     const p = top()
-    const r = (await readPlans()).recurrences.find(x => x.id === p.id)
-    const { id: _, version, ...value } = r
     try {
-      await saveRecurrence(r.id, version, { ...value, state: el.dataset.id, endedOn: el.dataset.id === 'ended' ? data.now().date : null }, await data.currentScope())
+      // D87: the plan is changed only in the book its page was opened on (its version is read there, or BOOK_CHANGED).
+      const plans = await readPlans()
+      if (!data.sameScope(plans.scope, p.scope)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+      const r = plans.recurrences.find(x => x.id === p.id)
+      if (!r) throw Object.assign(new Error('Ricorrenza non trovata'), { code: 'PLAN_NOT_FOUND' })
+      const { id: _, version, ...value } = r
+      await saveRecurrence(r.id, version, { ...value, state: el.dataset.id, endedOn: el.dataset.id === 'ended' ? data.now().date : null }, p.scope)
       p.error = null
-    } catch (e) { p.error = say(e) }
+    } catch (e) { fail(t => { p.error = t }, e) }
   },
   'radar-mode': (s, el) => { const p = top(); p.mode = el.dataset.id; p.error = null; p.difference = null }, // a choice belongs to one mode and amount
   'radar-happened': () => { const p = top(); p.happened = !p.happened; validateOccurrence(p) },
@@ -309,7 +342,7 @@ export const m34Actions = {
       const amount = p.candidates.find(c => c.id === p.link).amount
       if (amount !== p.item.amount && !p.difference) { p.error = 'Importo diverso dal previsto: scegli se è l’importo reale della scadenza o un pagamento parziale.'; return }
       const difference = differenceOf(p, amount)
-      await decide(p.commandId, { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'link', eventId: p.link, ...(difference ? { difference } : {}), confirmed: p.confirmed }, await data.currentScope())
+      await decide(p.commandId, { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'link', eventId: p.link, ...(difference ? { difference } : {}), confirmed: p.confirmed }, p.scope)
       invalidateHistory(); m34.stack.pop()
     } catch (e) { await failed(p, e) } finally { p.busy = false }
   },
@@ -322,31 +355,32 @@ export const m34Actions = {
       const pay = r.cardId ? { cardId: r.cardId } : { accountId: r.accountId }
       const movement = { type: i.sign > 0n ? 'income' : 'expense', date: p.date, minor: String(p.minor), ...pay, categoryId: r.categoryId, reason: r.label }
       const difference = differenceOf(p, p.minor)
-      await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement, ...(difference ? { difference } : {}), confirmed: p.confirmed }, await data.currentScope())
+      await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement, ...(difference ? { difference } : {}), confirmed: p.confirmed }, p.scope)
       invalidateHistory(); m34.stack.pop()
     } catch (e) { await failed(p, e) } finally { p.busy = false }
   },
   'radar-skip': async () => {
     const p = top()
-    try { await decide(id('p03-skip'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'skip', confirmed: p.confirmed }, await data.currentScope()); m34.stack.pop() } catch (e) { await failed(p, e) }
+    try { await decide(id('p03-skip'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'skip', confirmed: p.confirmed }, p.scope); m34.stack.pop() } catch (e) { await failed(p, e) }
   },
   // Closes a due at what its payments cover now: the person's explicit choice, bound to the coverage shown.
   'radar-settle': async () => {
     const p = top()
     if (p.busy || !p.canSettle) return
     p.busy = true
-    try { await decide(id('p03-settle'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'settle', confirmed: p.confirmed }, await data.currentScope()); m34.stack.pop() }
+    try { await decide(id('p03-settle'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'settle', confirmed: p.confirmed }, p.scope); m34.stack.pop() }
     catch (e) { await failed(p, e) } finally { p.busy = false }
   },
   'radar-postpone': async () => {
     const p = top()
     const date = italianDate(p.postponeText)
     if (!date || date < data.now().date) { p.error = 'Scrivi una data di rinvio da oggi in poi (gg/mm/aaaa).'; return }
-    try { await decide(id('p03-postpone'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'postpone', date, confirmed: p.confirmed }, await data.currentScope()); m34.stack.pop() } catch (e) { await failed(p, e) }
+    try { await decide(id('p03-postpone'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'postpone', date, confirmed: p.confirmed }, p.scope); m34.stack.pop() } catch (e) { await failed(p, e) }
   },
 
   // ---------- Import ----------
-  import: async () => { hooks.ui.tab = 'import'; hooks.ui.sheet = null; m34.stack = []; m34.imp = { step: 'file', imports: (await readPlans()).imports, filter: 'all', limit: 60, selected: new Set(), from: hooks.ui.tab }; scrollTo?.(0, 0) },
+  import: async () => { hooks.ui.tab = 'import'; hooks.ui.sheet = null; m34.stack = []; const plans = await readPlans()
+    m34.imp = { step: 'file', imports: plans.imports, importsScope: plans.scope, filter: 'all', limit: 60, selected: new Set(), from: hooks.ui.tab }; scrollTo?.(0, 0) },
   'import-back': () => {
     const st = m34.imp
     if (m34.stack.length) { m34.stack.pop(); return }
@@ -365,6 +399,7 @@ export const m34Actions = {
     try {
       const target = await targetOf(st.targetId)
       const plans = await readPlans()
+      st.scope = plans.scope // D87: the preview, its rows and their conditions belong to this book and activation
       // Every matured due still owed (whatever its age) and the dues of the next month: one read, one item per due.
       const planned = distinctDues(radarSummary(plans, null, null, data.now().date, 31).items.filter(i => !i.aggregated && !i.confirmed))
       st.plans = plans
@@ -425,21 +460,22 @@ export const m34Actions = {
     if (missing.length) { st.error = `${missing.length} righe senza categoria: sceglila (anche per più righe insieme).`; return }
     st.busy = true
     try {
-      const scope = await data.currentScope()
+      const scope = st.scope
       const command = importCommand(st.commandId.slice(0, 60), st.file, st.target, st.rows, { label: st.label || 'Importazione', profileId: null })
       const result = await runImport(command, scope)
       await learn(st.rows, scope).catch(() => {})
       await saveProfile(st.file, st.label || 'Profilo', scope).catch(() => {})
       invalidateHistory()
       Object.assign(st, { step: 'result', result: { created: result.created, linked: result.linked } })
-    } catch (e) { st.error = say(e) } finally { st.busy = false }
+    } catch (e) { fail(t => { st.error = t }, e) } finally { st.busy = false }
   },
   'import-undo': async (s, el) => {
     const st = m34.imp
     try {
-      await undoImport(el.dataset.id, 'Importazione annullata', await data.currentScope()); invalidateHistory()
-      st.imports = (await readPlans()).imports; st.notice = 'Importazione annullata: i movimenti creati sono stati stornati.'
-    } catch (e) { st.notice = say(e) }
+      await undoImport(el.dataset.id, 'Importazione annullata', st.importsScope); invalidateHistory()
+      const plans = await readPlans()
+      st.imports = plans.imports; st.importsScope = plans.scope; st.notice = 'Importazione annullata: i movimenti creati sono stati stornati.'
+    } catch (e) { fail(t => { st.notice = t }, e) }
   }
 }
 function mapReady() {

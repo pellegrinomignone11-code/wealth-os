@@ -73,13 +73,14 @@ export function associationState(recurrence, claim, facts) {
 // Calendar for [today, today + days]: every matured due still owed (whatever its age and whatever the recurrence's state
 // now) and the planned dues of the window, kept apart by `phase`. Undecided matured dues beyond MATURED_LIMIT come as
 // one aggregated row so that the forecast still counts them. options: { versions: id → version rows, changedOn: id →
-// date of the plan's last change } (dues.js). A recurrence with `retired: true` keeps only its dues decided and open.
+// date of the plan's last change } (dues.js). A recurrence with `retired: true` (deleted on `retiredOn`) keeps its dues
+// matured up to that day and still owed, decided or not (FC-01, D86); nothing after it.
 export function calendar(recurrences, today, days, decisions = {}, options = {}) {
   const to = addDays(today, days)
   const items = []
   for (const r of recurrences) {
     const versions = versionsOf(r, options.versions?.[r.id] ?? [], options.changedOn?.[r.id] ?? null)
-    const book = dueBook(r, { decisions: decisions[r.id] ?? {}, today, to, versions, retired: r.retired === true })
+    const book = dueBook(r, { decisions: decisions[r.id] ?? {}, today, to, versions, retired: r.retired === true, retiredOn: r.retiredOn ?? null })
     items.push(...book.matured, ...book.planned)
     if (book.aggregated) items.push({ recurrenceId: r.id, due: 'aggregated', date: today, phase: 'matured', status: 'overdue', aggregated: book.aggregated,
       confirmed: false, settled: false, estimated: r.estimate === true, amount: book.aggregated.amount, expected: book.aggregated.amount, paid: 0n,

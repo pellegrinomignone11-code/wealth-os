@@ -67,19 +67,21 @@ test('M1: rimborsi totali, parziali e multipli entro il residuo; il rimborso non
   let h = await readHistory()
   const original = h.movements.find(m => m.kind === 'cardPurchase' && m.spent >= 3000n && m.canRefund)
   const incomeBefore = monthSummary(h.movements, data.now().date.slice(0, 7), h.ledger).income
-  await refundMovement(original, { minor: 1000n, reason: 'Reso parziale' }, 'p03-refund-1')
+  // D87: the scope is the one of the read the person saw (as the UI does).
+  await refundMovement(original, { minor: 1000n, reason: 'Reso parziale' }, 'p03-refund-1', h.scope)
   // D68: the snapshot confirmed before the first refund no longer holds: refused, nothing written, same command id reusable.
-  await assert.rejects(refundMovement(original, { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2'), { code: 'CONDITIONS_CHANGED' })
+  await assert.rejects(refundMovement(original, { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2', h.scope), { code: 'CONDITIONS_CHANGED' })
   assert.equal((await readHistory()).byId.get(original.id).refunded, 1000n)
-  await refundMovement((await readHistory()).byId.get(original.id), { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2')
+  h = await readHistory()
+  await refundMovement(h.byId.get(original.id), { minor: 500n, reason: 'Secondo reso' }, 'p03-refund-2', h.scope)
   h = await readHistory()
   let row = h.byId.get(original.id)
   assert.equal(row.status, 'partial'); assert.equal(row.refunded, 1500n); assert.equal(row.refundable, original.spent - 1500n)
   assert.deepEqual(row.refunds.sort(), ['p03-refund-1', 'p03-refund-2'])
   assert.equal(monthSummary(h.movements, data.now().date.slice(0, 7), h.ledger).income, incomeBefore, 'a refund is not income')
   // Over the residue: refused by the engine, nothing written.
-  await assert.rejects(refundMovement(row, { minor: row.refundable + 1n, reason: 'Troppo' }, 'p03-refund-x'), { code: 'REFUND_EXCEEDS_ORIGINAL' })
-  await refundMovement(row, { minor: row.refundable, reason: 'Saldo del reso' }, 'p03-refund-3')
+  await assert.rejects(refundMovement(row, { minor: row.refundable + 1n, reason: 'Troppo' }, 'p03-refund-x', h.scope), { code: 'REFUND_EXCEEDS_ORIGINAL' })
+  await refundMovement(row, { minor: row.refundable, reason: 'Saldo del reso' }, 'p03-refund-3', h.scope)
   row = (await readHistory()).byId.get(original.id)
   assert.equal(row.status, 'refunded'); assert.equal(row.refundable, 0n); assert.equal(row.canReverse, false, 'a refunded movement is not reversed')
 })
@@ -88,13 +90,15 @@ test('M1: annullamento tracciato, nessuna cancellazione della storia', async () 
   let h = await readHistory()
   const original = h.movements.find(m => m.kind === 'expense' && m.canReverse)
   const before = h.movements.length
-  await reverseMovement(original, 'Registrata per errore', 'p03-reverse-1')
+  await reverseMovement(original, 'Registrata per errore', 'p03-reverse-1', h.scope)
   h = await readHistory()
   assert.equal(h.movements.length, before + 1, 'the original stays; the reversal is added')
   const row = h.byId.get(original.id), reversal = h.byId.get('p03-reverse-1')
   assert.equal(row.status, 'reversed'); assert.equal(row.reversedBy, 'p03-reverse-1'); assert.equal(row.refundable, 0n)
   assert.equal(reversal.originalId, original.id); assert.equal(reversal.effect, -original.effect)
-  await assert.rejects(reverseMovement(row, 'Di nuovo', 'p03-reverse-2'), { code: 'ALREADY_REVERSED' })
+  await assert.rejects(reverseMovement(row, 'Di nuovo', 'p03-reverse-2', h.scope), { code: 'ALREADY_REVERSED' })
+  // D87: without the scope of a read, nothing is sent.
+  await assert.rejects(reverseMovement(row, 'Di nuovo', 'p03-reverse-3'), { code: 'SCOPE_REQUIRED' })
 })
 
 test('M1: CSV dei movimenti con formule neutralizzate', async () => {

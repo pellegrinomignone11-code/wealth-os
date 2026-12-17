@@ -118,6 +118,8 @@ export const choices = () => store.choices
 async function rebuildIndex() {
   const rows = await store.port.transaction(['control', 'audit'], 'readonly', async tx => {
     const control = await tx.get('control', 'active')
+    // D87: the book and generation the index, the choices and the screens built on them were read from.
+    store.scope = control?.activeBookId ? { activeBookId: control.activeBookId, generation: control.generation } : null
     return control?.activeBookId ? tx.list('audit', [control.activeBookId]) : []
   })
   await rebuildChoices(rows.filter(r => r.command.action === 'account').map(r => r.command.account.id))
@@ -245,17 +247,36 @@ export async function leaveProtectedBook(progress) {
 export const scopeOf = context => ({ activeBookId: context.activeBookId, generation: context.generation })
 export const sameScope = (a, b) => Boolean(a && b) && a.activeBookId === b.activeBookId && a.generation === b.generation
 export const currentScope = async () => scopeOf(await store.engine.context())
+// D87: the scope of what the screens show (the last index rebuild): a sheet opened on it is bound to it, never to the
+// book active at the moment of the tap.
+export const shownScope = () => store.scope ?? null
+// D87: a read bound to one scope. The scope is read before and after; a read that crossed a change of book or generation
+// is repeated, so the data returned and the scope returned always belong to the same activation of the same book.
+export async function scopedRead(read) {
+  for (let attempt = 0; ; attempt++) {
+    const scope = await currentScope()
+    const value = await read(scope)
+    if (sameScope(scope, await currentScope())) return { value, scope }
+    if (attempt === 2) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+  }
+}
 // `confirmed` (D68) checks, on the state of `context`, that the economic conditions the person confirmed still hold; it
 // throws (CONDITIONS_CHANGED) otherwise. The engine accepts the write only at that same revision, so a commit landing in
 // between fails with STALE_CONTEXT and the check runs again: a retry resends the same command, never a different meaning.
-export async function commit(command, scope = null, confirmed = null) {
+export async function commit(command, scope, confirmed = null) {
+  // D87: every operation is written only with the scope (book, generation) the person saw when it was prepared: without
+  // one it is refused before any read, never sent to whichever book happens to be active.
+  if (!scope) throw Object.assign(new Error('Conferma non vincolata a un libro'), { code: 'SCOPE_REQUIRED' })
   for (let attempt = 0; ; attempt++) {
     const context = await store.engine.context()
     if (scope && !sameScope(scope, context)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
     // Gate M1: a command already written (outcome lost, then resent) returns its receipt, with no second write and no
     // re-check of conditions it has itself changed. The engine compares book, generation and canonical payload.
+    // D87: the scope travels with the command; the engine checks it against the active book and generation inside the
+    // write transaction (a re-read context can never move the confirmation to another book), and never stores it.
+    const sent = { ...command, scope: { activeBookId: scope.activeBookId, generation: scope.generation } }
     if (confirmed) {
-      const receipt = await store.engine.receipt(command, context).catch(error => {
+      const receipt = await store.engine.receipt(sent, context).catch(error => {
         if (error.code === 'STALE_CONTEXT') return undefined // another book/generation now: the scope check above decides
         throw error
       })
@@ -263,7 +284,7 @@ export async function commit(command, scope = null, confirmed = null) {
       if (receipt) return receipt
       await confirmed(context)
     }
-    try { return await store.engine.dispatch(command, context) }
+    try { return await store.engine.dispatch(sent, context) }
     catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }
   }
 }
@@ -356,7 +377,7 @@ export function quickContext(kind = 'expense') {
 export const duplicateOf = (draft, kind = 'expense') => duplicateRisk(live(kind), draft, now())
 // One command id per sheet: a second tap returns the stored result instead of a second movement.
 // Returned only after the IndexedDB transaction completed: a storage error never shows "Registrata".
-export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt, scope = null }) {
+export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt, scope = shownScope() }) {
   const target = store.choices.methods[method]
   if (!target) throw Object.assign(new Error('Metodo non disponibile'), { code: 'METHOD_NOT_AVAILABLE' })
   const result = await commit({ id, action: 'money.record', movement: { type: kind, date, categoryId, minor, reason: merchant,
@@ -366,8 +387,8 @@ export async function recordMovement({ kind = 'expense', id, merchant, minor, ca
   const item = store.index.find(i => i.id === id)
   return { item, ms: store.timings.at(-1) }
 }
-export async function undoExpense(item) {
-  await commit({ id: 'undo-' + item.id, action: 'money.reverse', originalId: item.id, date: item.date, reason: 'Annullata subito dopo l’inserimento' })
+export async function undoExpense(item, scope = shownScope()) {
+  await commit({ id: 'undo-' + item.id, action: 'money.reverse', originalId: item.id, date: item.date, reason: 'Annullata subito dopo l’inserimento' }, scope)
   store.timings.pop()
   return settled()
 }
@@ -379,16 +400,22 @@ export async function holdDetail(holdId) {
   return { hold: evidence.holds.find(h => h.id === holdId), paid: store.index.find(i => i.id === dup?.movementId) }
 }
 // Explicit confirmation only (D28): one command, no second expense. The visual pairing is an interface preference.
-export async function releaseHold(holdId, movementId) {
-  await commit({ id: 'release-' + holdId, action: 'hold.release', holdId })
+export async function releaseHold(holdId, movementId, scope = shownScope()) {
+  await commit({ id: 'release-' + holdId, action: 'hold.release', holdId }, scope)
   if (movementId) store.linked[movementId] = holdId
   return settled()
 }
 export async function keepHold(holdId) { if (!store.dismissed.includes(holdId)) store.dismissed.push(holdId); return settled() }
 export async function differenceRow(id) { return (await store.engine.accountsView()).reconciliations.find(r => r.id === id) }
 // Smart Reconciliation (#11, D36 later): one deterministic key per difference, so a retry resumes instead of duplicating.
-export async function classifyDifference(row, choice, categoryId) {
-  await classifyUnexplained(ctx(), { key: 'classify-' + row.id, reconciliationId: row.id, choice,
+export async function classifyDifference(row, choice, categoryId, scope) {
+  // D87: the plan is bound to the context read here (engine CAS); that context must be the book the sheet was opened on.
+  const bound = { ...ctx(), engine: Object.create(store.engine, { context: { value: async () => {
+    const c = await store.engine.context()
+    if (!sameScope(scope, c)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+    return c
+  } } }) }
+  await classifyUnexplained(bound, { key: 'classify-' + row.id, reconciliationId: row.id, choice,
     ...(choice === 'opening' ? {} : { date: row.date, categoryId }) })
   return settled()
 }

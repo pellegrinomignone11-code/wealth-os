@@ -3,7 +3,7 @@
 // (book · generation · revision) and on their own parameters: a render never recomputes an unchanged analysis.
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
-import { analysisBase, categoryCatalog, createCategory, dismissInsight, invalidateAnalysis, merchantLabel, retire, saveCategory, saveMerchant,
+import { analysisBase, baseScope, categoryCatalog, createCategory, dismissInsight, invalidateAnalysis, merchantLabel, retire, saveCategory, saveMerchant,
   saveRule, saveStructure, I, normalizeMerchant } from './source.js'
 import * as V from './view.js'
 import { CATEGORY_ICONS } from '../../../engine/phase03/commands.js'
@@ -20,8 +20,13 @@ const derive = (base, name, params, f) => {
 export function invalidateM5() { invalidateAnalysis(); memo.clear() }
 const top = () => m5.stack.at(-1)
 const ctop = () => m5.cat.stack.at(-1)
-const push = p => { m5.stack.push(p); scrollTo?.(0, 0) }
-const cpush = p => { m5.cat.stack.push(p); scrollTo?.(0, 0) }
+// D87: every page is bound (`bound`) to the book and activation of the data it was opened on; its writes go only there.
+const push = p => { p.bound ??= baseScope(); m5.stack.push(p); scrollTo?.(0, 0) }
+const cpush = p => { p.bound ??= m5.cat.scope ?? baseScope(); m5.cat.stack.push(p); scrollTo?.(0, 0) }
+const changed = () => Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+// A page of another book or activation closes: nothing was written, the screens are read again from the active book.
+function bookChanged(e) { m5.stack = m5.stack.slice(0, 1); m5.cat.stack = m5.cat.stack.slice(0, 1); m5.notice = say(e); m5.cat.notice = say(e); invalidateM5(); invalidateHistory() }
+const unbound = e => ['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(e?.code)
 const iso = date => date.split('-').reverse().join('/')
 
 export function installM5(h) {
@@ -197,9 +202,9 @@ export const m5Actions = {
     p.busy = true
     try {
       const { saveCoverage } = await import('../p03/coverage.js')
-      await saveCoverage(p.version, { since, until, gaps }, await data.currentScope())
+      await saveCoverage(p.version, { since, until, gaps }, p.bound)
       invalidateM5(); m5.stack.pop(); m5.notice = 'Copertura registrata: le analisi usano solo i periodi confermati.'
-    } catch (e) { p.error = say(e) } finally { p.busy = false }
+    } catch (e) { if (unbound(e)) bookChanged(e); else p.error = say(e) } finally { p.busy = false }
   },
   'm5-more': () => { const p = top(); p.limit = (p.limit ?? 40) + 40 },
   'm5-drill': async (s, el) => {
@@ -244,14 +249,14 @@ export const m5Actions = {
     const p = top()
     if (p.busy) return
     p.busy = true
-    try { await saveStructure(p.key, await data.currentScope(), { scope: p.scope, nature: p.nature, need: p.need }, p.version); invalidateM5(); m5.stack.pop() }
-    catch (e) { p.error = say(e) } finally { p.busy = false }
+    try { await saveStructure(p.key, p.bound, { scope: p.scope, nature: p.nature, need: p.need }, p.version); invalidateM5(); m5.stack.pop() }
+    catch (e) { if (unbound(e)) bookChanged(e); else p.error = say(e) } finally { p.busy = false }
   },
   'm5-reduction': (s, el) => { top().reductionBp = Number(el.dataset.id) },
   'm5-dismiss': async () => {
     const p = top(), item = p.item
-    try { await dismissInsight(item.key, item.reason ?? item.type, await data.currentScope()); invalidateM5(); m5.stack.pop(); m5.notice = 'Segnalazione ignorata: non verrà più proposta.' }
-    catch (e) { m5.notice = say(e) }
+    try { await dismissInsight(item.key, item.reason ?? item.type, p.bound); invalidateM5(); m5.stack.pop(); m5.notice = 'Segnalazione ignorata: non verrà più proposta.' }
+    catch (e) { if (unbound(e)) bookChanged(e); else m5.notice = say(e) }
   },
 
   // ---------- Catalog ----------
@@ -267,8 +272,8 @@ export const m5Actions = {
   'cat-class': (s, el) => { m5.cat.cls = el.dataset.id },
   'cat-new': () => cpush({ name: 'category', key: null, version: 0, label: '', icon: 'shopping', parentId: null, cls: m5.cat.cls, archived: false, icons: CATEGORY_ICONS, order: 0 }),
   'cat-open': async (s, el) => {
-    const c = (await categoryCatalog()).find(x => x.id === el.dataset.id)
-    cpush({ name: 'category', key: c.id, version: c.version, label: c.label, icon: c.icon ?? 'shopping', parentId: c.parentId, cls: c.class, archived: c.archived, order: c.order, icons: CATEGORY_ICONS })
+    const catalog = await categoryCatalog(), c = catalog.find(x => x.id === el.dataset.id)
+    cpush({ name: 'category', key: c.id, version: c.version, label: c.label, icon: c.icon ?? 'shopping', parentId: c.parentId, cls: c.class, archived: c.archived, order: c.order, icons: CATEGORY_ICONS, bound: catalog.scope })
   },
   'cat-icon': (s, el) => { ctop().icon = el.dataset.id },
   'cat-new-class': (s, el) => { const p = ctop(); p.cls = el.dataset.id; p.parentId = null },
@@ -276,38 +281,42 @@ export const m5Actions = {
   'cat-move': async (s, el) => {
     // Order: the category swaps place with its neighbour of the same level and class (two versioned writes).
     const p = ctop()
-    const list = (await categoryCatalog()).filter(c => c.class === p.cls && (c.parentId ?? null) === (p.parentId ?? null) && !c.archived)
+    const catalog = await categoryCatalog()
+    const list = catalog.filter(c => c.class === p.cls && (c.parentId ?? null) === (p.parentId ?? null) && !c.archived)
     const i = list.findIndex(c => c.id === p.key), j = i + Number(el.dataset.id)
     if (i < 0 || j < 0 || j >= list.length) return
     try {
+      if (!data.sameScope(catalog.scope, p.bound)) throw changed()
       const value = c => ({ label: c.label, icon: c.icon ?? 'shopping', parentId: c.parentId, archived: c.archived })
       const orders = list.map((c, k) => k * 10)
       ;[orders[i], orders[j]] = [orders[j], orders[i]]
-      for (const [k, c] of list.entries()) if (c.order !== orders[k]) await saveCategory(c.id, c.version, { ...value(c), order: orders[k] }, await data.currentScope())
+      for (const [k, c] of list.entries()) if (c.order !== orders[k]) await saveCategory(c.id, c.version, { ...value(c), order: orders[k] }, p.bound)
       p.order = orders[i]; p.version = (await categoryCatalog()).find(c => c.id === p.key).version
       invalidateM5(); invalidateHistory()
-    } catch (e) { p.error = say(e) }
+    } catch (e) { if (unbound(e)) bookChanged(e); else p.error = say(e) }
   },
   'cat-save': async () => {
     const p = ctop()
     if (p.busy || !p.label.trim()) return
     p.busy = true
     try {
-      if (p.key) await saveCategory(p.key, p.version, { label: p.label.trim(), icon: p.icon, parentId: p.parentId, order: p.order, archived: p.archived }, await data.currentScope())
+      if (p.key) await saveCategory(p.key, p.version, { label: p.label.trim(), icon: p.icon, parentId: p.parentId, order: p.order, archived: p.archived }, p.bound)
       else {
-        const list = (await categoryCatalog()).filter(c => c.class === p.cls)
-        await createCategory({ label: p.label.trim(), cls: p.cls, icon: p.icon, parentId: p.parentId, order: (list.reduce((m, c) => Math.max(m, c.order), 0) + 10) % 10000 }, await data.currentScope())
+        const catalog = await categoryCatalog()
+        if (!data.sameScope(catalog.scope, p.bound)) throw changed()
+        const list = catalog.filter(c => c.class === p.cls)
+        await createCategory({ label: p.label.trim(), cls: p.cls, icon: p.icon, parentId: p.parentId, order: (list.reduce((m, c) => Math.max(m, c.order), 0) + 10) % 10000 }, p.bound)
       }
       invalidateM5(); invalidateHistory(); m5.cat.stack.pop(); m5.cat.notice = null
-    } catch (e) { p.error = CAT_MESSAGES[e.code] ?? say(e) } finally { p.busy = false }
+    } catch (e) { if (unbound(e)) bookChanged(e); else p.error = CAT_MESSAGES[e.code] ?? say(e) } finally { p.busy = false }
   },
   'cat-archive': async (s, el) => {
     const p = ctop()
     try {
-      await saveCategory(p.key, p.version, { label: p.label.trim(), icon: p.icon, parentId: p.parentId, order: p.order, archived: el.dataset.id === 'archive' }, await data.currentScope())
+      await saveCategory(p.key, p.version, { label: p.label.trim(), icon: p.icon, parentId: p.parentId, order: p.order, archived: el.dataset.id === 'archive' }, p.bound)
       invalidateM5(); invalidateHistory(); m5.cat.stack.pop()
       m5.cat.notice = el.dataset.id === 'archive' ? 'Categoria archiviata: resta nello storico, non si sceglie per nuove spese.' : 'Categoria ripristinata.'
-    } catch (e) { p.error = CAT_MESSAGES[e.code] ?? say(e) }
+    } catch (e) { if (unbound(e)) bookChanged(e); else p.error = CAT_MESSAGES[e.code] ?? say(e) }
   },
   'mer-tab': (s, el) => { m5.cat.tab = el.dataset.id },
   'mer-new': () => cpush({ name: 'merchant', key: null, version: 0, label: '', aliasText: '', categoryId: null, state: 'active', movements: [], total: 0n }),
@@ -328,11 +337,11 @@ export const m5Actions = {
     if (!aliases.length) aliases.push({ pattern: normalizeMerchant(p.label), match: 'prefix', origin: 'user' })
     p.busy = true
     try {
-      await saveMerchant(p.key ?? 'm-' + crypto.randomUUID().slice(0, 13), p.state === 'active' ? p.version : p.version, { name: p.label.trim(), aliases, categoryId: p.categoryId }, await data.currentScope())
+      await saveMerchant(p.key ?? 'm-' + crypto.randomUUID().slice(0, 13), p.state === 'active' ? p.version : p.version, { name: p.label.trim(), aliases, categoryId: p.categoryId }, p.bound)
       invalidateM5(); m5.cat.stack.pop()
-    } catch (e) { p.error = e.code === 'META_ALIAS_COLLISION' ? 'Un alias appartiene già a un altro esercente: nessuna fusione automatica, cambialo o modifica l’altro.' : say(e) } finally { p.busy = false }
+    } catch (e) { if (unbound(e)) return bookChanged(e); p.error = e.code === 'META_ALIAS_COLLISION' ? 'Un alias appartiene già a un altro esercente: nessuna fusione automatica, cambialo o modifica l’altro.' : say(e) } finally { p.busy = false }
   },
-  'mer-retire': async () => { const p = ctop(); try { await retire('merchant', p.key, p.version, await data.currentScope()); invalidateM5(); m5.cat.stack.pop() } catch (e) { p.error = say(e) } },
+  'mer-retire': async () => { const p = ctop(); try { await retire('merchant', p.key, p.version, p.bound); invalidateM5(); m5.cat.stack.pop() } catch (e) { if (unbound(e)) bookChanged(e); else p.error = say(e) } },
   'rule-new': () => cpush({ name: 'rule', key: null, version: 0, pattern: '', direction: 'out', categoryId: null, state: 'active' }),
   'rule-open': async (s, el) => {
     const base = await analysisBase()
@@ -348,11 +357,11 @@ export const m5Actions = {
     p.busy = true
     try {
       // A correction replaces the rule (new version); a retired rule is reactivated by the same write.
-      await saveRule(p.key ?? 'r-' + crypto.randomUUID().slice(0, 13), p.version, { pattern, direction: p.direction, categoryId: p.categoryId }, await data.currentScope())
+      await saveRule(p.key ?? 'r-' + crypto.randomUUID().slice(0, 13), p.version, { pattern, direction: p.direction, categoryId: p.categoryId }, p.bound)
       invalidateM5(); m5.cat.stack.pop()
-    } catch (e) { p.error = say(e) } finally { p.busy = false }
+    } catch (e) { if (unbound(e)) bookChanged(e); else p.error = say(e) } finally { p.busy = false }
   },
-  'rule-retire': async () => { const p = ctop(); try { await retire('rule', p.key, p.version, await data.currentScope()); invalidateM5(); m5.cat.stack.pop() } catch (e) { p.error = say(e) } }
+  'rule-retire': async () => { const p = ctop(); try { await retire('rule', p.key, p.version, p.bound); invalidateM5(); m5.cat.stack.pop() } catch (e) { if (unbound(e)) bookChanged(e); else p.error = say(e) } }
 }
 const CAT_MESSAGES = { CATEGORY_HIERARCHY_INVALID: 'Due livelli al massimo, stessa natura (spesa o entrata).', CATEGORY_HAS_ACTIVE_CHILDREN: 'Archivia prima le sue sottocategorie.',
   META_VERSION_CONFLICT: 'La categoria è cambiata nel frattempo: riapri e riprova.', ACCOUNT_OPENING_NOT_ALLOWED: 'Impossibile creare la categoria nel periodo chiuso.' }
@@ -363,7 +372,9 @@ export async function drawCatalog() {
   const n = names()
   const c = data.choices()
   if (p.name === 'categories' || p.name === 'category') {
-    const st = { catalog: await categoryCatalog(), cls: m5.cat.cls, notice: m5.cat.notice }
+    const catalog = await categoryCatalog()
+    m5.cat.scope = catalog.scope // D87: a page opened on this list is bound to its book
+    const st = { catalog, cls: m5.cat.cls, notice: m5.cat.notice }
     return p.name === 'category' ? V.categoryForm(p, st) : V.categoriesView(st)
   }
   const base = await analysisBase()

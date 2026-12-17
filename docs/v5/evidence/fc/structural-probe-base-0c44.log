@@ -1,0 +1,15 @@
+file://<baseline-0c44ada>/engine/domain/money.js:5
+  if (!condition) throw Object.assign(new Error(message), { code })
+                                      ^
+
+Error: RECURRENCE_CONTRACT_REQUIRED
+    at requireThat (file://<baseline-0c44ada>/engine/domain/money.js:5:39)
+    at metadata (file://<baseline-0c44ada>/engine/phase03/commands.js:112:45)
+    at planPhase03 (file://<baseline-0c44ada>/engine/phase03/commands.js:45:67)
+    at async applyCommand (file://<baseline-0c44ada>/engine/application/engine.js:125:20)
+    at async file://<baseline-0c44ada>/engine/application/engine.js:458:25
+    at async run (file://<baseline-0c44ada>/engine/persistence/memory.js:50:24) {
+  code: 'RECURRENCE_CONTRACT_REQUIRED'
+}
+
+Node.js v24.24.0

@@ -26,5 +26,7 @@ export function bound(engine, port) {
     if (!sent.has(key)) sent.set(key, await bindCommand(port, context.activeBookId, command))
     return sent.get(key)
   }
-  return { ...engine, dispatch: async (command, context, ...rest) => engine.dispatch(await bind(command, context), context, ...rest) }
+  // D87: as the app does, the command carries the scope (book, generation) of the context it is sent with.
+  const scope = context => ({ activeBookId: context.activeBookId, generation: context.generation })
+  return { ...engine, dispatch: async (command, context, ...rest) => engine.dispatch({ ...await bind(command, context), scope: scope(context) }, context, ...rest) }
 }

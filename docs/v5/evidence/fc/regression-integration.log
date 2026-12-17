@@ -1,0 +1,18 @@
+✔ BASELINE INT01: restore on another device reproduces totals, holds, contracts, reconciliations and histories (54.862507ms)
+✔ BASELINE INT02: export → restore → export is stable (no silent loss or change across generations) (25.772759ms)
+✔ BASELINE INT03: after restore, retries return the durable result and changed payloads are refused (14.749992ms)
+✔ BASELINE INT04: after restore, dependent operations are still refused (no double reversal, a released hold needs an explicit confirmation) (14.746669ms)
+✔ BASELINE INT05: restore over a populated book shows what it discards, stays CAS-protected and loses nothing on refusal (23.489936ms)
+✔ BASELINE INT06: a tampered backup is refused or exposed before anything is staged (18.453198ms)
+✔ CAND00 gate: every candidate module exists and is the pinned one (1.203082ms)
+✔ CAND01 archive restore → hold and liquidity → reconciliation retry, on the integrated modules (54.326196ms)
+✔ CAND02 Signature on the integrated modules (D35): durable commands, ledger-derived index, no confirmation on storage errors (317.060016ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 441.838695
+exit 0

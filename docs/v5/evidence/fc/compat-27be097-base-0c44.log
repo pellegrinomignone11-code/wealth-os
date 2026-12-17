@@ -1,0 +1,33 @@
+{
+  "oldDate": "2026-07-06",
+  "rebuiltDate": "2026-07-10",
+  "rebuiltReplay": "OK",
+  "unguarded": "OK",
+  "guard": {
+    "state": "protected",
+    "reason": "Replay non riuscito: REPLAY_MISMATCH",
+    "since": "2026-07-10",
+    "bookId": "legacy"
+  },
+  "guardMs": 12,
+  "oldWrite": "OK",
+  "oldAdvanced": true,
+  "guardAgain": {
+    "state": "protected",
+    "reason": "Replay non riuscito: REPLAY_MISMATCH",
+    "since": "2026-07-10",
+    "bookId": "legacy"
+  },
+  "priorRetained": true,
+  "oldReplay": "OK",
+  "verifyExisting": "BOOK_PROTECTED",
+  "queryExisting": "OK",
+  "existingUnchangedByVerification": true,
+  "previewBad": "OK",
+  "stageBad": "RESTORE_CONFIRMATION_MISMATCH",
+  "stillClean": true,
+  "restored": true,
+  "restoredReplay": "OK",
+  "writeExisting": "BOOK_PROTECTED",
+  "existingRevisionAdvanced": false
+}
