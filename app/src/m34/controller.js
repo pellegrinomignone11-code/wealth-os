@@ -3,7 +3,7 @@
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
-import { classifyFile, decide, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
+import { classifyFile, conditionsOfDue, decide, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
   saveProfile, saveRecurrence, suggestions as findSuggestions, paymentHistory, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
 import * as V from './view.js'
 import { EDITORIAL_CSS } from '../p03/editorial.js'
@@ -24,7 +24,10 @@ const MESSAGES = { OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza è già stata de
   IMPORT_REVIEW_PENDING: 'Decidi prima le righe «Da verificare».', IMPORT_UNDO_BLOCKED: 'Annullamento non possibile: periodo chiuso o movimenti già riconciliati.',
   ORIGINAL_HAS_REFUNDS: 'Annullamento non possibile: un movimento importato ha rimborsi collegati.', IMPORT_LINK_INVALID: 'Un movimento da associare non è più disponibile: rianalizza il file.',
   IMPORT_TARGET_MISMATCH: 'Una riga non appartiene al conto scelto.', IMPORT_TRANSFER_MIRROR_INVALID: 'Il movimento corrispondente del giroconto è cambiato o non è più sostituibile: rianalizza il file.', BOOK_CHANGED: 'Il libro attivo è cambiato: nulla è stato registrato.', SENSITIVE_TEXT: 'Il testo sembra contenere dati sensibili.',
-  STALE_CONTEXT: 'Il libro è cambiato nel frattempo: riprova.' }
+  STALE_CONTEXT: 'Il libro è cambiato nel frattempo: riprova.',
+  OCCURRENCE_CONDITIONS_CHANGED: 'La scadenza è cambiata nel frattempo (pagamenti, storni, rimborsi o ricorrenza): controlla i nuovi valori e conferma di nuovo.',
+  OCCURRENCE_CONFIRMATION_REQUIRED: 'Conferma di nuovo la scadenza con i valori mostrati.', RECURRENCE_CONTRACT_REQUIRED: 'Salva di nuovo la ricorrenza.',
+  BOOK_PROTECTED: 'Questo libro è protetto e si consulta in sola lettura: da Altro puoi creare un nuovo libro.' }
 export const say = error => MESSAGES[error?.code] ?? error?.code ?? 'Operazione non completata'
 const top = () => m34.stack.at(-1)
 const push = page => { m34.stack.push(page); scrollTo?.(0, 0) }
@@ -177,7 +180,7 @@ async function openOccurrence(recurrenceId, due) {
   let item = st.summary.items.find(i => i.recurrenceId === recurrenceId && i.due === due)
   if (!item) item = (await calendarState()).summary.items.find(i => i.recurrenceId === recurrenceId && i.due === due)
   if (!item) return
-  const r = st.plans.recurrences.find(x => x.id === recurrenceId)
+  const r = [...st.plans.recurrences, ...st.plans.retired].find(x => x.id === recurrenceId)
   const today = data.now().date
   // Candidates to associate: movements of the same account or card, same direction, ±7 days, amount within 20 %, not
   // already bound to another due; the closest dates first (never a 1,50 € coffee for a 39 € subscription).
@@ -198,10 +201,24 @@ async function openOccurrence(recurrenceId, due) {
   const residue = item.status === 'partial' || item.status === 'verify'
   const p = { name: 'occurrence', item, recurrence: r, today, text: amountText(item.amount), dateText: item.due <= today && !residue ? iso(item.date > today ? today : item.date) : '',
     postponeText: '', happened: false, candidates, link: null, mode: 'view', difference: null,
-    // An association to verify can be decided again only once its payment is reversed (D77); otherwise it is reported.
-    locked: item.status === 'verify' && !/stornato/.test(item.reason ?? ''), commandId: id('p03-occ'), busy: false }
+    // D68: the conditions shown here bind every decision taken on this sheet. A due still owed (a partial, a reversal,
+    // a refund) is regularized here; one whose payments still cover something can also be closed at that amount.
+    confirmed: conditionsOfDue(st.plans, item), canSettle: item.paid > 0n && ['partial', 'verify'].includes(item.status),
+    commandId: id('p03-occ'), busy: false }
   validateOccurrence(p)
   push(p)
+}
+
+// D68: conditions changed under the sheet (another tab, a reversal, a refund, an edit of the plan). Nothing was written;
+// the sheet opens again on the new values and waits for a new, explicit confirmation — never an automatic resend.
+async function failed(p, e) {
+  if (e?.code !== 'OCCURRENCE_CONDITIONS_CHANGED') { p.error = say(e); return }
+  m34.last = null
+  m34.stack.pop()
+  await openOccurrence(p.recurrence.id, p.item.due)
+  const q = top()
+  if (q?.name === 'occurrence') q.notice = say(e)
+  else m34.notice = say(e)
 }
 
 export const m34Actions = {
@@ -291,9 +308,9 @@ export const m34Actions = {
       const amount = p.candidates.find(c => c.id === p.link).amount
       if (amount !== p.item.amount && !p.difference) { p.error = 'Importo diverso dal previsto: scegli se è l’importo reale della scadenza o un pagamento parziale.'; return }
       const difference = differenceOf(p, amount)
-      await decide(p.commandId, { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'link', eventId: p.link, ...(difference ? { difference } : {}) }, await data.currentScope())
+      await decide(p.commandId, { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'link', eventId: p.link, ...(difference ? { difference } : {}), confirmed: p.confirmed }, await data.currentScope())
       invalidateHistory(); m34.stack.pop()
-    } catch (e) { p.error = say(e) } finally { p.busy = false }
+    } catch (e) { await failed(p, e) } finally { p.busy = false }
   },
   'radar-confirm': async () => {
     const p = top()
@@ -304,19 +321,27 @@ export const m34Actions = {
       const pay = r.cardId ? { cardId: r.cardId } : { accountId: r.accountId }
       const movement = { type: i.sign > 0n ? 'income' : 'expense', date: p.date, minor: String(p.minor), ...pay, categoryId: r.categoryId, reason: r.label }
       const difference = differenceOf(p, p.minor)
-      await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement, ...(difference ? { difference } : {}) }, await data.currentScope())
+      await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement, ...(difference ? { difference } : {}), confirmed: p.confirmed }, await data.currentScope())
       invalidateHistory(); m34.stack.pop()
-    } catch (e) { p.error = say(e) } finally { p.busy = false }
+    } catch (e) { await failed(p, e) } finally { p.busy = false }
   },
   'radar-skip': async () => {
     const p = top()
-    try { await decide(id('p03-skip'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'skip' }, await data.currentScope()); m34.stack.pop() } catch (e) { p.error = say(e) }
+    try { await decide(id('p03-skip'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'skip', confirmed: p.confirmed }, await data.currentScope()); m34.stack.pop() } catch (e) { await failed(p, e) }
+  },
+  // Closes a due at what its payments cover now: the person's explicit choice, bound to the coverage shown.
+  'radar-settle': async () => {
+    const p = top()
+    if (p.busy || !p.canSettle) return
+    p.busy = true
+    try { await decide(id('p03-settle'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'settle', confirmed: p.confirmed }, await data.currentScope()); m34.stack.pop() }
+    catch (e) { await failed(p, e) } finally { p.busy = false }
   },
   'radar-postpone': async () => {
     const p = top()
     const date = italianDate(p.postponeText)
     if (!date || date < data.now().date) { p.error = 'Scrivi una data di rinvio da oggi in poi (gg/mm/aaaa).'; return }
-    try { await decide(id('p03-postpone'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'postpone', date }, await data.currentScope()); m34.stack.pop() } catch (e) { p.error = say(e) }
+    try { await decide(id('p03-postpone'), { recurrenceId: p.recurrence.id, due: p.item.due, decision: 'postpone', date, confirmed: p.confirmed }, await data.currentScope()); m34.stack.pop() } catch (e) { await failed(p, e) }
   },
 
   // ---------- Import ----------
@@ -339,13 +364,16 @@ export const m34Actions = {
     try {
       const target = await targetOf(st.targetId)
       const plans = await readPlans()
-      const planned = distinctDues(radarSummary(plans, null, null, data.now().date, 31).items.concat(radarSummary(plans, null, null, data.shiftDate(data.now().date, -60), 62).items))
+      // Every matured due still owed (whatever its age) and the dues of the next month: one read, one item per due.
+      const planned = distinctDues(radarSummary(plans, null, null, data.now().date, 31).items.filter(i => !i.aggregated && !i.confirmed))
+      st.plans = plans
       const { rows } = await classifyFile(st.file, target, { planned })
       if (rows.length > IMPORT_LIMIT) { st.error = MESSAGES.IMPORT_TOO_LARGE; return }
       st.historyById = new Map((await import('../history/source.js').then(m => m.readHistory())).movements.map(m => [m.id, m]))
       for (const r of rows) if (r.status === 'manual') r.linkTo = r.candidates[0].id
       for (const r of rows) if (r.status === 'recurrence') {
-        r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due }
+        // D68: each row is bound to the conditions of its due shown in this preview.
+        r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due, confirmed: conditionsOfDue(plans, r.candidates[0]) }
         // D77: an imported amount different from the due needs the person's choice (real amount, partial, no due).
         const paid = r.minor < 0n ? -r.minor : r.minor
         if (paid !== r.candidates[0].amount) { r.expectedAmount = r.candidates[0].amount; r.decision = 'review'; r.reasons.push(`Importo diverso dal previsto (${(Number(r.candidates[0].amount) / 100).toFixed(2).replace('.', ',')} €): scegli`) }
@@ -366,7 +394,7 @@ export const m34Actions = {
     const [i, d] = el.dataset.id.split(':'); const r = m34.imp.rows[Number(i)]
     if (d.startsWith('occ-')) {
       const choice = d.slice(4)
-      if (choice === 'none') { delete r.occurrence } else { r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due, difference: choice } }
+      if (choice === 'none') { delete r.occurrence } else { r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due, difference: choice, confirmed: conditionsOfDue(m34.imp.plans, r.candidates[0]) } }
       r.occurrenceChoice = choice; r.decision = 'create'
       m34.imp.summary = preview(m34.imp.rows); m34.imp.commandId = id('p03-import'); return
     }

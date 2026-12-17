@@ -15,9 +15,13 @@ const KIND_ICON = { subscription: 'subscriptions', salary: 'salary', pension: 's
   insurance: 'shield', bill: 'doc', expense: 'calendar', other: 'calendar', card: 'accounts' }
 const STATE_LABEL = { active: 'Attivo', suspended: 'Sospeso', ended: 'Terminato' }
 const signed = i => money(i.sign * i.amount, { sign: true, cls: i.sign > 0n ? 'positive' : '' })
-const itemRow = i => E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: STATUS[i.status] ?? i.status,
-  detail: `${day(i.date)}${i.paidOn && i.paidOn !== i.date ? ` · pagato il ${day(i.paidOn)}` : ''}${i.status === 'partial' ? ` · restano ${plain(i.amount)}` : ''}${i.reason ? ' · ' + i.reason : ''}${i.estimated ? ' · importo stimato' : i.confirmed ? ' · importo confermato' : ''}`, trailing: signed(i),
-  action: i.status === 'verify' ? '' : 'm34-open', id: 'occurrence|' + i.recurrenceId + '|' + i.due })
+// Structural Hardening: a due still owed is always openable (a residue is regularized there); matured dues beyond the
+// listing limit come as one row of their plan, counted in the forecast.
+const itemRow = i => i.aggregated ? E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: STATUS.overdue,
+  detail: `${i.aggregated.count} scadenze maturate dal ${day(i.aggregated.from)} al ${day(i.aggregated.to)}, da confermare`, trailing: signed(i), action: 'm34-open', id: 'recurrence|' + i.recurrenceId })
+  : E.row({ icon: KIND_ICON[i.kind] ?? 'calendar', label: i.label, statusText: STATUS[i.status] ?? i.status,
+  detail: `${day(i.date)}${i.paidOn && i.paidOn !== i.date ? ` · pagato il ${day(i.paidOn)}` : ''}${i.status === 'partial' || i.status === 'verify' ? ` · restano ${plain(i.amount)}` : ''}${i.reason ? ' · ' + i.reason : ''}${i.estimated ? ' · importo stimato' : i.confirmed ? ' · importo confermato' : ''}`, trailing: signed(i),
+  action: 'm34-open', id: 'occurrence|' + i.recurrenceId + '|' + i.due })
 
 // ---------- Home: one row inside the Phase 03 links (Home sections unchanged, D63) ----------
 export function radarRow(summary) {
@@ -107,7 +111,8 @@ export function occurrenceView(o, names) {
         <span class="ed-row-text"><span>Il pagamento è già avvenuto</span><span class="caption">La scadenza è futura: si registra solo un pagamento reale, alla sua data</span></span><span></span><span></span></button>` : ''}
       ${E.formError(o.error)}
       ${E.primary('radar-confirm', 'Registra pagamento', { disabled: o.busy || !o.valid })}
-      ${E.note('Registra un movimento effettivo con l’importo e la data indicati. Una scadenza futura non pagata resta una previsione.')}`
+      ${E.note('Registra un movimento effettivo con l’importo e la data indicati. Una scadenza futura non pagata resta una previsione.')}
+      ${o.canSettle ? E.secondary('radar-settle', `Chiudi con l’importo coperto (${plain(i.paid)})`) + E.note('Chiude la scadenza all’importo che i pagamenti coprono oggi, per esempio dopo un rimborso che riduce il dovuto. Nessun movimento viene registrato.') : ''}`
   }
   return E.page({ cls: 'radar', title: 'Dettaglio scadenza', back: 'm34-back', body: `
     <section class="ed-hero"><p class="label">${escape(i.label)}</p>
@@ -116,9 +121,11 @@ export function occurrenceView(o, names) {
       ${i.paidOn ? E.kv('Pagato il (data del movimento)', escape(day(i.paidOn)), 'check') : ''}${i.status === 'partial' || i.status === 'verify' || i.difference && i.difference !== 'none' ? E.kv('Importo previsto / coperto', `${plain(i.expected)} / ${plain(i.paid)}`, 'coins') : ''}
       ${E.kv('Ricorrenza', escape(FREQ_LABEL[r.schedule.frequency]), 'repeat')}${E.kv('Categoria', escape(r.categoryId ? names.category(r.categoryId) : '—'), 'layers')}
       ${E.kv('Conto / Carta', escape(names.method(r)), 'accounts')}</div>
-    ${i.reason ? E.note(`Associazione da verificare: ${i.reason}. Il pagamento non conta come copertura della scadenza.`, 'alert') : ''}
+    ${i.payments.length > 1 ? `<div class="ed-rows">${i.payments.map((p, n) => E.kv(`Pagamento ${n + 1} (ordine di registrazione)`, escape(`${p.date ? day(p.date) : '—'} · ${plain(p.worth)}`), 'coins')).join('')}</div>` : ''}
+    ${i.reason ? E.note(`Da verificare: ${i.reason}. Conta solo ciò che i pagamenti coprono oggi; restano ${plain(i.amount)} da regolarizzare.`, 'alert') : ''}
     ${i.status === 'partial' ? E.note(`Pagamento parziale: restano ${plain(i.amount)} da pagare. Registra o associa il resto.`, 'alert') : ''}
-    ${done ? E.note(`${STATUS[i.status]}: questa scadenza non può essere decisa due volte.`, 'check') : o.locked ? '' : actions}` })
+    ${o.notice ? E.note(o.notice, 'alert') : ''}
+    ${done ? E.note(`${STATUS[i.status]}: questa scadenza non può essere decisa due volte.`, 'check') : actions}` })
 }
 
 // ---------- Subscriptions and recurrences ----------

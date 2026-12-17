@@ -3,7 +3,8 @@
 // Phase 03 write (data.commit). Reads are targeted (records and claims by prefix); the whole history is read only
 // where it is the subject (suggestions, import classification), never on every render (Feature-First § 8).
 import * as data from '../app/data.js'
-import { associationState, calendar, detect, forecast, startingLiquidity, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
+import { calendar, detect, forecast, startingLiquidity, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
+import { conditionsIn, readRadar } from '../../../engine/phase03/read.js'
 import { classify, decode, detectDateFormat, detectDecimal, parseCSV, proposeMapping, readRows, sourceKey, summary, IMPORT_LIMIT } from '../../../engine/phase03/import.js'
 import { normalizeMerchant } from '../../../engine/phase03/metadata.js'
 import { sha256 } from '../../../engine/application/canonical.js'
@@ -14,52 +15,18 @@ export { KINDS, IMPORT_LIMIT }
 const book = async () => (await data.store.engine.context()).activeBookId
 const scopeNow = () => data.currentScope()
 
-// Records and claims of the Radar: recurrences, dismissed suggestions, occurrence decisions. Two prefix reads.
+// The Radar state: plans, their lifecycle versions, decisions with the settlement of every decided due — read in one
+// transaction by engine/phase03/read.js, with the rules the engine applies when it records a decision (D77). Decisions
+// of earlier QA builds are checked the same way and never rewritten. Plus the configuration records of the screens.
 export async function readPlans() {
-  const id = await book()
-  const [records, occurrences, sources] = await data.store.port.transaction(['records', 'claims'], 'readonly', async tx =>
-    [await tx.list('records', [id]), await tx.list('claims', [id, 'occurrence']), await tx.list('claims', [id, 'import-source'])])
-  const decisions = {}
-  for (const c of occurrences) { const i = c.key.lastIndexOf(':'); (decisions[c.key.slice(0, i)] ??= {})[c.key.slice(i + 1)] = c.value?.state === 'reopened' ? undefined : c.value }
-  const recurrences = records.filter(r => r.kind === 'recurrence' && r.state === 'active').map(r => ({ id: r.key, version: r.version, ...r.value }))
-  // D77: every recorded association is read against its movements as they are now (reversals, refunds, direction,
-  // account); an invalid one is reported («da verificare») and its due counts as open, never as covered. Decisions of
-  // earlier QA builds are checked the same way and never rewritten.
-  const ids = new Set()
-  for (const byDue of Object.values(decisions)) for (const d of Object.values(byDue)) for (const p of d?.payments ?? (d?.eventId ? [{ eventId: d.eventId }] : [])) ids.add(p.eventId)
-  if (ids.size) {
-    const facts = await associationFacts(id, [...ids], recurrences)
-    for (const r of recurrences) for (const [due, d] of Object.entries(decisions[r.id] ?? {}))
-      if (d && ['confirmed', 'linked', 'partial'].includes(d.state)) decisions[r.id][due] = { ...d, integrity: associationState(r, d, facts.forRecurrence(r)) }
-  }
-  return { records, recurrences, decisions, dismissed: new Set(records.filter(r => r.kind === 'dismissal' && r.state === 'active').map(r => r.key)),
+  const state = await readRadar(data.store.port, await book())
+  const { records } = state
+  return { ...state, dismissed: new Set(records.filter(r => r.kind === 'dismissal' && r.state === 'active').map(r => r.key)),
     rules: records.filter(r => r.kind === 'rule'), merchants: records.filter(r => r.kind === 'merchant'),
-    profiles: records.filter(r => r.kind === 'profile' && r.state === 'active'), imports: records.filter(r => r.kind === 'import').sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1),
-    sources: sources.filter(c => c.value?.state === 'active').map(c => c.key) }
+    profiles: records.filter(r => r.kind === 'profile' && r.state === 'active'), imports: records.filter(r => r.kind === 'import').sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1) }
 }
-
-// The facts of associated movements: kind, date, reversal, amount in the due's direction net of refunds, account.
-async function associationFacts(bookId, ids, recurrences) {
-  const rows = await data.store.port.transaction(['journal', 'claims', 'accounts'], 'readonly', async tx => {
-    const classes = new Map((await tx.list('accounts', [bookId])).map(a => [a.id, a.class]))
-    const out = []
-    for (const id of ids) {
-      const event = await tx.get('journal', [bookId, id], 'eventId')
-      if (!event) continue
-      const [reversal, refunded, card] = await Promise.all(['reversal', 'refund-total', 'card-event'].map(type => tx.get('claims', [bookId, type, id])))
-      out.push({ event, reversed: Boolean(reversal), refunded: Object.values(refunded?.value ?? {}).reduce((t, v) => t + BigInt(v), 0n), card: card?.value ?? null, classes })
-    }
-    return out
-  })
-  return { forRecurrence: r => {
-    const direction = INCOME_KINDS.has(r.kind) ? 'in' : 'out'
-    return new Map(rows.map(({ event, reversed, refunded, card, classes }) => {
-      const gross = event.postings.reduce((t, l) => classes.get(l.accountId) === (direction === 'in' ? 'income' : 'expense') ? t + (direction === 'in' ? -BigInt(l.minor) : BigInt(l.minor)) : t, 0n)
-      const account = r.cardId ? card?.cardId === r.cardId : r.accountId ? event.kind !== 'cardPurchase' && event.postings.some(l => l.accountId === r.accountId) : true
-      return [event.id, { kind: event.kind, date: event.date, reversed, net: gross - refunded, account }]
-    }))
-  } }
-}
+// D68: the conditions of a due the person is looking at (its obligation, what is covered, the plan version).
+export const conditionsOfDue = (plans, item) => conditionsIn(plans, item.recurrenceId, item.due)
 
 // Effective liquidity (the engine's prudent figure, holds included) and the card balances to settle: from the same
 // accounts view Home uses. Card debts are planned outflows «da verificare» (no settlement date is known yet).
@@ -74,7 +41,8 @@ export const radarLiquidity = view => startingLiquidity(liquidityBreakdown(view)
 // The same due may come from two calendar reads (two windows): one item per recurrence and due date.
 export const distinctDues = items => [...new Map(items.map(i => [i.recurrenceId + '|' + i.due, i])).values()]
 export function radarSummary(plans, prudential, view, today, days = 30) {
-  const items = [...calendar(plans.recurrences, today, days, plans.decisions), ...(view ? cardItems(view, today) : [])]
+  const items = [...calendar([...plans.recurrences, ...plans.retired], today, days, plans.decisions, { versions: plans.versions, changedOn: plans.changedOn }),
+    ...(view ? cardItems(view, today) : [])]
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
   return { items, forecast: forecast(prudential, items, today, days), today, days }
 }
@@ -97,13 +65,16 @@ export function slug(text) {
 const commit = (command, scope) => data.commit(command, scope)
 const nextId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 export async function saveRecurrence(key, version, value, scope) {
-  return commit({ id: nextId('p03-rec'), action: 'meta.put', kind: 'recurrence', key, expectedVersion: version, value }, scope)
+  // The lifecycle contract keeps each version of the plan with the day it was recorded (dues.js): a pause, an end or a
+  // new schedule never erases the dues already matured nor invents past ones.
+  return commit({ id: nextId('p03-rec'), action: 'meta.put', kind: 'recurrence', key, expectedVersion: version, value, contract: 'lifecycle' }, scope)
 }
 export async function dismiss(key, label, scope) {
   return commit({ id: nextId('p03-dismiss'), action: 'meta.put', kind: 'dismissal', key: slug(key), expectedVersion: 0, value: { label } }, scope)
 }
-// D68 for an occurrence: the engine refuses a second decision (OCCURRENCE_ALREADY_DECIDED); the command id is kept
-// by the sheet across retries so that a lost outcome returns the stored receipt.
+// D68 for an occurrence: `input.confirmed` carries the conditions the person saw (conditionsOfDue); the engine refuses
+// the decision if they changed meanwhile (OCCURRENCE_CONDITIONS_CHANGED) and the sheet asks again. The command id is
+// kept by the sheet across retries so that a lost outcome returns the stored receipt.
 export async function decide(id, input, scope) {
   return commit({ id, action: 'plan.occurrence', contract: 'd77', ...input }, scope)
 }

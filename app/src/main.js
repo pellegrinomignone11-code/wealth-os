@@ -5,7 +5,7 @@
 import * as data from './app/data.js'
 import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
-import { differenceView, holdView, nav, placeholder, legacyView } from './ui/sheets.js'
+import { differenceView, holdView, nav, placeholder, legacyView, protectedView } from './ui/sheets.js'
 import { escape, ICON_LARGE } from './ui/components.js'
 import { glyph } from './ui/glyphs.js'
 import { accountsIdle, mountAccounts } from './accounts/conti.js'
@@ -77,6 +77,7 @@ async function draw() {
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
+  if (__PHASE03__ && s?.kind === 'protected') { app.innerHTML = protectedView({ ...data.protection(), busy: s.busy }); return }
   // Phase 03 (M1 Smart Transaction History): its own sheets, in Phase 03 builds only.
   if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = view; return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
@@ -152,6 +153,10 @@ const actions = {
   backup: () => { ui.tab = 'backup' },
   close: () => { ui.sheet = null },
   'legacy-ok': () => { data.acknowledgeLegacy(); ui.sheet = null },
+  // D83: the protected book stays as it is; a new one is created only on this explicit request.
+  'protected-new': async s => { if (s.busy) return; s.busy = true; render(); try { await data.leaveProtectedBook(progress); ui.sheet = null; ui.tab = 'home' } catch (error) { s.busy = false; toast(error.code) } },
+  'protected-read': () => { ui.sheet = null },
+  'protected-open': () => { if (data.protectedBook()) ui.sheet = { kind: 'protected' } },
   'qa-center': () => { if (globalThis.WEALTH_QA_CENTER) ui.sheet = { kind: 'qa' } },
   privacy: () => { ui.privacy = !ui.privacy },
   prudent: () => { ui.open.prudent = !ui.open.prudent },
@@ -214,7 +219,8 @@ const MESSAGES = {
   CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
   RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.',
-  ...(__PHASE03__ ? { BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato. Nulla è stato salvato.' } : {})
+  ...(__PHASE03__ ? { BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato. Nulla è stato salvato.',
+    BOOK_PROTECTED: 'Non registrata: questo libro è protetto e si consulta in sola lettura. Da Altro puoi creare un nuovo libro.' } : {})
 }
 function toast(code) {
   const box = document.createElement('p'); box.className = 'toast'; box.setAttribute('role', 'alert')
@@ -238,4 +244,4 @@ app.innerHTML = bootScreen()
 data.boot(progress, {
   onBlocked: () => toast('CONNECTION_CLOSED'),
   onVersionChange: () => toast('CONNECTION_CLOSED')
-}).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })
+}).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; else if (__PHASE03__ && data.protectedBook()) ui.sheet = { kind: 'protected' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })

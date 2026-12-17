@@ -122,7 +122,7 @@ async function rebuildIndex() {
   })
   await rebuildChoices(rows.filter(r => r.command.action === 'account').map(r => r.command.account.id))
   // D52: a book opened before D52 (demo, restored copy) receives the Commissioni category once.
-  if ((await store.engine.context()).activeBookId && !store.choices.hasFees) { await ensureFees(store.engine); stale = false; return rebuildIndex() }
+  if ((await store.engine.context()).activeBookId && !store.choices.hasFees && !protectedBook()) { await ensureFees(store.engine); stale = false; return rebuildIndex() }
   const reversed = new Set(rows.filter(r => r.command.action === 'money.reverse').map(r => r.command.originalId))
   store.index = rows.filter(r => r.command.action === 'money.record' && ECONOMIC.includes(r.command.movement.type))
     .map(({ command: { id, movement: m }, clock }) => ({ kind: m.type, id, merchant: m.reason ?? '', categoryId: m.categoryId,
@@ -210,12 +210,28 @@ export async function boot(progress, { open = options => openBookDatabase(option
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
   store.legacy = await detectLegacy()
+  // D83: the active book is checked before anything else writes to it (structure, fees, screens).
+  await guard()
   if (!(await store.engine.context()).activeBookId) await (QA_BUILD ? seedDurably(progress) : createEmptyBook(store.engine))
   await rebuildIndex()
   connectTabs()
 }
 export async function reset(progress) {
   await seedDurably(progress)
+  await guard()
+  await rebuildIndex()
+  announce()
+}
+// ---------- D83 · protected book ----------
+// A Phase 03 QA book written under earlier rules that this build cannot replay is protected (engine/phase03/guard.js):
+// readable, never written again. The way out is explicit: a new book; the protected one stays on the device, retained.
+async function guard() { store.protection = ENGINE_EXTENSION !== null ? await ENGINE_EXTENSION.guard(store.engine, store.port) : null }
+export const protectedBook = () => store.protection?.state === 'protected'
+export const protection = () => store.protection
+export async function leaveProtectedBook(progress) {
+  if (QA_BUILD) return reset(progress)
+  await createEmptyBook(store.engine)
+  await guard()
   await rebuildIndex()
   announce()
 }

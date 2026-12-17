@@ -2,7 +2,7 @@
 // The sheets share the Signature tokens (Design System § 11–12).
 import { escape, ICON, ICON_LARGE, listRow, money, plain } from './components.js'
 import { CATEGORY_GLYPH, glyph } from './glyphs.js'
-import { QA_BUILD } from '../app/data.js'
+import { QA_BUILD, protectedBook } from '../app/data.js'
 
 // Five equal columns; every label on the same baseline; the central action differs only by its gold disc.
 export function nav(tab) {
@@ -43,6 +43,16 @@ export function legacyView(found) {
     <button class="primary" data-action="legacy-ok">${glyph('check', ICON)}<span>Ho capito</span></button></div>`
 }
 
+// D83: the active book was written under rules this build cannot replay. It stays readable and untouched; it takes no
+// new write. The way out is explicit: a new book (the protected one is kept, never deleted).
+export function protectedView(p) {
+  return `<div class="quick flow" role="alertdialog" aria-modal="true" aria-label="Libro protetto">${head('Libro protetto')}
+    <p class="body-muted">Questo libro è stato scritto da una build precedente con regole che questa versione non può riprodurre${p?.since ? ' (verifica del ' + escape(p.since.split('-').reverse().join('/')) + ')' : ''}. Per proteggerlo non accetta nuove registrazioni.</p>
+    <p class="body-muted">Resta sul dispositivo così com’è: niente viene cancellato o modificato. ${QA_BUILD ? 'Per continuare, crea un nuovo libro dimostrativo con dati sintetici.' : 'Per continuare, crea un nuovo libro.'}</p>
+    <button class="primary" data-action="protected-new" ${p?.busy ? 'disabled' : ''}>${glyph('repeat', ICON)}<span>${QA_BUILD ? 'Crea un nuovo libro dimostrativo' : 'Crea un nuovo libro'}</span></button>
+    <button class="secondary" data-action="protected-read">Consulta in sola lettura</button></div>`
+}
+
 // Placeholder tabs: outside the scope of this work. Conti stays the approved screen and is not reproduced here.
 export function placeholder(tab, timings) {
   const median = timings.length ? [...timings].sort((a, b) => a - b)[Math.floor(timings.length / 2)] : null
@@ -56,6 +66,7 @@ export function placeholder(tab, timings) {
       listRow({ icon: 'percent', label: 'Esercenti e regole', detail: 'Alias, categoria predefinita, regole apprese', action: 'catalog', id: 'merchants' })] : []),
     listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
     ...(__QA_BUILD__ ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
+    ...(typeof __PHASE03__ !== 'undefined' && __PHASE03__ && protectedBook() ? [listRow({ icon: 'shield', label: 'Libro protetto', detail: 'Sola lettura: crea un nuovo libro per continuare', action: 'protected-open' })] : []),
     ...(globalThis.WEALTH_QA_CENTER ? [listRow({ icon: 'check', label: 'QA Center', detail: 'Test automatici e checkpoint', action: 'qa-center' })] : [])]
   const measure = `Quick Entry: ${timings.length} registrazioni misurate, tempo mediano ${median === null ? 'N/D' : (median / 1000).toFixed(1).replace('.', ',') + ' s'}. Obiettivo indicativo: 3 secondi.`
   const build = qa ? ` Pacchetto QA ${qa.version}, ${qa.built}. Service worker: ${qa.worker?.state ?? 'in verifica'}${qa.worker?.version ? ' (' + qa.worker.version + ')' : ''}.` : ''

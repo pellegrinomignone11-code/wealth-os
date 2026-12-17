@@ -16,8 +16,9 @@ async function open(page) {
   await page.evaluate(async () => {
     const qa = { ...await import('../engine/accounts/fixtures.js'), ...await import('../engine/application/engine.js'),
       ...await import('../engine/persistence/indexed-db.js'), ...await import('../engine/phase03/index.js'),
-      ...await import('../engine/phase03/allocation.js') }
-    qa.p03 = port => qa.createEngine(port, { accountsEnabled: true, clock: qa.clock, phase03: qa.PHASE03 })
+      ...await import('../engine/phase03/allocation.js'), ...await import('../engine/phase03/qa/bound.js') }
+    // Live Phase 03 commands carry the lifecycle contract and the D68 conditions the app adds (qa/bound.js).
+    qa.p03 = port => qa.bound(qa.createEngine(port, { accountsEnabled: true, clock: qa.clock, phase03: qa.PHASE03 }), port)
     qa.v2 = port => qa.createEngine(port, { accountsEnabled: true, clock: qa.clock })
     qa.categories = async e => { for (const id of ['food', 'home']) await qa.send(e, qa.command('cat-' + id, 'account', {
       account: { id, class: 'expense', label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false } })) }
