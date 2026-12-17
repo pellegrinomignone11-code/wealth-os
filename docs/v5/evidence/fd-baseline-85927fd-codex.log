@@ -1,0 +1,10 @@
+PASS FG-01 / FG-03: assenza, zero confermato, esclusione, differenza aperta; ignoto, iniziale, futuro, recupero
+PASS FG-02 / FG-04 originali: link direzione rifiutato, scadenza agosto e pagamento luglio distinti
+FAIL D77: scadenza incoerente esclusa dal forecast dopo 62 giorni o sospendendo la ricorrenza
+FAIL D76: due esclusioni sovrapposte accettate; aprile ha 24 giorni coperti, il motore ne indica 21
+FAIL D78 composition Radar/Home: unico conto accessibile a −50 €, sorgente prudenziale zero, stato nessun deficit
+FAIL D77 dopo storno di uno fra più parziali: rifiuta saldo reale 9,99 €, accetta come completo 4,99 €, lettura mostra ancora 5 €
+PASS FG-01 originale in Chromium: intervallo senza dati, osservato e N/D
+FAIL Revisione: differenza aperta 12,40 €, ma Nulla da verificare e conclusioni negative senza copertura
+FAIL D77 UI: modificare importo disabilita conferma ma le scelte richieste non appaiono
+FAIL D79: residuo da 29 € registrato al 03/12 senza toccare la data dopo un primo pagamento del 10/12

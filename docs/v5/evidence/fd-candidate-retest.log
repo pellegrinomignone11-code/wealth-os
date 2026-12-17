@@ -1,0 +1,12 @@
+PASS FG-01 / FG-03: assenza, zero confermato, esclusione, differenza aperta; ignoto, iniziale, futuro, recupero
+PASS FG-02 / FG-04 originali: link direzione rifiutato, scadenza agosto e pagamento luglio distinti
+PASS D77: scadenze da verificare restano nel forecast oltre 62 giorni, con ricorrenza sospesa o terminata
+PASS D76: esclusioni sovrapposte unite; aprile 24 giorni coperti; replay della dichiarazione esistente invariato
+PASS D78 composition Radar/Home: conto a −50 €, Home prudenziale 0 invariata, Radar parte da −50 € → deficit attuale
+PASS D77 dopo storno di uno fra più parziali: netto ricalcolato nella transazione; 4,99 € rifiutato senza mutazioni, 9,99 € accettato, retry idempotente, replay verificato
+exit 0
+PASS FG-01 originale in Chromium: intervallo senza dati, osservato e N/D
+PASS Revisione: differenza aperta 12,40 € in Da verificare; senza copertura N/D, nessuna conclusione negativa
+PASS D77 UI: le scelte richieste appaiono mentre si scrive, il campo importo conserva il focus
+PASS D79: residuo da 29 € senza data proposta; conferma disabilitata finché la data effettiva non è scritta
+exit 0
