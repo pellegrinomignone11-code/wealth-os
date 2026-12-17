@@ -1,0 +1,59 @@
+// Phase 03 · Structural Hardening — the read side of the Radar, shared by the app (app/src/m34/source.js), the QA tests
+// and the probes: plans, their lifecycle versions, decisions and the settlement of every decided due, read in ONE
+// readonly transaction with the same functions the engine uses when it records a decision (settlement.js, dues.js).
+import { conditionsOf, paymentFact, paymentsOf, settlement } from './settlement.js'
+import { minorAt, versionsOf } from './dues.js'
+
+const splitKey = key => { const i = key.lastIndexOf(':'); return [key.slice(0, i), key.slice(i + 1)] }
+
+// One snapshot of the Radar state of book `bookId` (port: the IndexedDB or memory port of the engine).
+export async function readRadar(port, bookId) {
+  return port.transaction(['records', 'claims', 'journal', 'accounts'], 'readonly', async tx => {
+    const [records, occurrences, sources] = [await tx.list('records', [bookId]), await tx.list('claims', [bookId, 'occurrence']), await tx.list('claims', [bookId, 'import-source'])]
+    const plan = r => ({ id: r.key, version: r.version, ...r.value })
+    const recurrences = records.filter(r => r.kind === 'recurrence' && r.state === 'active').map(plan)
+    // A deleted plan keeps the dues already decided on it and still open (dues.js): nothing else.
+    const retired = records.filter(r => r.kind === 'recurrence' && r.state !== 'active').map(r => ({ ...plan(r), retired: true }))
+    const versions = {}, changedOn = {}
+    for (const r of records) {
+      if (r.kind === 'recurrence-version') (versions[r.target] ??= []).push(r)
+      if (r.kind === 'recurrence') changedOn[r.key] = r.updatedAt.slice(0, 10)
+    }
+    const decisions = {}
+    for (const c of occurrences) { const [rid, due] = splitKey(c.key); (decisions[rid] ??= {})[due] = c.value }
+    const classes = new Map((await tx.list('accounts', [bookId])).map(a => [a.id, a.class]))
+    const raw = new Map()
+    const rawOf = async id => {
+      if (raw.has(id)) return raw.get(id)
+      const event = await tx.get('journal', [bookId, id], 'eventId')
+      const [reversal, refunded, card] = event ? await Promise.all(['reversal', 'refund-total', 'card-event'].map(type => tx.get('claims', [bookId, type, id]))) : []
+      const value = event && { event, reversed: Boolean(reversal), refunded: Object.values(refunded?.value ?? {}).reduce((t, v) => t + BigInt(v), 0n),
+        cardId: card?.value?.cardId ?? null, classOf: accountId => classes.get(accountId) }
+      raw.set(id, value)
+      return value
+    }
+    for (const r of [...recurrences, ...retired]) {
+      const vs = versionsOf(r, versions[r.id] ?? [], changedOn[r.id] ?? null)
+      for (const [due, d] of Object.entries(decisions[r.id] ?? {})) {
+        if (!d || !['confirmed', 'linked', 'partial'].includes(d.state)) continue
+        const facts = new Map()
+        for (const p of paymentsOf(d)) { const x = await rawOf(p.eventId); if (x) facts.set(p.eventId, paymentFact(x, r)) }
+        decisions[r.id][due] = { ...d, integrity: settlement(r, d, facts, minorAt(vs, due)) }
+      }
+    }
+    return { records, recurrences, retired, versions, changedOn, decisions,
+      sources: sources.filter(c => c.value?.state === 'active').map(c => c.key) }
+  })
+}
+// The conditions of a due as the Radar shows them now (D68): its obligation, what its payments cover, the plan version.
+export function conditionsIn(state, recurrenceId, due) {
+  const r = [...state.recurrences, ...state.retired].find(x => x.id === recurrenceId)
+  if (!r) return null
+  const d = state.decisions[recurrenceId]?.[due] ?? null
+  const s = d?.integrity ?? null
+  const base = minorAt(versionsOf(r, state.versions[r.id] ?? [], state.changedOn[r.id] ?? null), due)
+  return conditionsOf({ obligation: s ? s.obligation : base, covered: s ? s.covered : 0n, version: r.version })
+}
+export async function conditionsFor(port, bookId, recurrenceId, due) {
+  return conditionsIn(await readRadar(port, bookId), recurrenceId, due)
+}

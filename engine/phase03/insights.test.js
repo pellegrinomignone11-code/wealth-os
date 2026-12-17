@@ -11,6 +11,7 @@ import { memoryStore } from '../persistence/memory.js'
 import { command, credit, seed, send } from '../accounts/fixtures.js'
 import { allocateRefund, text } from './allocation.js'
 import { PHASE03 } from './index.js'
+import { bound } from './qa/bound.js'
 import { normalizeMerchant } from './metadata.js'
 import { buildHistory } from '../../app/src/history/model.js'
 import { projectMonth } from '../../app/src/history/projection.js'
@@ -22,7 +23,7 @@ const declared = (today, since, extra = {}) => I.coverage({ today, firstData: si
 async function scenario() {
   const time = { now: day('2026-06-30') }
   const port = memoryStore({ extraStores: PHASE03.stores })
-  const e = createEngine(port, { accountsEnabled: true, clock: () => time.now, phase03: PHASE03 })
+  const e = bound(createEngine(port, { accountsEnabled: true, clock: () => time.now, phase03: PHASE03 }), port)
   await seed(e, 'm5', '500000')
   for (const [id, cls] of [['food', 'expense'], ['home', 'expense'], ['fun', 'expense'], ['subs', 'expense'], ['fees', 'expense'], ['salary', 'income']])
     await send(e, command('cat-' + id, 'account', { account: { id, class: cls, label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }))

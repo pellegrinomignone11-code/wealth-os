@@ -9,12 +9,13 @@ import { addMonthsAnchored, calendar, detect, forecast, nth, occurrences, subscr
 import { classify, decode, detectDateFormat, detectDecimal, parseAmount, parseCSV, proposeMapping, readRows, sourceKey, summary } from './import.js'
 import { normalizeMerchant } from './metadata.js'
 import { PHASE03 } from './index.js'
+import { bound } from './qa/bound.js'
 
 const day = today => ({ today, timestamp: today + 'T10:00:00.000Z' })
 async function book() {
   const time = { now: day('2026-07-10') }
   const port = memoryStore({ extraStores: PHASE03.stores })
-  const e = createEngine(port, { accountsEnabled: true, clock: () => time.now, phase03: PHASE03 })
+  const e = bound(createEngine(port, { accountsEnabled: true, clock: () => time.now, phase03: PHASE03 }), port)
   await seed(e, 'radar', '500000')
   for (const id of ['food', 'home', 'subs', 'salary']) await send(e, command('cat-' + id, 'account', {
     account: { id, class: id === 'salary' ? 'income' : 'expense', label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }))

@@ -9,13 +9,14 @@ import { memoryStore } from '../persistence/memory.js'
 import { command, credit, instrument, seed, send } from '../accounts/fixtures.js'
 import { allocateRefund, explicitRefund, text } from './allocation.js'
 import { PHASE03 } from './index.js'
+import { bound } from './qa/bound.js'
 
 // A clock that can move: June 2026, then July (June can be closed), then August.
 const day = today => ({ today, timestamp: today + 'T10:00:00.000Z' })
 function engines(port = memoryStore({ extraStores: PHASE03.stores })) {
   const time = { now: day('2026-06-02') }
   const clock = () => time.now
-  return { time, port, p03: createEngine(port, { accountsEnabled: true, clock, phase03: PHASE03 }),
+  return { time, port, p03: bound(createEngine(port, { accountsEnabled: true, clock, phase03: PHASE03 }), port),
     foundation: createEngine(port, { accountsEnabled: true, clock }) }
 }
 const expense = (id, minor, fields = {}) => command(id, 'money.record', { movement: { type: 'expense', date: '2026-06-01', minor,

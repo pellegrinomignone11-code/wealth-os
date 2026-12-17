@@ -11,6 +11,7 @@ import { memoryStore } from '../persistence/memory.js'
 import { command, seed, send } from '../accounts/fixtures.js'
 import { allocateRefund, explicitRefund, effectiveParts, residuals, text } from './allocation.js'
 import { PHASE03 } from './index.js'
+import { bound } from './qa/bound.js'
 
 const SEEDS = (process.env.P03_SEEDS ?? '1,7,42,2026').split(',').map(Number)
 const STEPS = Number(process.env.P03_STEPS ?? 120)
@@ -29,7 +30,7 @@ async function run(seedValue) {
   const days = ['2026-06-02', '2026-07-02', '2026-08-03', '2026-09-02']
   let dayIndex = 0
   const clock = () => ({ today: days[dayIndex], timestamp: days[dayIndex] + 'T10:00:00.000Z' })
-  const e = createEngine(port, { accountsEnabled: true, clock, phase03: PHASE03 })
+  const e = bound(createEngine(port, { accountsEnabled: true, clock, phase03: PHASE03 }), port)
   await seed(e, 'gen', '100000000')
   for (const id of CATEGORIES) await send(e, command('cat-' + id, 'account', { account: { id, class: 'expense', label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }))
   const read = (store, type) => port.transaction(['control', store], 'readonly', async tx => tx.list(store, [(await tx.get('control', 'active')).activeBookId, ...(type ? [type] : [])]))

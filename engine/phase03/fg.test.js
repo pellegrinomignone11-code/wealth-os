@@ -8,6 +8,7 @@ import { canonical } from '../application/canonical.js'
 import { memoryStore } from '../persistence/memory.js'
 import { command, credit, seed, send } from '../accounts/fixtures.js'
 import { PHASE03 } from './index.js'
+import { bound } from './qa/bound.js'
 import * as I from './insights.js'
 import { coverage, validDeclaration } from './coverage.js'
 import { associationState, calendar, forecast, occurrenceView, subscriptionView } from './radar.js'
@@ -70,7 +71,7 @@ const day = today => ({ today, timestamp: today + 'T10:00:00.000Z' })
 async function book(today = '2026-12-10') {
   const time = { now: day(today) }
   const port = memoryStore({ extraStores: PHASE03.stores })
-  const e = createEngine(port, { accountsEnabled: true, clock: () => time.now, phase03: PHASE03 })
+  const e = bound(createEngine(port, { accountsEnabled: true, clock: () => time.now, phase03: PHASE03 }), port)
   await seed(e, 'fg', '500000')
   for (const [id, cls] of [['subs', 'expense'], ['bills', 'expense'], ['salary', 'income']])
     await send(e, command('cat-' + id, 'account', { account: { id, class: cls, label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }))
