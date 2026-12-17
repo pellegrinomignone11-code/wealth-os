@@ -1,0 +1,4 @@
+PASS FG-01 originale in Chromium: intervallo senza dati, osservato e N/D
+PASS Revisione: differenza aperta 12,40 € in Da verificare; senza copertura N/D, nessuna conclusione negativa
+PASS D77 UI: le scelte richieste appaiono mentre si scrive, il campo importo conserva il focus
+PASS D79: residuo da 29 € senza data proposta; conferma disabilitata finché la data effettiva non è scritta

@@ -77,7 +77,7 @@ export function dueView(recurrence, due, today, d, base) {
   const date = d?.state === 'postponed' ? d.date : due
   const s = d?.integrity ?? null
   const decided = d && !['postponed', 'reopened'].includes(d.state)
-  const obligation = decided && d.minor !== undefined ? obligationOf(d, base) : base
+  const obligation = s ? s.obligation : decided && d.minor !== undefined ? obligationOf(d, base) : base
   const open = decided && s ? s.residue > 0n || !s.ok : false
   const status = decided ? (s && !s.ok ? 'verify' : d.state === 'partial' ? 'partial' : open ? 'verify' : d.state)
     : date < today ? 'overdue' : date === today ? 'today' : 'due'

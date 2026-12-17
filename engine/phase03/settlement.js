@@ -33,8 +33,10 @@ export const paymentsOf = claim => claim.payments ?? (claim.eventId ? [{ eventId
 // The amount the due is an obligation for. A partial payment leaves the expected amount owed; a decision that closed the
 // due states its real amount (the person's explicit «final», a confirmation of earlier builds that trusted the typed
 // amount, an exact payment): that amount is the obligation. A recurrence edited later never changes it.
-export function obligationOf(claim, fallbackMinor) {
-  if (claim.state === 'partial') return BigInt(claim.expected ?? fallbackMinor)
+// A decision whose movement never was a payment of the due (missing, other direction, other account) states nothing
+// about the obligation: the due is owed for its expected amount, as the plan stated it (FD D77, Codex retest).
+export function obligationOf(claim, fallbackMinor, unrelated = false) {
+  if (claim.state === 'partial' || unrelated) return BigInt(claim.expected ?? fallbackMinor)
   return BigInt(claim.minor ?? claim.expected ?? fallbackMinor)
 }
 
@@ -48,11 +50,12 @@ export function obligationOf(claim, fallbackMinor) {
 export function settlement(recurrence, claim, facts, fallbackMinor = recurrence.minor) {
   if (!claim || !['confirmed', 'linked', 'partial'].includes(claim.state)) return null
   const kinds = PAYMENT_KINDS[directionOf(recurrence)]
-  let covered = 0n, reason = null, paidOn = null
+  let covered = 0n, reason = null, paidOn = null, unrelated = false
   const worths = []
   for (const p of paymentsOf(claim)) {
     const f = facts.get(p.eventId)
     let worth = 0n
+    if (!f || !kinds.includes(f.kind) || f.account === false) unrelated = true
     if (!f) reason ??= 'Movimento associato non trovato'
     else if (f.reversed) reason ??= 'Pagamento associato stornato: la scadenza è di nuovo aperta'
     else if (!kinds.includes(f.kind)) reason ??= 'Movimento di direzione o tipo incompatibile con la scadenza'
@@ -66,7 +69,7 @@ export function settlement(recurrence, claim, facts, fallbackMinor = recurrence.
     covered += worth
     worths.push({ eventId: p.eventId, worth, date: f?.date ?? p.date ?? null })
   }
-  const obligation = obligationOf(claim, fallbackMinor)
+  const obligation = obligationOf(claim, fallbackMinor, unrelated)
   const residue = obligation > covered ? obligation - covered : 0n
   return { ok: reason === null, reason, covered, obligation, residue, paidOn, worths }
 }

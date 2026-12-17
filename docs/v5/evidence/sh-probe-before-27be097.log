@@ -1,0 +1,17 @@
+FAIL SH-01 · §1 una scadenza maturata e non decisa resta rilevabile oltre la finestra di 62 giorni — Expected values to be strictly deep-equal:
+FAIL SH-02 · §1 sospensione successiva: le scadenze maturate prima restano, nessuna durante la pausa — Expected values to be strictly deep-equal:
+FAIL SH-03 · §1 riattivazione: nessuna scadenza retroattiva del periodo sospeso — Expected values to be strictly deep-equal:
+FAIL SH-04 · §1 terminazione: le scadenze maturate prima della fine restano dovute — Expected values to be strictly deep-equal:
+FAIL SH-05 · §1 nuovo calendario: nessuna scadenza retroattiva, le maturate del vecchio restano — Expected values to be strictly deep-equal:
+FAIL SH-06 · §1 importo modificato: le scadenze maturate e il residuo restano all’importo maturato — Expected values to be strictly deep-equal:
+FAIL SH-07 · §2 rimborso dopo il saldo: residuo dovuto regolarizzabile con un nuovo pagamento — the residue is paid, no difference to choose
+FAIL SH-08 · §2 storno di uno fra più pagamenti di una scadenza saldata: residuo regolarizzabile — Expected values to be strictly equal:
+FAIL SH-09 · §2 chiusura esplicita al coperto dopo un rimborso (decisione della persona) — Expected values to be strictly equal:
+FAIL SH-10 · §3 D68: una conferma preparata prima di uno storno concorrente viene rifiutata, nulla scritto — Expected values to be strictly equal:
+FAIL SH-11 · §3 D68: una riga C3 preparata prima di un pagamento concorrente rifiuta l’intero lotto — Expected values to be strictly equal:
+PASS SH-12 · §3 idempotenza: lo stesso comando reinviato restituisce la ricevuta, nessuna seconda scrittura
+FAIL SH-13 · §5 parziali fuori ordine: «pagato il» è l’ultima data economica, ordine di registrazione conservato — Expected values to be strictly equal:
+FAIL SH-14 · §1 piano eliminato: la scadenza pagata in parte resta dovuta — Expected values to be strictly deep-equal:
+FAIL SH-15 · §4 D83: un libro di una build precedente non riproducibile viene protetto prima di ogni scrittura — no guard in this build: the book takes new writes
+PASS SH-16 · §1 nessuna duplicazione: una scadenza rinviata compare una sola volta
+14 FAIL
