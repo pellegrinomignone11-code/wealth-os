@@ -15,6 +15,7 @@ test('M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimen
   const { ctx, page, errors } = await open(h)
   await homeFigures(page)
   const home = await text(page, '.flows')
+  const homeAll = await text(page)
   const homeOut = euro(home.split('Uscite')[1])
   await tap(page, '[data-action=movements]')
   const mov = await text(page, '.history-month')
@@ -29,7 +30,12 @@ test('M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimen
   const anOut = euro(an.split('Spese effettive · periodo in corso')[1]), anSaving = euro(an.split('Risparmio')[1])
   assert.equal(anOut, homeOut); assert.equal(anOut, movOut)
   assert.equal(anSaving, movNet); assert.equal(csvNet, movNet, 'CSV effects add up to the same net flow')
-  assert.match(an, /rispetto a Novembre 2026 · periodo in corso, confronto parziale/)
+  assert.match(an, /rispetto a Novembre 2026 · periodo in corso, 10 giorni su 31: confronto con l’intero periodo precedente/)
+  // Incomplete figures: the same statement (data.monthStatus) in Home, Movimenti and Analisi.
+  const flags = [/Incompleto/.test(homeAll), /Incompleto/.test(mov), /Incompleto/.test(an)]
+  const gap = t => t.match(/Incompleto · ([\d.]+,\d{2})/)?.[1] ?? null
+  assert.ok(gap(homeAll) === gap(mov) && gap(mov) === gap(an), 'same amount to classify: ' + [gap(homeAll), gap(mov), gap(an)])
+  assert.ok(flags.every(f => f === flags[0]), JSON.stringify(flags))
   assert.match(an, /Tasso N\/D: nessuna entrata/)
   assert.ok(await clearOfNavigation(page))
   await shot(page, 'p03-analysis')
@@ -58,7 +64,7 @@ test('M5: stessi totali in Home, Movimenti, Analisi e CSV; dettaglio dei movimen
   for (const [id, re] of [['trends', /Media mensile delle spese N\/D Servono almeno 3 mesi completi/], ['anomalies', /Segnalazioni statistiche calcolate sul dispositivo, non frodi accertate/],
     ['merchants', /Esselunga \d+ acquisti · media/], ['patterns', /Acquisti a settimana .* Per giorno della settimana/], ['structure', /Fisse e variabili .* Essenziali e discrezionali/],
     ['lifestyle', /Servono 12 mesi completi/], ['opportunities', /Ipotesi, non risparmi garantiti/], ['projection', /Spese previste nel 2026 N\/D .* Consuntivo/],
-    ['review', /Revisione mensile Dicembre 2026 Mese in corso .* La revisione non chiude il periodo contabile/]]) {
+    ['review', /Revisione mensile Dicembre 2026 Mese in corso .* sul mese precedente \(mese in corso, 10 giorni su 31\) .* La revisione non chiude il periodo contabile/]]) {
     await tap(page, `[data-action=m5-go][data-id=${id}]`)
     assert.match(await text(page), re, id)
     assert.ok(await clearOfNavigation(page), id + ' under the navigation')
@@ -92,6 +98,14 @@ test('P03-T1/T2/T3: categorie (nuova, sottocategoria, archivio e ripristino), es
   await tap(page, '.ed-row', { hasText: 'Panetteria' })
   await page.fill('[data-field=cat-label]', 'Forno e pane'); await tap(page, '[data-action=cat-save]')
   assert.match(await text(page), /Forno e pane Sottocategoria/)
+  // D74: the custom subcategory gets an explained suggestion from its parent, never a confirmed choice.
+  await tap(page, '[data-action=catalog-back]'); await tap(page, '[data-action=analysis]'); await tap(page, '[data-action=m5-go][data-id=structure]')
+  assert.match(await text(page), /Forno e pane Suggerita Variabile · Essenziale · Suggerita dalla categoria «Spesa»/)
+  await tap(page, '.ed-row', { hasText: 'Forno e pane' })
+  assert.match(await text(page), /Suggerita dalla categoria «Spesa»\. Salvala o cambiala per renderla tua/)
+  await shot(page, 'p03-structure-custom')
+  await page.goto(h.origin); await page.waitForSelector('.home-links')
+  await tap(page, 'nav [data-tab=more]'); await tap(page, '[data-action=catalog][data-id=categories]')
   await tap(page, '.ed-row', { hasText: 'Spesa' })
   await tap(page, '[data-action=cat-archive][data-id=archive]')
   assert.match(await text(page), /Archivia prima le sue sottocategorie/)
@@ -148,6 +162,19 @@ test('P03-T4: operazioni multiple — anteprima, una sola operazione atomica, es
   // A D70 correction adds its reversal and the corrected movement (the count grows): the month's money does not change.
   const money = t => t.replace(/\d+ movimenti.*$/, '')
   assert.equal(money(await text(page, '.history-month')), money(totals), 'amounts and dates never change')
+  // D73: more than 16 commands is refused as a whole before any write — never a silent partial change.
+  await tap(page, '[data-action=history-select]')
+  const rows = page.locator('.history-row')
+  const all = Math.min(await rows.count(), 40)
+  for (let i = 0; i < all; i++) { await rows.nth(i).click(); await page.waitForTimeout(60) }
+  await tap(page, '[data-action=history-bulk]'); await tap(page, '[data-action=history-bulk-op][data-id=tag-add]')
+  await page.fill('[data-field=history-bulk-tag]', 'limite'); await tap(page, '[data-action=history-bulk-preview]')
+  assert.match(await text(page, '.history-bulk'), /Al massimo 16 movimenti per operazione: riduci la selezione/)
+  assert.ok(await page.locator('[data-action=history-bulk-apply]').isDisabled())
+  await tap(page, '[data-action=history-bulk-close]'); await tap(page, '[data-action=history-select]')
+  await page.fill('[data-field=history-query]', 'limite'); await page.waitForTimeout(600)
+  assert.match(await text(page), /Nessun movimento|0 risultati/, 'nothing was tagged')
+  await page.fill('[data-field=history-query]', ''); await settle(page)
   // Tags: add to two movements in one plan.
   await tap(page, '[data-action=history-select]')
   for (let i = 0; i < 2; i++) { await page.locator('.history-row').nth(i).click(); await page.waitForTimeout(120) }

@@ -1,6 +1,6 @@
 # Phase 03 · Final Feature Completion — consegna integrata (candidato)
 
-Mandato: «PHASE 03 — FINAL FEATURE COMPLETION · M5 Spending Intelligence · Functional Completion · Signature Editorial» (Product Owner, 16/12/2026).
+Mandato: «PHASE 03 — FINAL FEATURE COMPLETION · M5 Spending Intelligence · Functional Completion · Signature Editorial» (Product Owner, 16/12/2026). Chiusura: «Phase 03 Final Product Approval» (17/12/2026: D73–D75, candidato definitivo per la certificazione consolidata).
 
 - Baseline verificata: `ac13e0a` (branch `claude/phase03`, PR #23 in bozza). Contiene il candidato M3/M4 `a17e21c` e il documento Signature Editorial.
 - Nessun finding indipendente pubblicato sulla PR al momento della baseline.
@@ -153,8 +153,18 @@ Le schermate effettivamente implementate, catturate nella build reale (Chromium 
 
 Riportati nel commento finale della PR #23: SHA del candidato, esito dei job CI, nome e SHA-256 del pacchetto QA riproducibile.
 
-## 10. Decisioni di prodotto da prendere
+## 10. Decisioni di prodotto
 
-1. **Limite delle operazioni multiple.** Oggi è di 16 movimenti per operazione (limite D36 verificato). Per selezioni più ampie ci sono due strade: l'operazione resta in più passi espliciti, oppure si estende C3 (fino a 1.000) alla ricategorizzazione con un nuovo contratto atomico e la sua verifica.
-2. **Classificazioni suggerite (§ 2.7).** I suggerimenti valgono solo per le categorie predefinite e le analisi discrezionali usano solo scelte confermate. Va confermato se si vogliono suggerimenti anche per altre categorie.
-3. **Soglie di M5 (`P03-M5.md` § 3).** Vanno approvate, o modificate, prima della certificazione.
+Le decisioni di prodotto D73–D75 sono state prese dal Product Owner il 17/12/2026 e integrate nel candidato definitivo. Restano registrate in modo permanente in `PHASE03-DECISIONS.md`.
+
+- **D73.** Restano 16 comandi atomici per le operazioni multiple. Oltre il limite il rifiuto è integrale e senza modifiche parziali (verificato nel browser). L'estensione è registrata come EB-15.
+- **D74.** Le classificazioni analitiche valgono anche per le categorie personalizzate. I suggerimenti sono spiegati (categoria madre o icona) e mai imposti; la precedenza resta alla scelta sul singolo movimento. Le analisi discrezionali usano solo classificazioni confermate.
+- **D75.** Le soglie sono approvate e centralizzate in `THRESHOLDS`. La stagionalità si presenta come «possibile tendenza stagionale».
+
+**Verifiche del ciclo di chiusura:**
+- **Metriche incomplete.** Analisi e Revisione usano la stessa dichiarazione di Home e Movimenti (`data.monthStatus`), con un controllo di coerenza nel browser.
+- **Limite di 16.** Con 18 movimenti selezionati non viene scritto nulla.
+- **Categorie personalizzate.** Integrità (due livelli, archivio nel motore), compatibilità (capacità `m5-intelligence`, rifiuto nelle versioni precedenti) e riproducibilità (round trip byte per byte, `insights.test.js`).
+- **Mesi parziali.** Le variazioni dichiarano i giorni trascorsi e il confronto con l'intero periodo precedente.
+
+**Signature Editorial** è approvata. Progressive disclosure delle scadenze, panoramica di Analisi più compatta ed evoluzione dei grafici sono rinviate alla fase Signature Experience (EB-16).

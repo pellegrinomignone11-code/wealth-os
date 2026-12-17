@@ -29,7 +29,14 @@ export const THRESHOLDS = Object.freeze({
   smallMinor: 1000n,         // small repeated purchases: ≤ 10 € …
   smallPerMonth: 4,          // … at least 4 a month at the same merchant, on average over 3 complete months
   lifestyleMonths: 12,       // lifestyle inflation: 12 complete months (6 recent vs 6 before)
-  projectionMonths: 3        // annual projection: at least 3 complete months for the historical part
+  projectionMonths: 3,       // annual projection: at least 3 complete months for the historical part
+  signalDays: 90,            // anomalies shown in Analisi: the last 90 days
+  stableBp: 1000,            // recurring increase: the earlier payments within ±10 %
+  unusualPercentile: 95,     // unusual payment: above the 95th percentile
+  aboveBp: 1000,             // lifestyle: a month counts as «above» when ≥ 10 % over the earlier average …
+  structuralMonths: 5,       // … structural change: above in ≥ 5 of the last 6 months …
+  recurringMonths: 2,        // … recurring: 2–4 months; occasional: 1
+  opportunityMinMinor: 500n  // an opportunity worth at least 5 € a month
 })
 
 const ECONOMIC = new Set(['income', 'expense'])
@@ -188,7 +195,7 @@ export function trends(all, today) {
 // ---------- 2.3 Anomalies ----------
 // Each: stable key (for «Ignora»), observed value, historical reference, reason, the movements to verify. A statistical
 // signal, never a fraud verdict.
-export function anomalies(all, today, { dismissed = new Set(), within: days90 = 90, from = null, to = null } = {}) {
+export function anomalies(all, today, { dismissed = new Set(), within: days90 = THRESHOLDS.signalDays, from = null, to = null } = {}) {
   const out = []
   // Candidates: the last 90 days by default, or the dates [from, to] (a month in the review). Each is compared with
   // its own history only: indexed by category group and date (no scan of the whole book per candidate).
@@ -220,7 +227,7 @@ export function anomalies(all, today, { dismissed = new Set(), within: days90 = 
     if (!inWindow(last.date) || out.some(o => o.movementIds[0] === last.id)) continue // one signal per payment
     const prior = list.slice(-4, -1).map(x => x.minor)
     const ref = median(prior)
-    const regular = prior.every(x => abs(x - ref) * 10n <= ref) // the earlier payments were stable (±10 %)
+    const regular = prior.every(x => abs(x - ref) * 10000n <= ref * BigInt(THRESHOLDS.stableBp)) // the earlier payments were stable
     const bp = changeBp(last.minor, ref)
     if (regular && bp !== null && bp >= THRESHOLDS.increaseBp)
       out.push({ key: `increase:${merchant}:${last.id}`, type: 'increase', date: last.date, groupId: last.groupId, merchant, observed: last.minor, reference: ref, bp,
@@ -249,7 +256,7 @@ export function anomalies(all, today, { dismissed = new Set(), within: days90 = 
       if (l.merchant) seen.add(l.merchant)
       if (!first || !inWindow(l.date) || i < THRESHOLDS.unusualPayments) continue
       const earlier = purchases.slice(0, i).map(x => x.minor).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      const p95 = earlier[Math.floor(earlier.length * 0.95)]
+      const p95 = earlier[Math.floor(earlier.length * THRESHOLDS.unusualPercentile / 100)]
       if (l.minor > p95 && l.minor >= THRESHOLDS.anomalyMinMinor && !out.some(o => o.movementIds[0] === l.id))
         out.push({ key: `unusual:${l.id}`, type: 'unusual', date: l.date, groupId: l.groupId, merchant: l.merchant, observed: l.minor, reference: p95,
           reason: `Primo pagamento a questo esercente, superiore al 95 % dei ${earlier.length} pagamenti precedenti.`, movementIds: [l.id] })
@@ -353,10 +360,10 @@ export function lifestyle(all, today) {
   const categories = []
   for (const id of groups) {
     const ref = avg(before, s => s.byGroup.get(id) ?? 0n)
-    const above = recent.filter(s => (s.byGroup.get(id) ?? 0n) > ref + ref / 10n).length
+    const above = recent.filter(s => (s.byGroup.get(id) ?? 0n) > ref + ref * BigInt(THRESHOLDS.aboveBp) / 10000n).length
     const now = avg(recent, s => s.byGroup.get(id) ?? 0n)
     if (above === 0 || now - ref < THRESHOLDS.trendMinMinor) continue
-    categories.push({ id, recent: now, before: ref, delta: now - ref, monthsAbove: above, kind: above >= 5 ? 'structural' : above >= 2 ? 'recurring' : 'occasional' })
+    categories.push({ id, recent: now, before: ref, delta: now - ref, monthsAbove: above, kind: above >= THRESHOLDS.structuralMonths ? 'structural' : above >= THRESHOLDS.recurringMonths ? 'recurring' : 'occasional' })
   }
   categories.sort((a, b) => (b.delta > a.delta ? 1 : -1))
   return { sufficient: true, months: { recent: recent.map(s => s.month), before: before.map(s => s.month) }, income, expenses,
@@ -397,7 +404,7 @@ export function opportunities(all, today, { subscriptions = [], dismissed = new 
     for (const [id, total] of disc) {
       if (!full.every(s => all.some(l => l.month === s.month && l.groupId === id && l.need === 'discretionary' && l.needConfirmed))) continue
       const base = divRound(total, 3n), monthly = divRound(base * pct, 10000n)
-      if (monthly < 500n) continue
+      if (monthly < THRESHOLDS.opportunityMinMinor) continue
       out.push({ key: `discretionary:${id}`, type: 'discretionary', label: id, evidence: `Spesa discrezionale presente in ciascuno degli ultimi 3 mesi, media ${eur(base)}.`,
         reason: 'Spesa discrezionale ricorrente.', monthly, annual: monthly * 12n, base, reductionBp,
         assumption: `Ipotesi: riduzione del ${reductionBp / 100} % della media mensile.`, movementIds: [] })
@@ -446,23 +453,46 @@ export function review(all, month, today, { subscriptions = [], dismissedAnomali
     toVerify: overdue.filter(o => monthOf(o.date) <= month) }
 }
 
-// ---------- Suggested structure (editable; never assumed for a whole category without the person's choice) ----------
-// Suggestions for the approved default categories only; the person's choice (category or single movement) prevails.
+// ---------- Suggested structure (D74: editable, explained, never imposed) ----------
+// Suggestions for the approved default categories; a custom category (P03-T2) is suggested from its parent category
+// or, at the top level, from the icon the person chose for it. Precedence: the person's choice on the single movement,
+// then on the category, then on its parent; only then a suggestion. Discretionary analyses (lifestyle, opportunities)
+// read confirmed choices only (needConfirmed), never suggestions.
 export const STRUCTURE_SUGGESTIONS = Object.freeze({
   groceries: { nature: 'variable', need: 'essential' }, health: { nature: 'variable', need: 'essential' },
   transport: { nature: 'variable', need: 'essential' }, fuel: { nature: 'variable', need: 'essential' },
   restaurants: { nature: 'variable', need: 'discretionary' }, leisure: { nature: 'variable', need: 'discretionary' },
   shopping: { nature: 'variable', need: 'discretionary' }, subscriptions: { nature: 'fixed', need: null }, fees: { nature: 'variable', need: null }
 })
-export function structureResolver(records, parentOf = () => undefined) {
+// Icons a custom category may carry (CATEGORY_ICONS) that speak of a kind of spending; the others suggest nothing.
+export const ICON_SUGGESTIONS = Object.freeze({
+  groceries: 'groceries', health: 'health', transport: 'transport', fuel: 'fuel', restaurants: 'restaurants', leisure: 'leisure',
+  shopping: 'shopping', subscriptions: 'subscriptions', bed: 'health', percent: 'fees'
+})
+export function structureResolver(records, parentOf = () => undefined, { iconOf = () => undefined, labelOf = id => id } = {}) {
   const byCategory = new Map(), byMovement = new Map()
   for (const r of records) if (r.kind === 'structure' && r.state === 'active') (r.value.scope === 'category' ? byCategory : byMovement).set(r.key, r.value)
-  return (movement, categoryId) => {
-    const own = byMovement.get(movement.id)
-    if (own) return { nature: own.nature, need: own.need, origin: 'movement' }
-    const cat = byCategory.get(categoryId) ?? byCategory.get(parentOf(categoryId))
-    if (cat) return { nature: cat.nature, need: cat.need, origin: 'category' }
-    const s = STRUCTURE_SUGGESTIONS[categoryId] ?? STRUCTURE_SUGGESTIONS[parentOf(categoryId)]
-    return s ? { nature: s.nature, need: s.need, origin: 'suggested' } : { nature: null, need: null, origin: 'none' }
+  const suggestion = categoryId => {
+    const own = STRUCTURE_SUGGESTIONS[categoryId]
+    if (own) return { ...own, reason: 'Suggerita per la categoria predefinita' }
+    const parent = parentOf(categoryId)
+    if (parent) {
+      const fromParent = byCategory.get(parent)
+      if (fromParent) return { nature: fromParent.nature, need: fromParent.need, reason: `Suggerita dalla scelta sulla categoria «${labelOf(parent)}»` }
+      if (STRUCTURE_SUGGESTIONS[parent]) return { ...STRUCTURE_SUGGESTIONS[parent], reason: `Suggerita dalla categoria «${labelOf(parent)}»` }
+    }
+    const icon = ICON_SUGGESTIONS[iconOf(categoryId)] ?? (parent ? ICON_SUGGESTIONS[iconOf(parent)] : undefined)
+    if (icon && STRUCTURE_SUGGESTIONS[icon]) return { ...STRUCTURE_SUGGESTIONS[icon], reason: 'Suggerita dall’icona scelta per la categoria' }
+    return null
   }
+  const resolve = (movement, categoryId) => {
+    const own = byMovement.get(movement.id)
+    if (own) return { nature: own.nature, need: own.need, origin: 'movement', reason: 'Scelta su questo movimento' }
+    const cat = byCategory.get(categoryId)
+    if (cat) return { nature: cat.nature, need: cat.need, origin: 'category', reason: 'Scelta sulla categoria' }
+    const s = suggestion(categoryId)
+    return s ? { nature: s.nature, need: s.need, origin: 'suggested', reason: s.reason } : { nature: null, need: null, origin: 'none', reason: 'Non classificata' }
+  }
+  resolve.suggestion = suggestion
+  return resolve
 }

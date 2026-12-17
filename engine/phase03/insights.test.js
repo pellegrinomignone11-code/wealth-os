@@ -202,10 +202,10 @@ test('M5 · anomalie spiegate, esercenti senza fusioni deboli, abitudini solo se
   // Structure: suggestions editable; the person's choice (category, then single movement) prevails; unclassified kept.
   const resolve = I.structureResolver([{ kind: 'structure', state: 'active', key: 'cafe', value: { scope: 'category', nature: 'variable', need: 'discretionary' } },
     { kind: 'structure', state: 'active', key: ms[0].id, value: { scope: 'movement', nature: 'fixed', need: 'essential' } }])
-  assert.deepEqual(resolve(ms[1], 'cafe'), { nature: 'variable', need: 'discretionary', origin: 'category' })
-  assert.deepEqual(resolve(ms[0], 'food'), { nature: 'fixed', need: 'essential', origin: 'movement' })
-  assert.deepEqual(resolve(ms[3], 'groceries'), { nature: 'variable', need: 'essential', origin: 'suggested' })
-  assert.deepEqual(resolve(ms[3], 'other'), { nature: null, need: null, origin: 'none' })
+  assert.deepEqual(resolve(ms[1], 'cafe'), { nature: 'variable', need: 'discretionary', origin: 'category', reason: 'Scelta sulla categoria' })
+  assert.deepEqual(resolve(ms[0], 'food'), { nature: 'fixed', need: 'essential', origin: 'movement', reason: 'Scelta su questo movimento' })
+  assert.deepEqual(resolve(ms[3], 'groceries'), { nature: 'variable', need: 'essential', origin: 'suggested', reason: 'Suggerita per la categoria predefinita' })
+  assert.deepEqual(resolve(ms[3], 'other'), { nature: null, need: null, origin: 'none', reason: 'Non classificata' })
   const s = I.structure(I.lines(ms, CLS, { structureOf: resolve }), I.period({ kind: 'month', value: '2026-07' }, today))
   assert.equal(s.need.discretionary + s.need.essential + s.need.unclassified, I.overview(all, { kind: 'month', value: '2026-07' }, today).expenses)
 })
@@ -287,4 +287,36 @@ test('P03-T2/T3 · categorie: nome, icona, due livelli, archivio senza cancellar
   assert.equal(await e2.exportBackup(), raw, 'restore replays categories, structure, recurrences, occurrences and imports byte for byte')
   const recs = await port2.transaction(['control', 'records'], 'readonly', async tx => tx.list('records', [(await tx.get('control', 'active')).activeBookId]))
   assert.deepEqual(['category', 'structure', 'recurrence', 'import'].map(k => recs.some(r => r.kind === k)), [true, true, true, true])
+})
+
+test('D74 · categorie personalizzate: suggerimenti spiegati (madre, icona), mai imposti; precedenze; discrezionali solo confermate', () => {
+  const parents = { bakery: 'groceries', kids: 'custom-top', gym: undefined }
+  const icons = { gym: 'leisure', 'custom-top': 'bank', plain: 'info' }
+  const labels = { groceries: 'Spesa', 'custom-top': 'Famiglia' }
+  const records = [{ kind: 'structure', state: 'active', key: 'custom-top', value: { scope: 'category', nature: 'fixed', need: 'essential' } },
+    { kind: 'structure', state: 'active', key: 'g1', value: { scope: 'movement', nature: 'variable', need: 'discretionary' } }]
+  const r = I.structureResolver(records, id => parents[id], { iconOf: id => icons[id], labelOf: id => labels[id] ?? id })
+  assert.deepEqual(r({ id: 'b1' }, 'bakery'), { nature: 'variable', need: 'essential', origin: 'suggested', reason: 'Suggerita dalla categoria «Spesa»' })
+  assert.deepEqual(r({ id: 'k1' }, 'kids'), { nature: 'fixed', need: 'essential', origin: 'suggested', reason: 'Suggerita dalla scelta sulla categoria «Famiglia»' },
+    'a choice on the parent is a suggestion for the subcategory, not a confirmed choice')
+  assert.deepEqual(r({ id: 'g0' }, 'gym'), { nature: 'variable', need: 'discretionary', origin: 'suggested', reason: 'Suggerita dall’icona scelta per la categoria' })
+  assert.deepEqual(r({ id: 'g1' }, 'gym'), { nature: 'variable', need: 'discretionary', origin: 'movement', reason: 'Scelta su questo movimento' }, 'the single movement prevails')
+  assert.deepEqual(r({ id: 'p1' }, 'plain'), { nature: null, need: null, origin: 'none', reason: 'Non classificata' }, 'no basis: unclassified, never guessed')
+  // Lifestyle and opportunities never count a suggested «discretionary»: only confirmed choices.
+  const ms = []
+  for (let i = 0; i < 13; i++) { const k = `${2025 + Math.floor((6 + i) / 12)}-${String((6 + i) % 12 + 1).padStart(2, '0')}`
+    ms.push(mov(k + '-01', 'salary', 200000n, 'Stipendio', 'income'), mov(k + '-05', 'gym', 5000n, 'Palestra')) }
+  const all = I.lines(ms, CLS, { structureOf: r })
+  assert.ok(all.filter(l => l.categoryId === 'gym').every(l => l.need === 'discretionary' && !l.needConfirmed))
+  assert.equal(I.lifestyle(all, '2026-07-20').discretionary, null)
+  assert.equal(I.opportunities(all, '2026-07-20').some(o => o.type === 'discretionary'), false)
+})
+
+test('D75 · soglie centralizzate e verificabili; stagionalità solo come possibile tendenza', () => {
+  assert.ok(Object.isFrozen(I.THRESHOLDS))
+  // Every threshold of P03-M5.md § 3 (D75), in one frozen object; the code reads no other constant for sufficiency.
+  assert.deepEqual(Object.keys(I.THRESHOLDS).sort(), ['aboveBp', 'anomalyFactor', 'anomalyHistory', 'anomalyMinMinor', 'averageMonths', 'categoryJumpBp', 'categoryJumpMinMinor',
+    'increaseBp', 'lifestyleMonths', 'opportunityMinMinor', 'patternExpenses', 'patternWeeks', 'projectionMonths', 'recurringMonths', 'seasonalMonths', 'signalDays', 'smallMinor',
+    'smallPerMonth', 'stableBp', 'structuralMonths', 'trendChangeBp', 'trendMinMinor', 'trendMonths', 'unusualPayments', 'unusualPercentile'])
+  assert.equal(I.THRESHOLDS.seasonalMonths, 24); assert.equal(I.THRESHOLDS.averageMonths, 3); assert.equal(I.THRESHOLDS.lifestyleMonths, 12)
 })

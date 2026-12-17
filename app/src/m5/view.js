@@ -11,8 +11,12 @@ const sign = minor => money(minor, { sign: true })
 const PERIOD_KIND = [['month', 'Mese'], ['quarter', 'Trimestre'], ['year', 'Anno'], ['custom', 'Intervallo']]
 const NATURE = { fixed: 'Fissa', variable: 'Variabile' }, NEED = { essential: 'Essenziale', discretionary: 'Discrezionale' }
 export const periodLabel = p => p.kind === 'month' ? monthLabel(p.value) : p.kind === 'quarter' ? `${p.value.slice(5)} ${p.value.slice(0, 4)}` : p.kind === 'year' ? p.value : `${day(p.from)} – ${day(p.to)}`
+// A partial period is compared with the whole previous one: the percentage always says so, with the days elapsed.
+export const partialNote = p => `periodo in corso, ${p.elapsed} ${p.elapsed === 1 ? 'giorno' : 'giorni'} su ${p.length}: confronto con l’intero periodo precedente`
 const changeLine = (o, field) => !o.change ? 'Periodo precedente senza dati: nessun confronto'
-  : `${sign(o.change[field])} (${percent(o.change[field + 'Bp'])}) rispetto a ${periodLabel(o.previous)}${o.partial ? ' · periodo in corso, confronto parziale' : ''}`
+  : `${sign(o.change[field])} (${percent(o.change[field + 'Bp'])}) rispetto a ${periodLabel(o.previous)}${o.partial ? ' · ' + partialNote(o.period) : ''}`
+// The same statement as Home and Movimenti when differences remain to be classified (metric-quality).
+export const qualityFlag = q => q?.quality === 'incomplete' ? `<p class="flag history-quality">Incompleto · ${plain(q.gap)} di differenze da classificare${q.months.length > 1 ? ` in ${q.months.length} mesi` : ''}</p>` : ''
 
 // ---------- Home link (inside .home-links, Home identity unchanged) ----------
 export const analysisRow = detail => `<button class="row" data-action="analysis">${glyph('wealth', ICON, 'accent')}<span class="row-text"><span>Analisi</span><span class="caption">${escape(detail)}</span></span><span class="row-trailing"></span>${glyph('chevron', ICON, 'quiet')}</button>`
@@ -28,6 +32,7 @@ export function overviewView(st, n) {
       : `<div class="ed-month"><button class="icon-button" data-action="m5-shift" data-id="-1" aria-label="Periodo precedente">${glyph('chevron', ICON, 'flip')}</button>
       <h2>${escape(periodLabel(o.period))}</h2><button class="icon-button" data-action="m5-shift" data-id="1" aria-label="Periodo successivo">${glyph('chevron', ICON)}</button></div>`}
     ${E.hero({ label: o.partial ? 'Spese effettive · periodo in corso' : 'Spese effettive', value: money(o.expenses), context: changeLine(o, 'expenses') })}
+    ${qualityFlag(st.quality)}
     ${E.pair([{ label: 'Entrate effettive', value: money(o.income) }, { label: 'Risparmio', value: sign(o.saving), note: o.rateBp === null ? 'Tasso N/D: nessuna entrata' : `Tasso ${percent(o.rateBp, false)}` }])}
     ${E.section('Ultimi 12 mesi', E.columns(series, { label: 'Spese per mese' }) + '<p class="caption ed-foot">Mesi senza dati: trattino, mai zero. Mese in corso tratteggiato.</p>')}
     ${E.section('Per categoria', o.top.length ? E.bars([...o.byGroup].filter(([, v]) => v !== 0n).sort((a, b) => (b[1] > a[1] ? 1 : -1)).map(([id, minor]) => ({ id, label: n.category(id), minor,
@@ -66,8 +71,9 @@ export function trendsView(st, n) {
     ${E.section('Categorie in movimento', t.moving.length ? E.rows(t.moving.map(m => E.row({ icon: m.direction === 'up' ? 'trend' : 'down', label: n.category(m.id),
       detail: `Media degli ultimi 3 mesi ${plain(m.recent)} contro ${plain(m.before)} dei 3 precedenti`, statusText: m.direction === 'up' ? 'In crescita' : 'In calo', trailing: `${percent(m.bp)}` })))
       : '<p class="caption">Nessuna variazione oltre il 20 % e 10,00 € al mese, o storico inferiore a 6 mesi completi.</p>')}
-    ${E.section('Stagionalità', t.seasonal ? (t.seasonal.length ? E.rows(t.seasonal.map(s => E.row({ icon: 'calendar', label: monthLabel('2000-' + s.month).replace(' 2000', ''),
-      detail: `Media su 2 anni ${plain(s.average)}`, trailing: percent(s.bp) }))) : '<p class="caption">Nessun mese stagionalmente più costoso.</p>')
+    ${E.section('Possibile tendenza stagionale', t.seasonal ? (t.seasonal.length ? E.rows(t.seasonal.map(s => E.row({ icon: 'calendar', label: monthLabel('2000-' + s.month).replace(' 2000', ''),
+      detail: `Media su 2 anni ${plain(s.average)} · possibile tendenza, non una certezza statistica`, trailing: percent(s.bp) }))) + E.note('Due anni di dati indicano una possibile tendenza stagionale: non bastano per una conclusione statistica.')
+      : '<p class="caption">Nessun mese stagionalmente più costoso.</p>')
       : '<p class="caption">Servono due anni completi di dati.</p>')}` })
 }
 
@@ -132,7 +138,7 @@ export function structureView(st, n) {
     ${E.section('Fisse e variabili', E.bars([bar('Fisse', s.nature.fixed), bar('Variabili', s.nature.variable), bar('Non classificate', s.nature.unclassified)]))}
     ${E.section('Essenziali e discrezionali', E.bars([bar('Essenziali', s.need.essential), bar('Discrezionali', s.need.discretionary), bar('Non classificate', s.need.unclassified)]))}
     ${E.section('Per categoria', E.rows(st.structureRows.map(r => E.row({ icon: CATEGORY_GLYPH[r.id] ?? 'shopping', label: n.category(r.id),
-      detail: `${r.nature ? NATURE[r.nature] : 'Non classificata'} · ${r.need ? NEED[r.need] : 'non classificata'}`, statusText: r.origin === 'suggested' ? 'Suggerita' : '', action: 'm5-open', id: 'structure|' + r.id }))))}
+      detail: `${r.nature ? NATURE[r.nature] : 'Non classificata'} · ${r.need ? NEED[r.need] : 'non classificata'} · ${r.reason}`, statusText: r.origin === 'suggested' ? 'Suggerita' : '', action: 'm5-open', id: 'structure|' + r.id }))))}
     ${E.note('Le classificazioni suggerite sono modificabili. Una scelta sulla categoria vale per tutte le sue spese, tranne quelle classificate una per una dal dettaglio dei movimenti.')}` })
 }
 export function classifyView(p, title, detail) {
@@ -140,7 +146,7 @@ export function classifyView(p, title, detail) {
     <p class="ed-context">${escape(detail)}</p>
     <p class="label ed-gap">Natura</p>${E.segmented('m5-nature', [['fixed', 'Fissa'], ['variable', 'Variabile'], ['', 'Non classificata']], id => (p.nature ?? '') === id)}
     <p class="label ed-gap">Necessità</p>${E.segmented('m5-need', [['essential', 'Essenziale'], ['discretionary', 'Discrezionale'], ['', 'Non classificata']], id => (p.need ?? '') === id)}
-    ${p.origin === 'suggested' ? E.note('Classificazione suggerita: salvala o cambiala per renderla tua.') : ''}
+    ${p.origin === 'suggested' ? E.note(`${p.reason}. Salvala o cambiala per renderla tua: finché non la confermi non entra nelle analisi delle spese discrezionali.`) : p.reason ? E.note(p.reason, 'check') : ''}
     ${E.formError(p.error)}
     ${E.primary('m5-classify-save', 'Salva', { disabled: p.busy })}` })
 }
@@ -203,7 +209,8 @@ export function reviewView(st, n, base) {
       <h2>${escape(monthLabel(r.month))}</h2><button class="icon-button" data-action="m5-review-shift" data-id="1" aria-label="Mese successivo">${glyph('chevron', ICON)}</button></div>
     <p class="ed-context">${E.status(REVIEW_STATUS[r.status])} ${r.status === 'closed' ? 'Cifre del rendiconto certificato, riproducibili' : r.status === 'current' ? 'Valori parziali, il mese non è finito' : 'Il periodo contabile resta aperto'}</p>
     ${E.hero({ label: 'Risparmio', value: sign(o.saving), context: o.rateBp === null ? 'Tasso N/D' : `Tasso di risparmio ${percent(o.rateBp, false)}` })}
-    ${E.pair([{ label: 'Entrate', value: money(o.income) }, { label: 'Spese', value: money(o.expenses), note: o.change ? `${percent(o.change.expensesBp)} sul mese precedente` : 'Nessun confronto' }])}
+    ${qualityFlag(st.quality)}
+    ${E.pair([{ label: 'Entrate', value: money(o.income) }, { label: 'Spese', value: money(o.expenses), note: o.change ? `${percent(o.change.expensesBp)} sul mese precedente${o.partial ? ` (mese in corso, ${o.period.elapsed} giorni su ${o.period.length})` : ''}` : 'Nessun confronto' }])}
     ${E.section('Principali categorie', o.top.length ? E.bars(o.top.map(t => ({ id: t.id, label: n.category(t.id), minor: t.minor, shareBp: t.shareBp ?? 0, detail: percent(t.shareBp, false) })), 'm5-drill') : '<p class="caption">Nessuna spesa.</p>')}
     ${E.section('Variazioni significative', r.variations.length ? E.rows(r.variations.map(v => E.row({ icon: v.delta > 0n ? 'trend' : 'down', label: n.category(v.id), detail: `${plain(v.before)} → ${plain(v.now)}`, trailing: sign(v.delta) })))
       : '<p class="caption">Nessuna variazione di almeno 50,00 € per categoria.</p>')}

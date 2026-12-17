@@ -38,7 +38,7 @@ function movementRow(m, names, selection) {
 // The list: the month's ledger totals first (the reference), then search, filters, and the movements by day.
 export function movementsView(h, st) {
   const s = st.summary
-  return `<main class="home history">${head('Movimenti', 'history-back', st.selection
+  return `<main class="home history ${st.selection ? 'selecting' : ''}">${head('Movimenti', 'history-back', st.selection
       ? `<button class="text-button history-head-action" data-action="history-select">Fine</button>`
       : `<button class="text-button history-head-action" data-action="history-select" aria-label="Seleziona più movimenti per esportarli">Seleziona</button>`)}
     ${st.notice ? `<p class="flag history-notice" role="status">${escape(st.notice)}</p>` : ''}
@@ -263,6 +263,7 @@ export const HISTORY_CSS = `
 .history-check.on { background: var(--gold); border-color: var(--gold); }
 .history-more { margin-top: var(--s5); }
 .history-export { display: block; margin: var(--s4) auto 0; }
+.history.selecting { padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom) + 96px); } /* the last row stays above the selection bar */
 .history-bar { position: fixed; z-index: 4; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 78px); max-width: 472px; margin: 0 auto; padding: var(--s3) var(--s4);
   display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--s3); border: 1px solid var(--divider); border-radius: var(--radius); background: #0E1014F2; color: var(--ivory); }
 .history-bar .secondary { width: auto; min-height: 44px; padding: 0 var(--s4); margin-left: auto; }

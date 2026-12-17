@@ -27,7 +27,8 @@ export async function analysisBase() {
   const merchantName = new Map(merchantRecords.filter(r => r.state === 'active').map(r => [r.key, r.value.name]))
   // Merchant identity: a confirmed merchant (alias) first, else the exact normalised name; never a weak similarity.
   const merchantOf = m => { const k = matchMerchant(m.reason, merchantRecords); return k ? 'M:' + k : normalizeMerchant(m.reason) || null }
-  const structureOf = I.structureResolver(plans.records, parentOf)
+  const labels = new Map(h.ledger.map(a => [a.id, categories.get(a.id)?.label ?? a.label]))
+  const structureOf = I.structureResolver(plans.records, parentOf, { iconOf: id => categories.get(id)?.icon, labelOf: id => labels.get(id) ?? id })
   const all = I.lines(h.movements, id => classes.get(id), { parentOf, merchantOf, structureOf })
   const subscriptions = plans.recurrences.filter(r => r.kind === 'subscription').map(r => subscriptionView(r,
     Object.entries(plans.decisions[r.id] ?? {}).filter(([, d]) => d?.minor).sort(([a], [b]) => a < b ? -1 : 1).map(([date, d]) => ({ date, minor: d.minor }))))
@@ -36,7 +37,7 @@ export async function analysisBase() {
   const display = new Map()
   for (const l of all) if (l.merchant && !l.merchant.startsWith('M:') && !display.has(l.merchant)) display.set(l.merchant, h.byId.get(l.rootId)?.reason ?? l.merchant)
   const book = await data.store.port.transaction(['books'], 'readonly', tx => tx.get('books', ctx.activeBookId))
-  cache = { key, h, plans, all, classes, categories, parentOf, subscriptions, dismissed, merchantName, display, closedThrough: book?.meta.closed.at(-1) ?? null,
+  cache = { key, h, plans, all, classes, categories, parentOf, structureOf, subscriptions, dismissed, merchantName, display, closedThrough: book?.meta.closed.at(-1) ?? null,
     today: h.today, isDismissed: k => dismissed.has(slug('m5:' + k)) }
   return cache
 }

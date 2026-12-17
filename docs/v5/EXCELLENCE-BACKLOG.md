@@ -40,6 +40,8 @@ Corretto subito, secondo il principio 3: il controllo D68 rileggeva l'intero lib
 | EB-12 | **Risolto** (Phase 03, M5) | La revisione mensile cercava le anomalie su tutto lo storico, confrontando ogni acquisto con tutti gli altri | 35 s a 50.000 movimenti: schermata inutilizzabile | `p03-m5-bench.json` | Candidati limitati al mese della revisione; storico per gruppo di categorie indicizzato per data: 0,29 s a 50.000 | — |
 | EB-13 | Aperto · bassa | Anomalie a 50.000 movimenti: 0,32 s (pagamento insolito: percentile ricalcolato per ogni primo esercente) | Solo alla prima apertura di Analisi dopo una scrittura (risultato memorizzato per revisione) | `p03-m5-bench.json` | Percentile incrementale (albero ordinato) | — |
 | EB-14 | Aperto · media | Analisi legge l'intera cronologia alla prima apertura dopo ogni scrittura (stessa causa di EB-02) | 0,4 s a 10.000, circa 2,3 s a 50.000 (misura M1); i calcoli successivi sono memorizzati | EB-02 | Lettura incrementale per revisione (solo gli eventi nuovi) | EB-02 |
+| EB-15 | Aperto · futura (D73) | Operazioni multiple limitate a 16 comandi atomici (piano D36) | Selezioni più ampie vanno divise in più operazioni esplicite; nessuna modifica parziale | `m5.p03.test.mjs` (18 selezionati: rifiuto integrale) | Nuovo contratto atomico sul modello di C3 (fino a 1.000), con anteprima e verifica dedicate | Decisione del PO |
+| EB-16 | Aperto · futura (Signature Experience) | Rifiniture estetiche approvate per la fase successiva | — | — | Progressive disclosure nel dettaglio delle scadenze; panoramica di Analisi più compatta; evoluzione dei grafici | Fase Signature Experience |
 
 ## 3. Regole del registro
 

@@ -100,6 +100,37 @@ Implementati nel candidato integrato (capacità `m3-radar` e `c3-import`), solo 
 
 Candidato unico di Phase 03 (mandato «Final Feature Completion», 16/12/2026): M5, P03-T1–T4, F-2 (registrazione anticipata solo per pagamenti avvenuti, con data esplicita), giroconti importati senza doppio conteggio, Signature Editorial sulle schermate secondarie. Capacità nuova: `m5-intelligence`. Contratti: `P03-M5.md`; consegna: `PHASE03-FINAL.md`. Non certificato.
 
+## D73 — Operazioni multiple (Product Owner, 17/12/2026, definitiva)
+
+Il limite resta di **16 comandi atomici** per operazione (piano D36 verificato). Oltre il limite l'operazione viene rifiutata per intero prima di ogni scrittura, con il messaggio «Al massimo 16 movimenti per operazione», senza modifiche parziali. Non si sviluppa ora un nuovo contratto: l'estensione è registrata come EB-15.
+
+## D74 — Classificazioni analitiche delle categorie personalizzate (Product Owner, 17/12/2026, definitiva)
+
+Le categorie personalizzate (P03-T2) hanno le due dimensioni indipendenti: fissa / variabile / non classificata ed essenziale / discrezionale / non classificata.
+
+- **Suggerimenti.** Ognuno porta il proprio motivo; sono modificabili e mai imposti. In ordine:
+  - dalla categoria predefinita;
+  - dalla scelta sulla categoria madre, o dalla madre predefinita;
+  - dall'icona scelta.
+
+  Senza alcuna base la categoria resta non classificata.
+- **Precedenza.** Prima la scelta sul singolo movimento, poi la scelta sulla categoria. Per una sottocategoria la scelta sulla madre resta un suggerimento.
+- **Analisi discrezionali.** Stile di vita e opportunità usano solo classificazioni confermate.
+
+## D75 — Sufficienza analitica (Product Owner, 17/12/2026, definitiva)
+
+- Le soglie di `P03-M5.md` § 3 sono approvate. Restano centralizzate in `THRESHOLDS` (oggetto congelato), documentate e verificate dai test.
+- La stagionalità su 24 mesi si presenta come «possibile tendenza stagionale», mai come certezza statistica.
+- Le variazioni percentuali di un periodo in corso dichiarano sempre i giorni trascorsi e che il confronto è con l'intero periodo precedente.
+
+## Direzione estetica approvata (17/12/2026)
+
+Signature Editorial è approvata. Per la futura fase Signature Experience, senza un ciclo grafico separato, sono registrati:
+
+- progressive disclosure nel dettaglio delle scadenze;
+- una panoramica di Analisi più compatta;
+- un'ulteriore evoluzione dei grafici.
+
 ## Direttiva — Signature Editorial (Product Owner, 16/12/2026)
 
 Approvata la direzione estetica «Signature Editorial» come evoluzione del Design System per le schermate secondarie: Financial Radar, Calendario, Abbonamenti, Ricorrenze, Smart Import, Movimenti e dettagli. Home, Conti e Quick Entry restano invariati. Si integra nel prossimo ciclo insieme a M5 e alle attività P03-T1–T4, con Feature-First e Autonomous Development Protocol; nessun ciclo solo grafico; screenshot delle schermate implementate. Regole: `DESIGN-SYSTEM.md` § 13.

@@ -50,6 +50,20 @@ function names() { const c = data.choices(); return { category: x => c.categorie
 const helpers = base => ({ merchant: key => merchantLabel(base, key) })
 
 // ---------- Analysis ----------
+// Same quality statement as Home and Movimenti (metric-quality, data.monthStatus): a period is incomplete while any of
+// its months has differences to classify, with their amount. Memoised on the analytic base key.
+async function periodQuality(base, period) {
+  const k = `${base.key}|quality|${period.from}|${period.to}`
+  if (memo.has(k)) return memo.get(k)
+  const months = []
+  for (let m = period.from.slice(0, 7); m <= period.to.slice(0, 7) && m <= base.today.slice(0, 7); ) {
+    months.push(m); const [y, mo] = m.split('-').map(Number); m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}` }
+  const statuses = await Promise.all(months.map(m => data.monthStatus(m)))
+  const open = statuses.map((s, i) => ({ ...s, month: months[i] })).filter(s => s.quality === 'incomplete')
+  const result = open.length ? { quality: 'incomplete', gap: open.reduce((t, s) => t + BigInt(s.gap), 0n), months: open.map(s => s.month) } : { quality: 'complete' }
+  memo.set(k, result)
+  return result
+}
 async function state() {
   const base = await analysisBase()
   const today = base.today
@@ -59,7 +73,8 @@ async function state() {
   const trends = derive(base, 'trends', 0, () => I.trends(base.all, today))
   const anomalies = derive(base, 'anomalies', 0, () => I.anomalies(base.all, today).filter(a => !base.isDismissed(a.key)))
   const opportunities = derive(base, 'opportunities', 0, () => I.opportunities(base.all, today, { subscriptions: base.subscriptions }).filter(o => !base.isDismissed(o.key)))
-  return { base, today, spec: m5.spec, overview, series, trends, anomalies, opportunities, notice: m5.notice, fromText: m5.fromText ?? '', toText: m5.toText ?? '', error: m5.error }
+  const quality = await periodQuality(base, overview.period)
+  return { base, today, spec: m5.spec, overview, series, trends, anomalies, opportunities, quality, notice: m5.notice, fromText: m5.fromText ?? '', toText: m5.toText ?? '', error: m5.error }
 }
 export async function drawAnalysis() {
   if (!m5.stack.length) m5.stack = [{ name: 'overview' }]
@@ -80,7 +95,7 @@ export async function drawAnalysis() {
     case 'opportunities': return V.opportunitiesView(st, n, b)
     case 'opportunity': return V.opportunityView(p, n, b, I.simulate)
     case 'projection': return V.projectionView({ projection: derive(st.base, 'projection', m5.scenarioBp, () => projection(st.base, m5.scenarioBp)), scenarioBp: m5.scenarioBp })
-    case 'review': return V.reviewView({ review: derive(st.base, 'review', m5.reviewMonth, () => review(st.base, m5.reviewMonth)) }, n, b)
+    case 'review': { const r = derive(st.base, 'review', m5.reviewMonth, () => review(st.base, m5.reviewMonth)); return V.reviewView({ review: r, quality: await periodQuality(st.base, r.overview.period) }, n, b) }
     default: return V.overviewView(st, n)
   }
 }
@@ -111,8 +126,8 @@ async function ensureRadar(base) {
   radarCache = { key: base.key, items: [...past.filter(i => i.date < base.today), ...await radarItems(base)] }
 }
 function structureRows(base) {
-  const resolve = I.structureResolver(base.plans.records, base.parentOf)
-  return data.choices().expenseCategories.map(id => ({ id, ...resolve({ id: '-' }, id) }))
+  // Every active expense category, the custom ones (P03-T2) included, with the reason of its classification (D74).
+  return data.choices().expenseCategories.map(id => ({ id, ...base.structureOf({ id: '-' }, id) }))
 }
 const linesOf = (base, ids) => {
   const set = new Set(ids)
@@ -176,7 +191,7 @@ export const m5Actions = {
     if (kind === 'structure') {
       const row = structureRows(st.base).find(r => r.id === a)
       const rec = st.base.plans.records.find(r => r.kind === 'structure' && r.key === a)
-      push({ name: 'classify', scope: 'category', key: a, version: rec?.version ?? 0, nature: row.nature, need: row.need, origin: row.origin,
+      push({ name: 'classify', scope: 'category', key: a, version: rec?.version ?? 0, nature: row.nature, need: row.need, origin: row.origin, reason: row.reason,
         title: names().category(a), detail: 'Classificazione della categoria: vale per tutte le sue spese, salvo eccezioni sui singoli movimenti.' })
     }
   },
@@ -185,7 +200,8 @@ export const m5Actions = {
     const m = base.h.byId.get(el.dataset.id)
     const line = base.all.find(l => l.id === el.dataset.id && l.class === 'expense')
     const rec = base.plans.records.find(r => r.kind === 'structure' && r.key === el.dataset.id)
-    push({ name: 'classify', scope: 'movement', key: el.dataset.id, version: rec?.version ?? 0, nature: line?.nature ?? null, need: line?.need ?? null, origin: line?.structureOrigin,
+    const why = base.structureOf(m, line?.categoryId)
+    push({ name: 'classify', scope: 'movement', key: el.dataset.id, version: rec?.version ?? 0, nature: line?.nature ?? null, need: line?.need ?? null, origin: line?.structureOrigin, reason: why.reason,
       title: m?.reason || 'Movimento', detail: `Solo questo movimento · ${V.periodLabel({ kind: 'custom', from: m.date, to: m.date })}` })
   },
   'm5-nature': (s, el) => { const p = top(); p.nature = el.dataset.id || null },
