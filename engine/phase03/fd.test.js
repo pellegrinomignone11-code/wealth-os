@@ -8,6 +8,7 @@ import { memoryStore } from '../persistence/memory.js'
 import { command, credit, seed, send } from '../accounts/fixtures.js'
 import { liquidityBreakdown } from '../experimental/card-matching.js'
 import { PHASE03 } from './index.js'
+import { bound } from './qa/bound.js'
 import { coverage } from './coverage.js'
 import { allocateRefund, text } from './allocation.js'
 import { associationState, calendar, forecast, occurrenceView, startingLiquidity } from './radar.js'
@@ -15,7 +16,7 @@ import { associationState, calendar, forecast, occurrenceView, startingLiquidity
 const day = today => ({ today, timestamp: today + 'T10:00:00.000Z' })
 async function book(today) {
   const port = memoryStore({ extraStores: PHASE03.stores })
-  const e = createEngine(port, { accountsEnabled: true, clock: () => day(today), phase03: PHASE03 })
+  const e = bound(createEngine(port, { accountsEnabled: true, clock: () => day(today), phase03: PHASE03 }), port)
   await seed(e, 'fd', '500000')
   for (const [id, cls] of [['subs', 'expense'], ['salary', 'income']])
     await send(e, command('cat-' + id, 'account', { account: { id, class: cls, label: id, currency: 'EUR', openingDate: '2000-01-01', monetary: false } }))
@@ -52,18 +53,21 @@ test('FD-1 · scadenze decise e ancora aperte: nel calendario e nel forecast per
   const decisions = { netflix: { '2026-02-28': partial, '2026-03-31': { ...wrong, integrity }, '2026-06-30': { ...wrong, integrity } } }
   const dues = r => calendar([r], today, 30, decisions).filter(i => i.date < today).map(i => [i.due, i.status, i.amount])
   const open = [['2026-02-28', 'partial', 799n], ['2026-03-31', 'verify', 1299n], ['2026-06-30', 'verify', 1299n]]
-  const unconfirmed = ['2026-05-31', 'overdue', 1299n] // never decided, within the two-month window: «Da confermare»
-  const withUnconfirmed = [open[0], open[1], unconfirmed, open[2]]
-  assert.deepEqual(dues(netflix()), withUnconfirmed, 'active: beyond the 62-day window too, each once')
-  assert.deepEqual(dues(netflix({ state: 'suspended' })), withUnconfirmed, 'suspended: the debts stay')
-  assert.deepEqual(dues(netflix({ state: 'ended', endedOn: '2026-06-30' })), open, 'ended: the debts stay')
-  // Never decided and older than the window: not a known debt (only «Da confermare» within two months).
-  assert.equal(calendar([netflix()], today, 30, {}).some(i => i.due === '2026-03-31'), false)
+  // Structural Hardening § 1 (supersedes the R5 residual of the Final Differential): every matured due still owed stays,
+  // the undecided ones too, whatever their age. A plan of an earlier build has no lifecycle history: suspended, it
+  // matures nothing after its last change (changedOn); without that date, only the dues already decided are certain.
+  const undecided = due => [due, 'overdue', 1299n]
+  const all = [undecided('2026-01-31'), open[0], open[1], undecided('2026-04-30'), undecided('2026-05-31'), open[2]]
+  assert.deepEqual(dues(netflix()), all, 'active: every matured due, each once')
+  assert.deepEqual(dues(netflix({ state: 'suspended' })), open, 'suspended, history unknown: the decided debts stay')
+  const paused = r => calendar([r], today, 30, decisions, { changedOn: { netflix: '2026-04-15' } }).filter(i => i.date < today).map(i => [i.due, i.status, i.amount])
+  assert.deepEqual(paused(netflix({ state: 'suspended' })), [undecided('2026-01-31'), open[0], open[1], open[2]], 'suspended on 15/04: dues up to the pause')
+  assert.deepEqual(dues(netflix({ state: 'ended', endedOn: '2026-06-30' })), all, 'ended: every due up to the end')
   const f = forecast(5000n, calendar([netflix({ state: 'suspended' })], today, 30, decisions), today, 30)
-  assert.equal(f.balance, 5000n - 799n - 1299n - 1299n - 1299n, 'every open residue is forecast')
+  assert.equal(f.balance, 5000n - 799n - 1299n - 1299n, 'every open residue is forecast')
   assert.equal(f.status, 'none')
   const g = forecast(3000n, calendar([netflix({ state: 'ended', endedOn: '2026-06-30' })], today, 30, decisions), today, 30)
-  assert.deepEqual([g.status, g.deficit.date, g.deficit.amount], ['future', today, 397n], 'the debts already payable fall due today')
+  assert.deepEqual([g.status, g.deficit.date, g.deficit.amount], ['future', today, 799n + 4n * 1299n + 1299n - 3000n], 'the debts already payable fall due today')
 })
 
 // ---------- FD-2 · D77: the net of earlier partial payments, read now ----------

@@ -3,6 +3,9 @@
 // become ledger events by themselves: an occurrence turns into a movement only through a confirmed engine command.
 // Amounts: BigInt cents. Dates: civil 'YYYY-MM-DD' strings (no time zones involved).
 
+import { dueBook, dueView, versionsOf } from './dues.js'
+import { settlement } from './settlement.js'
+
 export const FREQUENCIES = Object.freeze({ weekly: { days: 7 }, monthly: { months: 1 }, quarterly: { months: 3 },
   semiannual: { months: 6 }, annual: { months: 12 } })
 export const KINDS = Object.freeze(['income', 'salary', 'pension', 'mortgage', 'loan', 'leasing', 'insurance', 'subscription',
@@ -54,78 +57,36 @@ export function occurrences(schedule, from, to, { until = null, limit = 400 } = 
 }
 
 // ---------- Occurrence states (from the engine's records and claims) ----------
+// Structural Hardening: the lifecycle of dues lives in dues.js and the residue rule in settlement.js; these exports keep
+// their signatures for the callers of earlier builds and delegate to them (one rule, no copy).
 // state of one occurrence: 'confirmed' (movement recorded), 'linked' (existing movement), 'skipped', 'postponed'
-// (to `date`), or none → planned: 'due' (future), 'overdue' (past, not confirmed), 'today'.
-export function occurrenceView(recurrence, due, today, decided) {
-  const d = decided?.[due] ?? null
-  // D79: the due keeps its identity (due date, or the date it was postponed to); the payment keeps its own date.
-  const date = d?.state === 'postponed' ? d.date : due
-  const expected = BigInt(recurrence.minor)
-  const integrity = d?.integrity ?? null
-  const decided_ = d && d.state !== 'postponed' && d.state !== 'reopened'
-  const invalid = decided_ && integrity && !integrity.ok
-  const partial = decided_ && !invalid && d.state === 'partial'
-  const status = invalid ? 'verify' : partial ? 'partial' : decided_ ? d.state : date < today ? 'overdue' : date === today ? 'today' : 'due'
-  const confirmed = !invalid && (d?.state === 'confirmed' || d?.state === 'linked')
-  const covered = integrity ? integrity.covered : d?.minor !== undefined ? BigInt(d.minor) : 0n
-  // A partial payment or an association invalidated later leaves the rest of the due open (never silently covered).
-  const amount = confirmed ? (d.minor !== undefined ? BigInt(d.minor) : expected) : (partial || invalid) ? (expected > covered ? expected - covered : 0n) : expected
-  return { recurrenceId: recurrence.id, due, date, status, confirmed, estimated: !confirmed && recurrence.estimate === true,
-    amount, expected, paid: decided_ ? covered : 0n, sign: INCOME_KINDS.has(recurrence.kind) ? 1n : -1n, eventId: d?.eventId ?? null,
-    paidOn: decided_ ? (integrity?.paidOn ?? d.paidOn ?? null) : null, difference: d?.difference ?? null, reason: invalid ? integrity.reason : null }
+// (to `date`), 'partial', 'verify' (still owed after a reversal or refund, or incoherent), or none → 'due' (future),
+// 'overdue' (past, not decided), 'today'.
+export function occurrenceView(recurrence, due, today, decided, minor = recurrence.minor) {
+  return dueView(recurrence, due, today, decided?.[due] ?? null, BigInt(minor))
 }
-// D77: the state of a recorded association, read against the movements as they are now. facts: eventId → { kind, date,
-// reversed, net (amount in the due's direction, net of refunds), account (the due's account or card is the one moved) }.
-// Invalid when a payment was reversed, its direction, type or account do not fit, or its amount no longer matches what
-// the decision recorded (a later refund, or a decision of an earlier build that trusted the interface).
+// D77: the state of a recorded association, read against the movements as they are now (settlement.js).
 export function associationState(recurrence, claim, facts) {
-  if (!claim || !['confirmed', 'linked', 'partial'].includes(claim.state)) return null
-  const payments = claim.payments ?? [{ eventId: claim.eventId, minor: claim.minor }]
-  const direction = INCOME_KINDS.has(recurrence.kind) ? 'in' : 'out'
-  const kinds = direction === 'in' ? ['income'] : ['expense', 'cardPurchase']
-  let covered = 0n, reason = null, paidOn = null
-  for (const p of payments) {
-    const f = facts.get(p.eventId)
-    if (!f) { reason ??= 'Movimento associato non trovato'; continue }
-    paidOn = f.date
-    if (f.reversed) { reason ??= 'Pagamento associato stornato: la scadenza è di nuovo aperta'; continue }
-    if (!kinds.includes(f.kind) || f.net <= 0n) { reason ??= 'Movimento di direzione o tipo incompatibile con la scadenza'; continue }
-    if (f.account === false) { reason ??= 'Il movimento non riguarda il conto o la carta della scadenza'; continue }
-    covered += f.net
-    if (f.net !== BigInt(p.minor)) reason ??= f.net < BigInt(p.minor) ? 'Rimborso successivo: copertura ridotta' : 'Importo registrato diverso da quello del movimento'
-  }
-  return { ok: reason === null, covered, reason, paidOn }
+  const s = settlement(recurrence, claim, facts)
+  return s && { ok: s.ok, covered: s.covered, reason: s.reason, paidOn: s.paidOn, obligation: s.obligation, residue: s.residue, worths: s.worths }
 }
-// Calendar for [today, today + days]: recorded occurrences and planned ones, kept apart; overdue unconfirmed included.
-// Finding 1 (Final Differential, D77): a due already decided and still open — partially paid, or whose association is
-// no longer valid — is a debt that can be claimed now. It stays in the calendar and in the forecast for its residue
-// whatever its age and whatever the state of the recurrence (active, suspended, ended). The 62-day window only bounds
-// the planned dues generated by the schedule and never decided («Da confermare»).
-const OPEN_DECIDED = new Set(['partial', 'verify'])
-export function calendar(recurrences, today, days, decisions = {}) {
+// Calendar for [today, today + days]: every matured due still owed (whatever its age and whatever the recurrence's state
+// now) and the planned dues of the window, kept apart by `phase`. Undecided matured dues beyond MATURED_LIMIT come as
+// one aggregated row so that the forecast still counts them. options: { versions: id → version rows, changedOn: id →
+// date of the plan's last change } (dues.js). A recurrence with `retired: true` keeps only its dues decided and open.
+export function calendar(recurrences, today, days, decisions = {}, options = {}) {
   const to = addDays(today, days)
   const items = []
   for (const r of recurrences) {
-    const row = view => ({ ...view, label: r.label, kind: r.kind, accountId: r.accountId ?? null, cardId: r.cardId ?? null })
-    const kept = new Set()
-    for (const due of Object.keys(decisions[r.id] ?? {}).sort()) {
-      const view = occurrenceView(r, due, today, decisions[r.id])
-      if (!OPEN_DECIDED.has(view.status) || view.date > to) continue
-      kept.add(due)
-      items.push(row(view))
-    }
-    if (r.state === 'ended' && r.endedOn && r.endedOn < today) continue
-    const from = addDays(today, -62) // overdue window of the dues never decided: two months
-    for (const { due } of occurrences(r.schedule, from, to, { until: r.until ?? null })) {
-      if (kept.has(due)) continue
-      const view = occurrenceView(r, due, today, decisions[r.id])
-      if (view.date > to) continue
-      if (view.date < today && !['overdue', 'partial', 'verify'].includes(view.status)) continue
-      if (r.state === 'suspended' && !view.confirmed && view.status !== 'overdue') continue
-      items.push(row(view))
-    }
+    const versions = versionsOf(r, options.versions?.[r.id] ?? [], options.changedOn?.[r.id] ?? null)
+    const book = dueBook(r, { decisions: decisions[r.id] ?? {}, today, to, versions, retired: r.retired === true })
+    items.push(...book.matured, ...book.planned)
+    if (book.aggregated) items.push({ recurrenceId: r.id, due: 'aggregated', date: today, phase: 'matured', status: 'overdue', aggregated: book.aggregated,
+      confirmed: false, settled: false, estimated: r.estimate === true, amount: book.aggregated.amount, expected: book.aggregated.amount, paid: 0n,
+      sign: INCOME_KINDS.has(r.kind) ? 1n : -1n, eventId: null, paidOn: null, difference: null, reason: null, payments: [],
+      label: r.label, kind: r.kind, accountId: r.accountId ?? null, cardId: r.cardId ?? null })
   }
-  return items.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.label < b.label ? -1 : 1)
+  return items.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.label < b.label ? -1 : a.label > b.label ? 1 : a.due < b.due ? -1 : 1)
 }
 
 // ---------- Subscription intelligence ----------
