@@ -1,0 +1,975 @@
+{
+ "build": "85927fdfd593953e88f6a4b4406fe95383fb57e4",
+ "name": "reversed-partial",
+ "today": "2026-07-10",
+ "rows": {
+  "control": [
+   {
+    "id": "active",
+    "activeBookId": "prev",
+    "revision": 14,
+    "generation": 2,
+    "purge": null,
+    "lastPurge": null,
+    "datasetVersion": 3
+   }
+  ],
+  "books": [
+   {
+    "id": "prev",
+    "lineageId": "prev",
+    "timezone": "Europe/Rome",
+    "status": "active",
+    "purpose": "empty",
+    "checksum": "1a9390b0b2033f9eac3b165af6525737334bbe2e202fe9d35cf1e6b36e302eb5",
+    "datasetVersion": 3,
+    "preparedGeneration": 1,
+    "preparedRevision": 0,
+    "meta": {
+     "entries": 13,
+     "events": 6,
+     "accounts": 7,
+     "closed": [],
+     "lastDate": "2026-07-10"
+    },
+    "guardLegacy": false,
+    "diverged": false,
+    "migrationKey": null,
+    "capabilities": [
+     "m3-radar",
+     "d77-association"
+    ]
+   }
+  ],
+  "accounts": [
+   {
+    "class": "asset",
+    "currency": "EUR",
+    "id": "bank",
+    "label": "bank",
+    "monetary": true,
+    "openingDate": "2026-06-01",
+    "bookId": "prev"
+   },
+   {
+    "class": "equity",
+    "currency": "EUR",
+    "id": "equity",
+    "label": "equity",
+    "monetary": false,
+    "openingDate": "2000-01-01",
+    "bookId": "prev"
+   },
+   {
+    "class": "expense",
+    "currency": "EUR",
+    "id": "expense",
+    "label": "expense",
+    "monetary": false,
+    "openingDate": "2000-01-01",
+    "bookId": "prev"
+   },
+   {
+    "class": "income",
+    "currency": "EUR",
+    "id": "income",
+    "label": "income",
+    "monetary": false,
+    "openingDate": "2000-01-01",
+    "bookId": "prev"
+   },
+   {
+    "class": "asset",
+    "currency": "EUR",
+    "id": "prepaid",
+    "label": "prepaid",
+    "monetary": true,
+    "openingDate": "2026-06-01",
+    "bookId": "prev"
+   },
+   {
+    "class": "asset",
+    "currency": "EUR",
+    "id": "saving",
+    "label": "saving",
+    "monetary": true,
+    "openingDate": "2026-06-01",
+    "bookId": "prev"
+   },
+   {
+    "class": "expense",
+    "currency": "EUR",
+    "id": "subs",
+    "label": "subs",
+    "monetary": false,
+    "openingDate": "2000-01-01",
+    "bookId": "prev"
+   }
+  ],
+  "journal": [
+   {
+    "id": "open-bank",
+    "kind": "opening",
+    "date": "2026-06-01",
+    "postings": [
+     {
+      "accountId": "bank",
+      "minor": "500000"
+     },
+     {
+      "accountId": "equity",
+      "minor": "-500000"
+     }
+    ],
+    "reason": "",
+    "sequence": 1,
+    "createdAt": "2026-06-01T10:00:00.000Z",
+    "commandId": "open-bank",
+    "bookId": "prev"
+   },
+   {
+    "id": "jun",
+    "kind": "expense",
+    "date": "2026-06-03",
+    "postings": [
+     {
+      "accountId": "bank",
+      "minor": "-3900"
+     },
+     {
+      "accountId": "subs",
+      "minor": "3900"
+     }
+    ],
+    "reason": "Palestra",
+    "sequence": 2,
+    "createdAt": "2026-07-01T10:00:00.000Z",
+    "commandId": "jun",
+    "bookId": "prev"
+   },
+   {
+    "id": "p1",
+    "kind": "expense",
+    "date": "2026-07-04",
+    "postings": [
+     {
+      "accountId": "bank",
+      "minor": "-2000"
+     },
+     {
+      "accountId": "subs",
+      "minor": "2000"
+     }
+    ],
+    "reason": "Palestra",
+    "sequence": 3,
+    "createdAt": "2026-07-10T10:00:00.000Z",
+    "commandId": "p1",
+    "bookId": "prev"
+   },
+   {
+    "id": "p2",
+    "kind": "expense",
+    "date": "2026-07-05",
+    "postings": [
+     {
+      "accountId": "bank",
+      "minor": "-1000"
+     },
+     {
+      "accountId": "subs",
+      "minor": "1000"
+     }
+    ],
+    "reason": "Palestra",
+    "sequence": 4,
+    "createdAt": "2026-07-10T10:00:00.000Z",
+    "commandId": "p2",
+    "bookId": "prev"
+   },
+   {
+    "id": "r1",
+    "kind": "reversal",
+    "date": "2026-07-10",
+    "reason": "Storno sintetico",
+    "originalId": "p1",
+    "postings": [
+     {
+      "accountId": "bank",
+      "minor": "2000"
+     },
+     {
+      "accountId": "subs",
+      "minor": "-2000"
+     }
+    ],
+    "sequence": 5,
+    "createdAt": "2026-07-10T10:00:00.000Z",
+    "commandId": "r1",
+    "bookId": "prev"
+   },
+   {
+    "id": "p3",
+    "kind": "expense",
+    "date": "2026-07-10",
+    "postings": [
+     {
+      "accountId": "bank",
+      "minor": "-900"
+     },
+     {
+      "accountId": "subs",
+      "minor": "900"
+     }
+    ],
+    "reason": "Palestra",
+    "sequence": 6,
+    "createdAt": "2026-07-10T10:00:00.000Z",
+    "commandId": "p3",
+    "bookId": "prev"
+   }
+  ],
+  "postings": [
+   {
+    "accountId": "bank",
+    "minor": "500000",
+    "date": "2026-06-01",
+    "sequence": 1,
+    "line": 0,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "equity",
+    "minor": "-500000",
+    "date": "2026-06-01",
+    "sequence": 1,
+    "line": 1,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "bank",
+    "minor": "-3900",
+    "date": "2026-06-03",
+    "sequence": 2,
+    "line": 0,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "subs",
+    "minor": "3900",
+    "date": "2026-06-03",
+    "sequence": 2,
+    "line": 1,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "bank",
+    "minor": "-2000",
+    "date": "2026-07-04",
+    "sequence": 3,
+    "line": 0,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "subs",
+    "minor": "2000",
+    "date": "2026-07-04",
+    "sequence": 3,
+    "line": 1,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "bank",
+    "minor": "-1000",
+    "date": "2026-07-05",
+    "sequence": 4,
+    "line": 0,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "subs",
+    "minor": "1000",
+    "date": "2026-07-05",
+    "sequence": 4,
+    "line": 1,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "bank",
+    "minor": "2000",
+    "date": "2026-07-10",
+    "sequence": 5,
+    "line": 0,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "subs",
+    "minor": "-2000",
+    "date": "2026-07-10",
+    "sequence": 5,
+    "line": 1,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "bank",
+    "minor": "-900",
+    "date": "2026-07-10",
+    "sequence": 6,
+    "line": 0,
+    "bookId": "prev"
+   },
+   {
+    "accountId": "subs",
+    "minor": "900",
+    "date": "2026-07-10",
+    "sequence": 6,
+    "line": 1,
+    "bookId": "prev"
+   }
+  ],
+  "balances": [
+   {
+    "bookId": "prev",
+    "accountId": "bank",
+    "minor": "494200"
+   },
+   {
+    "bookId": "prev",
+    "accountId": "equity",
+    "minor": "-500000"
+   },
+   {
+    "bookId": "prev",
+    "accountId": "subs",
+    "minor": "5800"
+   }
+  ],
+  "claims": [
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "cat-subs",
+    "value": 7
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "jun",
+    "value": 9
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "open-bank",
+    "value": 4
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "open-prepaid",
+    "value": 6
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "open-saving",
+    "value": 5
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "p1",
+    "value": 10
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "p2",
+    "value": 11
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "p3",
+    "value": 13
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "r1",
+    "value": 12
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "rec",
+    "value": 8
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "technical-equity",
+    "value": 1
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "technical-expense",
+    "value": 2
+   },
+   {
+    "bookId": "prev",
+    "type": "command",
+    "key": "technical-income",
+    "value": 3
+   },
+   {
+    "type": "occurrence",
+    "key": "gym:2026-06-03",
+    "value": {
+     "state": "confirmed",
+     "eventId": "jun",
+     "minor": "3900",
+     "expected": "3900",
+     "difference": "none",
+     "payments": [
+      {
+       "eventId": "jun",
+       "minor": "3900",
+       "date": "2026-06-03"
+      }
+     ],
+     "paidOn": "2026-06-03",
+     "contract": "d77"
+    },
+    "bookId": "prev"
+   },
+   {
+    "type": "occurrence",
+    "key": "gym:2026-07-03",
+    "value": {
+     "state": "confirmed",
+     "eventId": "p3",
+     "minor": "3900",
+     "expected": "3900",
+     "difference": "none",
+     "payments": [
+      {
+       "eventId": "p1",
+       "minor": "2000",
+       "date": "2026-07-04"
+      },
+      {
+       "eventId": "p2",
+       "minor": "1000",
+       "date": "2026-07-05"
+      },
+      {
+       "eventId": "p3",
+       "minor": "900",
+       "date": "2026-07-10"
+      }
+     ],
+     "paidOn": "2026-07-10",
+     "contract": "d77"
+    },
+    "bookId": "prev"
+   },
+   {
+    "type": "occurrence-event",
+    "key": "jun",
+    "value": "gym:2026-06-03",
+    "bookId": "prev"
+   },
+   {
+    "type": "occurrence-event",
+    "key": "p1",
+    "value": "gym:2026-07-03",
+    "bookId": "prev"
+   },
+   {
+    "type": "occurrence-event",
+    "key": "p2",
+    "value": "gym:2026-07-03",
+    "bookId": "prev"
+   },
+   {
+    "type": "occurrence-event",
+    "key": "p3",
+    "value": "gym:2026-07-03",
+    "bookId": "prev"
+   },
+   {
+    "type": "opening",
+    "key": "bank",
+    "value": "open-bank",
+    "bookId": "prev"
+   },
+   {
+    "type": "posted",
+    "key": "bank",
+    "value": true,
+    "bookId": "prev"
+   },
+   {
+    "type": "posted",
+    "key": "equity",
+    "value": true,
+    "bookId": "prev"
+   },
+   {
+    "type": "posted",
+    "key": "subs",
+    "value": true,
+    "bookId": "prev"
+   },
+   {
+    "type": "reversal",
+    "key": "p1",
+    "value": "r1",
+    "bookId": "prev"
+   }
+  ],
+  "audit": [
+   {
+    "sequence": 1,
+    "command": {
+     "account": {
+      "class": "equity",
+      "currency": "EUR",
+      "id": "equity",
+      "label": "equity",
+      "monetary": false,
+      "openingDate": "2000-01-01"
+     },
+     "action": "account",
+     "id": "technical-equity"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "accountId": "equity"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 2,
+    "command": {
+     "account": {
+      "class": "expense",
+      "currency": "EUR",
+      "id": "expense",
+      "label": "expense",
+      "monetary": false,
+      "openingDate": "2000-01-01"
+     },
+     "action": "account",
+     "id": "technical-expense"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "accountId": "expense"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 3,
+    "command": {
+     "account": {
+      "class": "income",
+      "currency": "EUR",
+      "id": "income",
+      "label": "income",
+      "monetary": false,
+      "openingDate": "2000-01-01"
+     },
+     "action": "account",
+     "id": "technical-income"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "accountId": "income"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 4,
+    "command": {
+     "account": {
+      "class": "asset",
+      "currency": "EUR",
+      "id": "bank",
+      "label": "bank",
+      "monetary": true,
+      "openingDate": "2026-06-01"
+     },
+     "action": "account.open",
+     "equityId": "equity",
+     "id": "open-bank",
+     "openingMinor": "500000",
+     "terms": {
+      "access": "available"
+     },
+     "type": "current"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "eventIds": [
+      "open-bank"
+     ],
+     "throughSequence": 1,
+     "accountId": "bank"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 5,
+    "command": {
+     "account": {
+      "class": "asset",
+      "currency": "EUR",
+      "id": "saving",
+      "label": "saving",
+      "monetary": true,
+      "openingDate": "2026-06-01"
+     },
+     "action": "account.open",
+     "equityId": "equity",
+     "id": "open-saving",
+     "openingMinor": "0",
+     "terms": {
+      "access": "available"
+     },
+     "type": "savings"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "accountId": "saving"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 6,
+    "command": {
+     "account": {
+      "class": "asset",
+      "currency": "EUR",
+      "id": "prepaid",
+      "label": "prepaid",
+      "monetary": true,
+      "openingDate": "2026-06-01"
+     },
+     "action": "account.open",
+     "equityId": "equity",
+     "id": "open-prepaid",
+     "openingMinor": "0",
+     "terms": {
+      "access": "available"
+     },
+     "type": "prepaid"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "accountId": "prepaid"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 7,
+    "command": {
+     "account": {
+      "class": "expense",
+      "currency": "EUR",
+      "id": "subs",
+      "label": "subs",
+      "monetary": false,
+      "openingDate": "2000-01-01"
+     },
+     "action": "account",
+     "id": "cat-subs"
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "accountId": "subs"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 8,
+    "command": {
+     "action": "meta.put",
+     "expectedVersion": 0,
+     "id": "rec",
+     "key": "gym",
+     "kind": "recurrence",
+     "value": {
+      "accountId": "bank",
+      "cardId": null,
+      "categoryId": "subs",
+      "endedOn": null,
+      "estimate": false,
+      "kind": "subscription",
+      "label": "Palestra",
+      "minor": "3900",
+      "schedule": {
+       "anchor": "2026-06-03",
+       "frequency": "monthly",
+       "interval": 1
+      },
+      "state": "active",
+      "until": null
+     }
+    },
+    "clock": {
+     "timestamp": "2026-06-01T10:00:00.000Z",
+     "today": "2026-06-01"
+    },
+    "result": {
+     "id": "rec",
+     "recordId": "recurrence:gym",
+     "version": 1
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 9,
+    "command": {
+     "action": "plan.occurrence",
+     "contract": "d77",
+     "decision": "confirm",
+     "due": "2026-06-03",
+     "id": "jun",
+     "movement": {
+      "accountId": "bank",
+      "categoryId": "subs",
+      "date": "2026-06-03",
+      "minor": "3900",
+      "reason": "Palestra",
+      "type": "expense"
+     },
+     "recurrenceId": "gym"
+    },
+    "clock": {
+     "timestamp": "2026-07-01T10:00:00.000Z",
+     "today": "2026-07-01"
+    },
+    "result": {
+     "eventIds": [
+      "jun"
+     ],
+     "throughSequence": 2,
+     "id": "jun"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 10,
+    "command": {
+     "action": "plan.occurrence",
+     "contract": "d77",
+     "decision": "confirm",
+     "difference": "partial",
+     "due": "2026-07-03",
+     "id": "p1",
+     "movement": {
+      "accountId": "bank",
+      "categoryId": "subs",
+      "date": "2026-07-04",
+      "minor": "2000",
+      "reason": "Palestra",
+      "type": "expense"
+     },
+     "recurrenceId": "gym"
+    },
+    "clock": {
+     "timestamp": "2026-07-10T10:00:00.000Z",
+     "today": "2026-07-10"
+    },
+    "result": {
+     "eventIds": [
+      "p1"
+     ],
+     "throughSequence": 3,
+     "id": "p1"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 11,
+    "command": {
+     "action": "plan.occurrence",
+     "contract": "d77",
+     "decision": "confirm",
+     "difference": "partial",
+     "due": "2026-07-03",
+     "id": "p2",
+     "movement": {
+      "accountId": "bank",
+      "categoryId": "subs",
+      "date": "2026-07-05",
+      "minor": "1000",
+      "reason": "Palestra",
+      "type": "expense"
+     },
+     "recurrenceId": "gym"
+    },
+    "clock": {
+     "timestamp": "2026-07-10T10:00:00.000Z",
+     "today": "2026-07-10"
+    },
+    "result": {
+     "eventIds": [
+      "p2"
+     ],
+     "throughSequence": 4,
+     "id": "p2"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 12,
+    "command": {
+     "action": "money.reverse",
+     "date": "2026-07-10",
+     "id": "r1",
+     "originalId": "p1",
+     "reason": "Storno sintetico"
+    },
+    "clock": {
+     "timestamp": "2026-07-10T10:00:00.000Z",
+     "today": "2026-07-10"
+    },
+    "result": {
+     "eventIds": [
+      "r1"
+     ],
+     "throughSequence": 5,
+     "id": "r1"
+    },
+    "bookId": "prev"
+   },
+   {
+    "sequence": 13,
+    "command": {
+     "action": "plan.occurrence",
+     "contract": "d77",
+     "decision": "confirm",
+     "due": "2026-07-03",
+     "id": "p3",
+     "movement": {
+      "accountId": "bank",
+      "categoryId": "subs",
+      "date": "2026-07-10",
+      "minor": "900",
+      "reason": "Palestra",
+      "type": "expense"
+     },
+     "recurrenceId": "gym"
+    },
+    "clock": {
+     "timestamp": "2026-07-10T10:00:00.000Z",
+     "today": "2026-07-10"
+    },
+    "result": {
+     "eventIds": [
+      "p3"
+     ],
+     "throughSequence": 6,
+     "id": "p3"
+    },
+    "bookId": "prev"
+   }
+  ],
+  "archives": [],
+  "retired": [],
+  "accountProfiles": [
+   {
+    "id": "bank",
+    "type": "current",
+    "state": "active",
+    "terms": {
+     "access": "available"
+    },
+    "lastFour": null,
+    "institution": "",
+    "bookId": "prev"
+   },
+   {
+    "id": "prepaid",
+    "type": "prepaid",
+    "state": "active",
+    "terms": {
+     "access": "available"
+    },
+    "lastFour": null,
+    "institution": "",
+    "bookId": "prev"
+   },
+   {
+    "id": "saving",
+    "type": "savings",
+    "state": "active",
+    "terms": {
+     "access": "available"
+    },
+    "lastFour": null,
+    "institution": "",
+    "bookId": "prev"
+   }
+  ],
+  "cardContracts": [],
+  "cardInstruments": [],
+  "holds": [],
+  "reconciliations": [],
+  "records": [
+   {
+    "id": "recurrence:gym",
+    "kind": "recurrence",
+    "key": "gym",
+    "target": "gym",
+    "version": 1,
+    "state": "active",
+    "value": {
+     "accountId": "bank",
+     "cardId": null,
+     "categoryId": "subs",
+     "endedOn": null,
+     "estimate": false,
+     "kind": "subscription",
+     "label": "Palestra",
+     "minor": "3900",
+     "schedule": {
+      "anchor": "2026-06-03",
+      "frequency": "monthly",
+      "interval": 1
+     },
+     "state": "active",
+     "until": null
+    },
+    "commandId": "rec",
+    "updatedAt": "2026-06-01T10:00:00.000Z",
+    "bookId": "prev"
+   }
+  ]
+ }
+}
