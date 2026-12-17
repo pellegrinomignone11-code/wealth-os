@@ -269,7 +269,10 @@ test('P2: date impossibili nei filtri rifiutate senza eccezioni', { timeout: 200
   for (const [min, max, text] of [['abc', '', /minimo non valido/], ['50', '10', /supera il massimo/], ['10,999', '', /minimo non valido/]]) {
     await a.locator('[data-field=history-min]').fill(min)
     await a.locator('[data-field=history-max]').fill(max)
-    await a.waitForFunction(() => document.querySelector('[data-action=history-filters-apply]')?.disabled === true, null, { timeout: 5000 }).catch(() => {})
+    // FLAKY-002: the button is already disabled by the previous invalid bound, so waiting for `disabled` alone could read
+    // the explanation before the asynchronous count rewrote it. Wait for this bound's own explanation.
+    await a.waitForFunction(source => document.querySelector('[data-action=history-filters-apply]')?.disabled === true &&
+      new RegExp(source).test(document.querySelector('.history-filter-state')?.textContent ?? ''), text.source, { timeout: 5000 }).catch(() => {})
     outcome(await apply.isDisabled() && text.test(await a.locator('.history-filter-state').innerText()), `amount ${min}–${max}: not applicable, explained`)
   }
   await a.locator('[data-field=history-min]').fill('10')
