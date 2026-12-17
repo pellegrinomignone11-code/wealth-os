@@ -526,7 +526,15 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
       const { net } = await paidAmount(reader, event, direction)
       requireThat(net > 0n, 'OCCURRENCE_LINK_DIRECTION')
       const expected = integer(value.minor)
-      const before = previous?.state === 'partial' && !voided ? previous.payments : []
+      // Finding 2 (Final Differential): each earlier partial payment counts for what it is worth NOW, read in this
+      // transaction by the same criterion as the Radar (associationState): a reversed payment counts nothing and leaves
+      // the list, a refunded one counts its net. Never the amounts stored when the earlier decisions were taken.
+      const before = []
+      for (const p of previous?.state === 'partial' && !voided ? previous.payments : []) {
+        if (await reader.getClaim('reversal', p.eventId)) continue
+        const { net: worth } = await paidAmount(reader, await reader.getEvent(p.eventId), direction)
+        if (worth > 0n) before.push({ ...p, minor: worth.toString() })
+      }
       const paid = before.reduce((t, p) => t + integer(p.minor), 0n) + net
       const difference = input.difference ?? null
       requireThat([null, 'final', 'partial'].includes(difference), 'OCCURRENCE_INVALID')
