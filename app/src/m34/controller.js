@@ -3,11 +3,10 @@
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
-import { classifyFile, decide, dismiss, importCommand, learn, prepareFile, preview, profileFor, radarSummary, readPlans, runImport,
+import { classifyFile, decide, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
   saveProfile, saveRecurrence, suggestions as findSuggestions, paymentHistory, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
 import * as V from './view.js'
 import { EDITORIAL_CSS } from '../p03/editorial.js'
-import { liquidityBreakdown } from '../../../engine/experimental/card-matching.js'
 import { occurrences } from '../../../engine/phase03/radar.js'
 
 let hooks
@@ -41,7 +40,7 @@ export function installM34(h) {
       if (field === 'radar-amount') p.text = value
       if (field === 'radar-date') p.dateText = value
       if (field === 'radar-postpone-date') p.postponeText = value
-      validateOccurrence(p); sync(p)
+      validateOccurrence(p); sync(p); syncDifference(p)
     }
     if (p.name === 'form') {
       ({ 'radar-label': () => { p.value.label = value }, 'radar-amount': () => { p.text = value }, 'radar-interval': () => { p.value.schedule.interval = Number(value) || 0 },
@@ -63,6 +62,14 @@ export function installM34(h) {
     } catch { st.notice = 'File non leggibile come CSV.' }
     hooks.render()
   })
+}
+// Finding 6 (Final Differential, D77): the choice an amount needs follows the amount as it is typed. Only that block is
+// redrawn (the amount field keeps focus and caret); a choice made for another amount was dropped by validateOccurrence.
+function syncDifference(p) {
+  const slot = hooks.app.querySelector('[data-slot="radar-difference"]')
+  if (!slot || p.mode === 'link') return
+  const html = V.differenceChoice(p, p.minor)
+  if (slot.dataset.html !== html) { slot.innerHTML = html; slot.dataset.html = html }
 }
 // Typing never redraws the page (focus and caret stay): only the primary button and the error line follow.
 function sync(p) {
@@ -89,7 +96,7 @@ function names() {
 async function radarState() {
   const plans = await readPlans()
   const view = await data.store.engine.accountsView()
-  const prudential = liquidityBreakdown(view).availablePrudential
+  const prudential = radarLiquidity(view) // D78: overdrawn accounts are a deficit already present (finding 3)
   const today = data.now().date
   const summary = radarSummary(plans, prudential, view, today, m34.days)
   const subs = plans.recurrences.filter(r => r.kind === 'subscription').map(r => {
@@ -131,6 +138,8 @@ export async function drawRadar() {
 export function validateOccurrence(p) {
   const minor = euroToMinor(p.text), date = italianDate(p.dateText)
   p.minor = minor; p.date = date
+  // A difference chosen for another amount no longer holds: the person chooses again (finding 6).
+  if (p.difference && p.mode !== 'link' && p.differenceFor !== minor) p.difference = null
   const today = data.now().date
   p.error = minor === null || minor <= 0n ? 'Scrivi un importo, per esempio 12,50.' : !p.dateText?.trim() ? 'Scrivi la data effettiva del pagamento.' : !date ? 'Data non valida: gg/mm/aaaa.'
     : date > today ? 'La data del pagamento non può essere futura: una scadenza non ancora pagata resta una previsione.'
@@ -184,8 +193,10 @@ async function openOccurrence(recurrenceId, due) {
     .sort((a, b) => { const da = a.amount > item.amount ? a.amount - item.amount : item.amount - a.amount, db = b.amount > item.amount ? b.amount - item.amount : item.amount - b.amount
       return da !== db ? (da < db ? -1 : 1) : Math.abs(new Date(a.date) - new Date(item.date)) - Math.abs(new Date(b.date) - new Date(item.date)) }).slice(0, 4)
   // F-2: the date proposed is the due date when it has passed, otherwise empty — a future due is registered only with
-  // the explicit actual payment date and the confirmation that it happened.
-  const p = { name: 'occurrence', item, recurrence: r, today, text: amountText(item.amount), dateText: item.due <= today ? iso(item.date > today ? today : item.date) : '',
+  // the explicit actual payment date and the confirmation that it happened. Finding 7 (D79): the rest of a due already
+  // partly paid (or to verify) is a new payment, after the first: no date is proposed, the person writes the real one.
+  const residue = item.status === 'partial' || item.status === 'verify'
+  const p = { name: 'occurrence', item, recurrence: r, today, text: amountText(item.amount), dateText: item.due <= today && !residue ? iso(item.date > today ? today : item.date) : '',
     postponeText: '', happened: false, candidates, link: null, mode: 'view', difference: null,
     // An association to verify can be decided again only once its payment is reversed (D77); otherwise it is reported.
     locked: item.status === 'verify' && !/stornato/.test(item.reason ?? ''), commandId: id('p03-occ'), busy: false }
@@ -266,10 +277,10 @@ export const m34Actions = {
       p.error = null
     } catch (e) { p.error = say(e) }
   },
-  'radar-mode': (s, el) => { const p = top(); p.mode = el.dataset.id; p.error = null },
+  'radar-mode': (s, el) => { const p = top(); p.mode = el.dataset.id; p.error = null; p.difference = null }, // a choice belongs to one mode and amount
   'radar-happened': () => { const p = top(); p.happened = !p.happened; validateOccurrence(p) },
   'radar-link-pick': (s, el) => { const p = top(); p.link = p.link === el.dataset.id ? null : el.dataset.id; p.error = null },
-  'radar-difference': (s, el) => { const p = top(); p.difference = p.difference === el.dataset.id ? null : el.dataset.id; p.commandId = id('p03-occ')
+  'radar-difference': (s, el) => { const p = top(); p.difference = p.difference === el.dataset.id ? null : el.dataset.id; p.differenceFor = p.minor; p.commandId = id('p03-occ')
     // The confirm form is validated on its own amount; in link mode the amount is the movement's (checked again by the engine).
     if (p.mode === 'link') p.error = null; else validateOccurrence(p) },
   'radar-link': async () => {
@@ -328,7 +339,7 @@ export const m34Actions = {
     try {
       const target = await targetOf(st.targetId)
       const plans = await readPlans()
-      const planned = radarSummary(plans, null, null, data.now().date, 31).items.concat(radarSummary(plans, null, null, data.shiftDate(data.now().date, -60), 62).items)
+      const planned = distinctDues(radarSummary(plans, null, null, data.now().date, 31).items.concat(radarSummary(plans, null, null, data.shiftDate(data.now().date, -60), 62).items))
       const { rows } = await classifyFile(st.file, target, { planned })
       if (rows.length > IMPORT_LIMIT) { st.error = MESSAGES.IMPORT_TOO_LARGE; return }
       st.historyById = new Map((await import('../history/source.js').then(m => m.readHistory())).movements.map(m => [m.id, m]))
@@ -439,7 +450,7 @@ export async function homeRadar() {
     const plans = await readPlans()
     const view = await data.store.engine.accountsView()
     if (!plans.recurrences.length && !view.contracts.some(c => BigInt(c.due ?? '0') > 0n)) return V.radarRow(null)
-    return V.radarRow(radarSummary(plans, liquidityBreakdown(view).availablePrudential, view, data.now().date, 30))
+    return V.radarRow(radarSummary(plans, radarLiquidity(view), view, data.now().date, 30))
   } catch { return '' }
 }
 export { slug }

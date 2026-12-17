@@ -211,8 +211,15 @@ export function projectionView(st) {
 
 // ---------- Monthly review ----------
 const REVIEW_STATUS = { current: 'Mese in corso', concluded: 'Mese concluso', closed: 'Periodo chiuso' }
+// Finding 4 (Final Differential, D76): an empty list is a conclusion only when the month was evaluated on complete data.
+// Otherwise the section says N/D with its reason — never «Nessuna» or «Nulla da verificare» — and the open
+// reconciliation difference is itself an item to verify.
+const notEvaluated = o => `<p class="caption">N/D · ${o.coverage.status === 'incomplete' ? 'differenze da classificare nel mese' : 'copertura del mese non confermata'}: nessuna conclusione.</p>`
 export function reviewView(st, n, base) {
   const r = st.review, o = r.overview
+  const evaluated = o.coverage.complete
+  const open = st.quality?.quality === 'incomplete' ? [E.row({ icon: 'alert', label: 'Differenze di riconciliazione', detail: 'Da classificare: il mese è incompleto', statusText: 'Da classificare', trailing: money(st.quality.gap) })] : []
+  const toVerify = [...open, ...r.toVerify.map(i => E.row({ icon: 'calendar', label: i.label, detail: `Scadenza del ${day(i.date)} non confermata`, statusText: 'Scaduto, da confermare', trailing: money(i.amount) }))]
   return E.page({ cls: 'analysis', title: 'Revisione mensile', back: 'm34-back-m5', body: `
     <div class="ed-month"><button class="icon-button" data-action="m5-review-shift" data-id="-1" aria-label="Mese precedente">${glyph('chevron', ICON, 'flip')}</button>
       <h2>${escape(monthLabel(r.month))}</h2><button class="icon-button" data-action="m5-review-shift" data-id="1" aria-label="Mese successivo">${glyph('chevron', ICON)}</button></div>
@@ -220,14 +227,14 @@ export function reviewView(st, n, base) {
     ${E.hero({ label: 'Risparmio', value: savingValue(o), context: savingNote(o) })}
     ${coverageLine(o.coverage)}
     ${qualityFlag(st.quality)}
-    ${E.pair([{ label: o.coverage.complete ? 'Entrate' : 'Entrate osservate', value: money(o.income) }, { label: o.coverage.complete ? 'Spese' : 'Spese osservate', value: money(o.expenses), note: o.change ? `${percent(o.change.expensesBp)} sul mese precedente${o.partial ? ` (mese in corso, ${o.period.elapsed} giorni su ${o.period.length})` : ''}` : 'Nessun confronto' }])}
-    ${E.section('Principali categorie', o.top.length ? E.bars(o.top.map(t => ({ id: t.id, label: n.category(t.id), minor: t.minor, shareBp: t.shareBp ?? 0, detail: percent(t.shareBp, false) })), 'm5-drill') : '<p class="caption">Nessuna spesa.</p>')}
+    ${E.pair([{ label: o.coverage.complete ? 'Entrate' : 'Entrate osservate', value: money(o.income) }, { label: o.coverage.complete ? 'Spese' : 'Spese osservate', value: money(o.expenses), note: o.change ? `${percent(o.change.expensesBp)} sul mese precedente${o.partial ? ` (mese in corso, ${o.period.elapsed} giorni su ${o.period.length})` : ''}` : evaluated ? 'Nessun confronto' : 'Confronto N/D' }])}
+    ${E.section('Principali categorie', o.top.length ? E.bars(o.top.map(t => ({ id: t.id, label: n.category(t.id), minor: t.minor, shareBp: t.shareBp ?? 0, detail: percent(t.shareBp, false) })), 'm5-drill') : `<p class="caption">${evaluated ? 'Nessuna spesa.' : 'Nessuna spesa osservata.'}</p>`)}
     ${E.section('Variazioni significative', r.variations.length ? E.rows(r.variations.map(v => E.row({ icon: v.delta > 0n ? 'trend' : 'down', label: n.category(v.id), detail: `${plain(v.before)} → ${plain(v.now)}`, trailing: sign(v.delta) })))
-      : '<p class="caption">Nessuna variazione di almeno 50,00 € per categoria.</p>')}
+      : o.previousTotals && evaluated ? '<p class="caption">Nessuna variazione di almeno 50,00 € per categoria.</p>' : notEvaluated(o))}
     ${E.section('Abbonamenti', `<p class="caption">${r.subscriptions.count} attivi · ${plain(r.subscriptions.monthly)} al mese${r.subscriptions.increases.length ? ` · aumenti nel mese: ${escape(r.subscriptions.increases.map(s => s.label).join(', '))}` : ' · nessun aumento nel mese'}</p>`)}
-    ${E.section('Anomalie', r.anomalies.length ? E.rows(r.anomalies.map(a => E.row({ icon: 'alert', label: ANOMALY[a.type], detail: `${day(a.date)} · ${a.merchant ? base.merchant(a.merchant) : n.category(a.groupId)}`, trailing: money(a.observed) }))) : '<p class="caption">Nessuna.</p>', { count: r.anomalies.length || null })}
-    ${E.section('Opportunità', r.opportunities.length ? E.rows(r.opportunities.map(x => E.row({ icon: 'coins', label: oppLabel(x, n, base), detail: x.reason, trailing: `${money(x.monthly)}<span class="caption">/mese</span>` }))) : '<p class="caption">Nessuna.</p>')}
-    ${E.section('Da verificare', r.toVerify.length ? E.rows(r.toVerify.map(i => E.row({ icon: 'calendar', label: i.label, detail: `Scadenza del ${day(i.date)} non confermata`, statusText: 'Scaduto, da confermare', trailing: money(i.amount) }))) : '<p class="caption">Nulla da verificare.</p>', { count: r.toVerify.length || null })}
+    ${E.section('Anomalie', r.anomalies.length ? E.rows(r.anomalies.map(a => E.row({ icon: 'alert', label: ANOMALY[a.type], detail: `${day(a.date)} · ${a.merchant ? base.merchant(a.merchant) : n.category(a.groupId)}`, trailing: money(a.observed) }))) : evaluated ? '<p class="caption">Nessuna.</p>' : notEvaluated(o), { count: r.anomalies.length || null })}
+    ${E.section('Opportunità', r.opportunities.length ? E.rows(r.opportunities.map(x => E.row({ icon: 'coins', label: oppLabel(x, n, base), detail: x.reason, trailing: `${money(x.monthly)}<span class="caption">/mese</span>` }))) : evaluated ? '<p class="caption">Nessuna.</p>' : notEvaluated(o))}
+    ${E.section('Da verificare', toVerify.length ? E.rows(toVerify) : '<p class="caption">Nulla da verificare.</p>', { count: toVerify.length || null })}
     ${E.note('La revisione non chiude il periodo contabile e non registra nulla.')}` })
 }
 

@@ -128,10 +128,10 @@ function review(base, month) {
 async function ensureRadar(base) {
   if (radarCache.key === base.key) return
   // Overdue dues of the past year too (to verify in the review), and the dues still to come this year.
-  const { radarSummary } = await import('../m34/source.js')
+  const { radarSummary, distinctDues } = await import('../m34/source.js')
   const from = base.today.slice(0, 4) + '-01-01'
   const past = radarSummary(base.plans, null, null, from, Math.round((Date.parse(base.today + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000)).items
-  radarCache = { key: base.key, items: [...past.filter(i => i.date < base.today), ...await radarItems(base)] }
+  radarCache = { key: base.key, items: distinctDues([...past.filter(i => i.date < base.today), ...await radarItems(base)]) }
 }
 function structureRows(base) {
   // Every active expense category, the custom ones (P03-T2) included, with the reason of its classification (D74).

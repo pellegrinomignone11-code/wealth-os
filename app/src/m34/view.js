@@ -83,7 +83,7 @@ export function calendarView(st, c) {
 }
 
 // D77: an amount different from what is due needs an explicit choice; «partial» leaves the rest open.
-const differenceChoice = (o, amount) => amount === null || amount === undefined || amount === o.item.amount ? ''
+export const differenceChoice = (o, amount) => amount === null || amount === undefined || amount === o.item.amount ? ''
   : `<p class="label ed-gap">Importo diverso dal previsto (${plain(o.item.amount)})</p>${E.segmented('radar-difference', [['final', 'Importo reale della scadenza'], ...(amount < o.item.amount ? [['partial', 'Pagamento parziale']] : [])], id => o.difference === id, 'Differenza')}`
 
 // ---------- Due (occurrence) detail · Smart Confirmation ----------
@@ -101,7 +101,7 @@ export function occurrenceView(o, names) {
     else actions = `${E.tiles([{ action: 'radar-mode', id: 'link', icon: 'link', label: 'Associa' }, { action: 'radar-mode', id: 'postpone', icon: 'calendar', label: 'Rinvia' },
         { action: 'radar-skip', icon: 'close', label: 'Salta' }])}
       ${E.field('Importo pagato €', 'radar-amount', o.text, 'inputmode="decimal"')}
-      ${differenceChoice(o, o.minor)}
+      <div data-slot="radar-difference" style="display:contents">${differenceChoice(o, o.minor)}</div>
       ${E.field('Data effettiva del pagamento (gg/mm/aaaa)', 'radar-date', o.dateText, 'inputmode="numeric"')}
       ${future ? `<button class="ed-row" data-action="radar-happened" aria-pressed="${o.happened}"><span class="ed-check ${o.happened ? 'on' : ''}" aria-hidden="true">${o.happened ? glyph('check', 16) : ''}</span>
         <span class="ed-row-text"><span>Il pagamento è già avvenuto</span><span class="caption">La scadenza è futura: si registra solo un pagamento reale, alla sua data</span></span><span></span><span></span></button>` : ''}

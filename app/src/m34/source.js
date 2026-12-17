@@ -3,10 +3,11 @@
 // Phase 03 write (data.commit). Reads are targeted (records and claims by prefix); the whole history is read only
 // where it is the subject (suggestions, import classification), never on every render (Feature-First § 8).
 import * as data from '../app/data.js'
-import { associationState, calendar, detect, forecast, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
+import { associationState, calendar, detect, forecast, startingLiquidity, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
 import { classify, decode, detectDateFormat, detectDecimal, parseCSV, proposeMapping, readRows, sourceKey, summary, IMPORT_LIMIT } from '../../../engine/phase03/import.js'
 import { normalizeMerchant } from '../../../engine/phase03/metadata.js'
 import { sha256 } from '../../../engine/application/canonical.js'
+import { liquidityBreakdown } from '../../../engine/experimental/card-matching.js'
 import { readHistory } from '../history/source.js'
 
 export { KINDS, IMPORT_LIMIT }
@@ -68,6 +69,10 @@ export function cardItems(view, today) {
     recurrenceId: 'card:' + c.id, label: 'Saldo ' + (c.label ?? 'carta'), date: end, due: end, status: 'verify', confirmed: false, estimated: true,
     amount: BigInt(c.due), sign: -1n, kind: 'card', accountId: c.funding }))
 }
+// Finding 3 (D78): the Radar starts from Home's prudential availability minus the overdrawn exposure (radar.js).
+export const radarLiquidity = view => startingLiquidity(liquidityBreakdown(view).availablePrudential, view.cash)
+// The same due may come from two calendar reads (two windows): one item per recurrence and due date.
+export const distinctDues = items => [...new Map(items.map(i => [i.recurrenceId + '|' + i.due, i])).values()]
 export function radarSummary(plans, prudential, view, today, days = 30) {
   const items = [...calendar(plans.recurrences, today, days, plans.decisions), ...(view ? cardItems(view, today) : [])]
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
