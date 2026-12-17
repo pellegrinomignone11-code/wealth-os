@@ -590,7 +590,7 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
   const open = !previous || ['postponed', 'reopened'].includes(previous.state) || previous.state === 'partial' || owed
   let claim
   if (input.decision === 'settle') {
-    requireThat(state && state.covered > 0n && (owed || !state.ok), state ? 'OCCURRENCE_INVALID' : 'OCCURRENCE_ALREADY_DECIDED')
+    requireThat(state && state.covered > 0n && (owed || !state.ok), 'OCCURRENCE_NOTHING_TO_SETTLE')
     const payments = state.worths.filter(w => w.worth > 0n).map(w => ({ eventId: w.eventId, minor: w.worth.toString(), date: w.date }))
     claim = { state: 'confirmed', eventId: payments.at(-1).eventId, minor: covered.toString(), expected: obligation.toString(), difference: 'final',
       payments, paidOn: state.paidOn, contract: 'd77', settled: true }

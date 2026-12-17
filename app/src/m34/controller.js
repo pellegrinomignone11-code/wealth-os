@@ -26,6 +26,7 @@ const MESSAGES = { OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza è già stata de
   IMPORT_TARGET_MISMATCH: 'Una riga non appartiene al conto scelto.', IMPORT_TRANSFER_MIRROR_INVALID: 'Il movimento corrispondente del giroconto è cambiato o non è più sostituibile: rianalizza il file.', BOOK_CHANGED: 'Il libro attivo è cambiato: nulla è stato registrato.', SENSITIVE_TEXT: 'Il testo sembra contenere dati sensibili.',
   STALE_CONTEXT: 'Il libro è cambiato nel frattempo: riprova.',
   OCCURRENCE_CONDITIONS_CHANGED: 'La scadenza è cambiata nel frattempo (pagamenti, storni, rimborsi o ricorrenza): controlla i nuovi valori e conferma di nuovo.',
+  OCCURRENCE_NOTHING_TO_SETTLE: 'Non c’è un residuo da chiudere: la scadenza è già saldata oppure non ha pagamenti associati.',
   OCCURRENCE_CONFIRMATION_REQUIRED: 'Conferma di nuovo la scadenza con i valori mostrati.', RECURRENCE_CONTRACT_REQUIRED: 'Salva di nuovo la ricorrenza.',
   BOOK_PROTECTED: 'Questo libro è protetto e si consulta in sola lettura: da Altro puoi creare un nuovo libro.' }
 export const say = error => MESSAGES[error?.code] ?? error?.code ?? 'Operazione non completata'
