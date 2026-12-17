@@ -182,6 +182,27 @@ Note sulle probe:
 - **App, Chromium**: `app/sh.p03.test.mjs`. SH-UI-1: due schede, conferma rifiutata e scadenza riaperta con i nuovi
   valori, poi chiusura al coperto. SH-UI-2: foglio «Libro protetto», consultazione, recupero.
 
+### Esecuzioni locali sul candidato
+
+Ambiente: Node 24.24.0, Chromium Playwright preinstallato, IndexedDB nativo, container Linux. Safari/iPhone fisico:
+**NOT RUN**.
+
+| Suite | Esito |
+|---|---|
+| Motore V5 (lista CI: core, accounts, Phase 03 con `d83`, `sh`, `sh-generative`, `ci.test`, probe) | 152/152 PASS |
+| Integrazione V5 (CAND00 incluso) | 9/9 PASS |
+| `npm test` (V4.2) | 66/66 PASS |
+| Compatibilità storica | 25/25 PASS |
+| Prototipi | 39/39 PASS |
+| IndexedDB nativo (5 file, P03-N1…N8 inclusi) | 22 PASS, 1 SKIP preesistente (T31, override quota opt-in) |
+| Signature, pacchetto esatto (17 file, `sh.p03` incluso) | 54/54 PASS |
+| Browser V4.2 | 7/7 PASS |
+| Browser V5 QA | 13/13 PASS |
+| Pacchetto QA `--phase03` costruito due volte | stesso SHA-256; `verify-qa-package` OK |
+
+Il conteggio esatto per file è nei log del pacchetto di evidenze. La CI su GitHub esegue le stesse liste; un
+fallimento intermittente in «Test browser» è registrato come FLAKY-002 (`FLAKY-TESTS.md`).
+
 ## 9. Varianti ricercate
 
 | Variante | Esito | Valutazione |
