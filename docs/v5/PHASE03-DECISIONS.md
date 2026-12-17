@@ -180,3 +180,13 @@ Contratto condiviso `engine/phase03/coverage.js`, riusabile dalle fasi 04–07.
 ## D79 — Financial Date Integrity (Product Owner, 17/12/2026, definitiva)
 
 - Restano distinte la data prevista della scadenza, la data effettiva del pagamento e la data contabile del movimento. Il calendario mantiene l’identità della scadenza (sua data); dettaglio e storico mostrano «Pagato il …» quando diverge. Le analisi sui pagamenti osservati (abbonamenti, storico importi) usano la data del movimento. Le date sono nel claim (`paidOn`, `payments[].date`), quindi in backup, restore e replay.
+
+## D83 — Pre-Production Contract Correction (Product Owner, 17/12/2026, definitiva)
+
+Opzione A della decisione aperta in `P03-FD-CLOSURE.md`, **solo per gli ambienti Phase 03 QA con dati sintetici**.
+
+- Resta il contratto D77 corretto (Final Differential, finding 2: i pagamenti parziali precedenti contano per il netto attuale). Nessun contratto versionato e nessuna semantica finanziaria errata conservata per la compatibilità dei libri dimostrativi.
+- Un libro il cui log contiene un comando di un contratto economico (`contract`) che la regola attuale rifiuta è riconosciuto come incompatibile nel suo insieme: il replay si ferma con `BOOK_CONTRACT_INCOMPATIBLE` e la causa (`commandId`, `action`, `contract`, codice originale). Verifica, copia e ripristino lo rifiutano; nessuna copia preparata, nessun ripristino parziale, nessuna riscrittura: il libro attivo resta invariato e il messaggio lo dice.
+- Il reset riguarda solo la build QA ed è esplicito («Ricrea i dati dimostrativi»): attiva un nuovo libro sintetico e conserva il precedente come libro trattenuto, senza cancellarlo.
+- Verifica concreta (`scripts/probes/d83-probe.mjs`, evidenza `docs/v5/evidence/d83-replay-restore.log`): libro sintetico scritto ed esportato dal motore di `85927fd` con la regola lorda → replay del libro salvato, export e ripristino: `BOOK_CONTRACT_INCOMPATIBLE`, ospite invariato; libro di controllo senza quel caso: OK; reset QA: nuovo libro attivo, libro incompatibile trattenuto intatto. Test permanenti `engine/phase03/d83.test.js` (fixture `engine/phase03/fixtures/d83-gross-rule-85927fd.json`) e IndexedDB nativo `P03-N6`.
+- Nessuna deroga per i dati di produzione né ai principi D66: Phase 03 non è in produzione; la build normale non contiene codice Phase 03 e la regola si applica solo ai libri dataset 3.

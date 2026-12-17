@@ -1,6 +1,7 @@
 // Phase 03 on native IndexedDB (Chromium): D66 barrier and non-downgrade, upgrade with a verified pre-upgrade copy and
 // rollback by explicit restore, two real connections on the same confirmed preview, abort and quota injected at every
 // write of each Phase 03 command. Synthetic data only. Chromium is not Safari/iPhone: physical certification stays NOT RUN.
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
@@ -297,5 +298,29 @@ test('P03-N5: D76/D77 su IndexedDB nativo — copertura e associazione parziale 
     assert.deepEqual(result, { refused: 'OCCURRENCE_AMOUNT_DIFFERS', unchanged: true, raceOutcome: result.raceOutcome, state: 'partial', minor: '3000', expected: '8000', difference: 'partial',
       contract: 'd77', onlyOne: true, coverage: { since: '2026-01-01', until: null, gaps: [] }, restoredSame: true, afterRestore: 'partial', expectedVersion: true })
     assert.ok(['OCCURRENCE_ALREADY_DECIDED+OK', 'OK+STALE_CONTEXT'].includes(result.raceOutcome), result.raceOutcome)
+  } finally { await context.close() }
+})
+
+test('P03-N6: D83 su IndexedDB nativo — un libro QA con la regola D77 precedente non entra: nessuna copia preparata, libro attivo invariato', async () => {
+  const raw = readFileSync(new URL('../fixtures/d83-gross-rule-85927fd.json', import.meta.url), 'utf8')
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async raw => {
+      const { qa } = window
+      const name = 'p03-d83-native'
+      await qa.drop(name)
+      const port = await qa.openPhase03IndexedDB({ name }, qa.PHASE03)
+      const e = qa.p03(port); await qa.seed(e)
+      const before = await e.exportBackup(), ctx = await e.context()
+      const codes = []
+      try { await e.previewRestore(raw) } catch (error) { codes.push(error.code) }
+      try { await e.stageRestore({ raw, bookId: 'forced', expected: ctx, confirmation: '0'.repeat(64) }) } catch (error) { codes.push(error.code) }
+      port.close()
+      const again = qa.p03(await qa.openPhase03IndexedDB({ name }, qa.PHASE03))
+      return { codes, unchanged: await again.exportBackup() === before, books: (await again.catalog()).books.map(b => b.status) }
+    }, raw)
+    assert.deepEqual(result, { codes: ['BOOK_CONTRACT_INCOMPATIBLE', 'BOOK_CONTRACT_INCOMPATIBLE'], unchanged: true, books: ['active'] })
   } finally { await context.close() }
 })

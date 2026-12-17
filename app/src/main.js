@@ -214,7 +214,7 @@ const MESSAGES = {
   CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
   RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.',
-  ...(__PHASE03__ ? { BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato. Nulla è stato salvato.' } : {})
+  ...(__PHASE03__ ? { BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato. Nulla è stato salvato.', BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.' } : {})
 }
 function toast(code) {
   const box = document.createElement('p'); box.className = 'toast'; box.setAttribute('role', 'alert')

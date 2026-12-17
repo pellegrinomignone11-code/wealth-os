@@ -54,7 +54,17 @@ export async function compileSnapshot(snapshot, phase03 = null) {
     const key = canonical(['command', identifier(command?.id)])
     requireThat(!claims.has(key), 'DUPLICATE_COMMAND')
     managed ||= extended(command)
-    const change = await planner(meta, command, clock, reader, managed)
+    let change
+    try { change = await planner(meta, command, clock, reader, managed) } catch (error) {
+      // D83 (Phase 03 QA only): a command written under an earlier, corrected rule of an economic contract (`contract`,
+      // e.g. D77 before the Final Differential fix) is refused by the current rule. The book is recognised as
+      // incompatible as a whole: nothing is replayed in part, restored or rewritten, and the cause is kept.
+      if (p03 && error?.code && command?.contract !== undefined) {
+        throw Object.assign(new Error('BOOK_CONTRACT_INCOMPATIBLE'), { code: 'BOOK_CONTRACT_INCOMPATIBLE',
+          detail: { commandId: command.id, action: command.action, contract: command.contract, cause: error.code } })
+      }
+      throw error
+    }
     if (change.capabilities?.length) deduced = phase03.union(deduced, change.capabilities)
     meta = change.next
     audit.push(plan ? { ...change.audit, plan } : change.audit)

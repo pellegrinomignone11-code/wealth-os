@@ -1,0 +1,16 @@
+
+== book with the gross-rule completion: built and exported by 85927fd
+verify (replay of the stored book): BOOK_CONTRACT_INCOMPATIBLE
+exportBackup: BOOK_CONTRACT_INCOMPATIBLE
+previewRestore: BOOK_CONTRACT_INCOMPATIBLE
+host unchanged: true · active true · books host:active
+
+== book without it (control): built and exported by 85927fd
+verify (replay of the stored book): OK
+exportBackup: OK
+previewRestore: OK
+host unchanged: true · active true · books host:active
+
+== explicit QA reset (new synthetic book activated)
+books: fd:retained, qa-recreated:active
+incompatible book retained intact: true · new book verify: OK
