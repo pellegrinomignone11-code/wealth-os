@@ -48,7 +48,7 @@ Corretto subito, secondo il principio 3: il controllo D68 rileggeva l'intero lib
 | EB-23 | Aperto · media (Phase 04) | Pianificazione e Budget leggono la base di Analisi (storico completo) e la cronologia del conto della carta a ogni nuova revisione | Libro dimostrativo, 258 eventi: Piano 37–48 ms, Budget 61–78 ms (Chromium); 10.000 movimenti non misurati | `p04.test.mjs`, misura manuale | Base incrementale condivisa con EB-02/EB-14 | EB-02 |
 | EB-24 | Aperto · bassa (Phase 04, F-6) | Gli acquisti dopo l'ultima chiusura sono letti dagli ultimi 100 movimenti della passività della carta | Corretto finché un ciclo ha meno di 100 movimenti | `planning.test.js` F-6 | Indice per data della passività | — |
 | EB-25 | Aperto · bassa (Phase 04) | Il ritmo degli obiettivi attribuisce l'effetto di un uso alla data di collegamento, anche se un rimborso lo riduce dopo | Solo il ritmo, mai l'accumulato | `planning.test.js` | Storico degli effetti per data | — |
-| EB-26 | Aperto · futura (Signature Experience) | Rifiniture: pagina radice del Piano senza freccia indietro, elenco lungo di categorie nella modifica del budget, simulazione con mezzo di pagamento | — | — | Signature Experience | Decisione del PO |
+| EB-26 | Aperto · futura (Signature Experience) | Rifiniture: cifra dominante centrata anche in Riserve, Obiettivi, Autonomia e Dettaglio budget; copertine degli obiettivi scelte dall'utente; pagina radice del Piano senza freccia indietro, elenco lungo di categorie nella modifica del budget, simulazione con mezzo di pagamento | — | — | Signature Experience | Decisione del PO |
 
 ## 3. Regole del registro
 

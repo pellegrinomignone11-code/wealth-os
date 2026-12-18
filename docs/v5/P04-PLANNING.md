@@ -1,6 +1,7 @@
 # Phase 04 · Pianificazione — contratti, formule, requisiti, evidenze
 
-Branch `claude/phase04` dalla baseline Phase 03 `bb21a6c` (Final Corrective Engineering FC-01–06, CI 26/26 verde).
+Branch `claude/phase04` dalla baseline certificata `5f312c9f5384b1d714fdca935b2f47cf8ed6f66e` (Phase 03 Targeted Closure di
+Codex: GO chiusura funzionale, GO collaudo iPhone, GO Phase 04, NO-GO produzione). D97.
 Decisioni: `PHASE04-DECISIONS.md`. Il candidato non è autocertificato: la certificazione resta a Codex.
 
 ## 1. Architettura
@@ -52,6 +53,8 @@ d    = max(0, min_{oggi ≤ t ≤ H} ⌊F(t) / n(t)⌋),  n(t) = giorni da oggi 
 ```
 
 - Orizzonte di un giorno (oggi = H, anche l'ultimo del mese): n = 1, d = F(oggi).
+- Traiettoria del grafico del Piano: P(t) = F(t) − d · n(t), un punto per giorno. Senza deficit P(t) ≥ 0 per ogni t
+  (definizione di d) e P(H) = S − d · n(H); con un deficit d = 0 e P = F, che scende sotto zero.
 - Deficit già presente (F(oggi) < 0) o intermedio (primo t con F(t) < 0): d = 0, data e importo mostrati.
 - Entrate future mai contate; budget mai sottratto; scadenze con data passata o ignota contate oggi.
 - Attendibilità: confermata / stimata (importi stimati, carta senza data di addebito, conto di accesso ignoto, mese non
@@ -68,7 +71,8 @@ Non assegnato = complessivo − Σ righe di primo livello.
 stornata, altrimenti min(coperto, netto attuale). Se A_r risultasse negativo (rimborso stornato dopo una liberazione)
 A_r = 0 e gli usi più recenti risultano «non più coperti». Mancante M = max(0, T − A); necessario al mese = ⌈M / mesi
 fino alla data⌉ (almeno 1); ritmo = (A oggi − A tre mesi fa) / 3 se la riserva ha almeno 3 mesi; data stimata =
-oggi + ⌈M / ritmo⌉ mesi; ritardo = data stimata − data obiettivo. Fondo di emergenza: T = mesi × E.
+oggi + ⌈M / ritmo⌉ mesi; ritardo = data stimata − data obiettivo. Fondo di emergenza: T = mesi × E; mesi coperti (anello) = ⌊10 · A / E⌋ / 10,
+arrotondati per difetto, N/D se E non è disponibile.
 
 **Autonomia.** E = media della spesa essenziale (classificazione confermata) dei mesi completi confermati (3–12).
 W = L − K − Σ riserve; We = W + riserve utilizzabili in emergenza. Da oggi: W / E (libera) e We / E (emergenza, cifra
@@ -95,22 +99,28 @@ Esempi numerici indipendenti (scritti a mano nei test): `engine/phase04/planning
 | Autonomia libera/emergenza, da oggi e dopo 30 giorni, E, capitale, distanza, N/D | `autonomy`, D95 | `planning.test.js` |
 | M4 confronto prima/dopo, ricalcolo, riserve libere/impegnate/collegate/insufficienti/obiettivi, nessuna scrittura | `simulate`, D96 | `planning.test.js`, P04-UI-2 (store identici) |
 | Undici schermate, Piano nella barra, riga in Home | `app/src/p04/view.js`, R-01 | P04-UI-1/2/3, `docs/v5/screens/p04/` |
+| Direzione grafica delle tavole (cifra centrale, grafico, barra di composizione, selettore del mese, copertina, anello, prima/dopo) | `view.js` componenti `pathChart`, `stackBar`, `monthNav`, `cover`, `ring`, D98 | P04-UI-1/2/3, tavola `P04-BOARD.png` |
+| Collaudo integrato su iPhone | `P04-IPHONE-TEST.md` (I-01–I-20) | NOT RUN (dispositivo fisico) |
 | Home, Conti, Quick Entry preservati | nessuna modifica a quelle schermate (solo una riga nel blocco collegamenti della build QA) | `visual.test.mjs` (pixel), `conti.test.mjs` |
 
-## 5. Evidenze locali (sul commit consegnato)
+## 5. Evidenze locali (sul candidato consegnato, baseline `5f312c9`)
 
-- Motore: suite completa (Phase 01–04) PASS; `phase04/commands.test.js` 4, `planning.test.js` 9 (300 casi generati contro il
-  modello a forza bruta), `generative.test.js` 30 sequenze × 30 passi.
-- IndexedDB nativo (Chromium): P04-N1 PASS.
-- Browser (Chromium, viewport iPhone): `app/p04.test.mjs` 4 PASS; suite app Phase 01–03 PASS.
-- Sicurezza: PASS. Prestazioni sul libro dimostrativo (258 eventi): apertura del Piano 37–48 ms, Budget 61–78 ms.
+- Motore: suite Phase 01–03 (incluse FT/FC della baseline) 282 PASS; Phase 04 15 PASS (`commands.test.js` 4,
+  `planning.test.js` 10 con 300 casi contro il modello a forza bruta e le proprietà della traiettoria, `generative.test.js`
+  30 sequenze × 30 passi); integrazione e conti 93 PASS; `npm test` 66 PASS.
+- IndexedDB nativo (Chromium): Phase 03 e P04-N1, 10 PASS.
+- Browser (Chromium, viewport iPhone): `app/p04.test.mjs` 4 PASS; suite app Phase 01–03 (bundle, experience, QA package,
+  QA Center, Conti, visual pixel, unified, design, history, Radar, M5, FG, FD, SH, FC) tutte PASS.
+- Isolamento: build normale senza marcatori Phase 03/04 (grep 0); produzione V4.2 (radice `index.html`, `js/`, `css/`,
+  `sw.js`, manifest) non toccata dal delta.
+- Sicurezza: PASS (543 file tracciati, 0 eccezioni).
+- Schermate reali: `docs/v5/screens/p04/`; tavola riepilogativa `docs/v5/screens/p04/P04-BOARD.png`.
+- Collaudo su iPhone: istruzioni `P04-IPHONE-TEST.md`.
 
 ## 6. NOT RUN e rischi residui
 
-- Safari e iPhone fisico: NOT RUN.
+- Safari, iPhone fisico, VoiceOver: NOT RUN (procedura pronta in `P04-IPHONE-TEST.md`).
 - Misura delle prestazioni a 10.000 movimenti: NOT RUN in questo ciclo (EB-23).
-- Il retest indipendente mirato di Codex sulla Phase 03 non era disponibile in questa sessione: baseline = ultimo
-  candidato Phase 03 con CI verde (`bb21a6c`).
 - La simulazione assume il pagamento dalla liquidità di oggi; con una carta di credito l'effetto su S è lo stesso, non la
   data (EB-26).
 - Il ritmo degli obiettivi usa la data di collegamento degli usi (un rimborso successivo è attribuito a quella data, EB-25).

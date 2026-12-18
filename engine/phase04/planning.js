@@ -58,21 +58,27 @@ export function safeToSpend({ today, end, L, complete = true, items = [], reserv
   const byDay = new Map()
   for (const i of within) byDay.set(at(i), (byDay.get(at(i)) ?? 0n) + i.amount)
   let C = 0n, daily = null, deficit = null, tightest = null
+  const Fs = []
   for (let k = 0; k < n; k++) {
     const t = addDays(today, k)
     C += byDay.get(t) ?? 0n
     const F = L - C - reserved
+    Fs.push([t, F])
     if (F < 0n && deficit === null) deficit = { date: t, amount: -F, current: k === 0 }
     const q = floorDiv(F, BigInt(k + 1))
     if (daily === null || q < daily) { daily = q; tightest = t }
   }
   const free = L - C - reserved
+  const d = deficit ? 0n : max0(daily)
+  // Path (Piano chart): what stays free at the end of each day spending exactly the daily estimate. Never below zero
+  // when there is no deficit (that is the definition of d); with a deficit it is F(t), which crosses zero.
+  const path = Fs.map(([date, F], k) => ({ date, minor: F - d * BigInt(k + 1) }))
   const cards = within.filter(i => i.kind === 'card')
   const estimated = !complete || !monthConfirmed || within.some(i => i.estimated) || within.some(i => i.kind === 'card' && i.date === null)
   return {
     status: deficit ? (deficit.current ? 'current' : 'future') : 'ok', reliability: estimated ? 'estimated' : 'confirmed', today, end: H, days: n,
     liquidity: L, commitments: C - cards.reduce((t, i) => t + i.amount, 0n), cards: cards.reduce((t, i) => t + i.amount, 0n),
-    reserved, reservedGross, coveredByItems, free, daily: deficit ? 0n : max0(daily), tightest: deficit ? deficit.date : tightest, deficit,
+    reserved, reservedGross, coveredByItems, free, daily: d, path, tightest: deficit ? deficit.date : tightest, deficit,
     items: within.map(i => ({ ...i, on: at(i) })), reserves: reserveRows,
     reasons: [...(!complete ? ['account'] : []), ...(!monthConfirmed ? ['coverage'] : []), ...(within.some(i => i.estimated) ? ['estimate'] : []),
       ...(within.some(i => i.kind === 'card' && i.date === null) ? ['card-date'] : [])]
@@ -148,7 +154,9 @@ export function goalProgress(entry, today, E = null) {
   else if (rhythm !== null && rhythm > 0n) estimate = monthOfIndex(cur + Number(ceilDiv(missing, rhythm)))
   const delay = def.date && estimate ? Math.max(0, monthIndex(estimate) - monthIndex(def.date.slice(0, 7))) : null
   const status = missing === 0n ? 'reached' : delay > 0 ? 'late' : def.date && rhythm !== null && rhythm <= 0n ? 'stalled' : def.date && rhythm === null ? 'young' : 'ontrack'
-  return { target, accumulated: A, missing, shareBp: bp(A < target ? A : target, target), monthsLeft, needed, rhythm, estimate, delay, status }
+  // coveredTenths (emergency): months of essential spending the fund covers, in tenths, rounded down (ring of the screen).
+  const coveredTenths = def.kind === 'emergency' && E > 0n ? Number(A * 10n / E) : null
+  return { target, accumulated: A, missing, shareBp: bp(A < target ? A : target, target), monthsLeft, needed, rhythm, estimate, delay, status, coveredTenths }
 }
 
 // ---------------------------------------------------------------- Autonomy (M3 § 8)

@@ -76,7 +76,8 @@ async function common() {
     capacity: L === null ? null : L - snap.reservesTotal, categories: categoryList(pb),
     plans: pb.base.plans.recurrences.filter(r => !['income', 'salary', 'pension'].includes(r.kind) && r.state === 'active'),
     movementLabel: id => { const mv = pb.base.h.byId.get(id); return mv ? `${mv.reason || 'Movimento'} · ${V.monthName(mv.date.slice(0, 7))}` : 'Movimento non trovato' },
-    recurrenceLabel: id => pb.base.plans.recurrences.find(r => r.id === id)?.label ?? 'scadenza' }
+    recurrenceLabel: id => pb.base.plans.recurrences.find(r => r.id === id)?.label ?? 'scadenza',
+    reserveDueLabel: id => { const rid = snap.goals.find(g => g.id === id)?.def.recurrenceId; return rid ? (pb.base.plans.recurrences.find(r => r.id === rid)?.label ?? null) : null } }
 }
 function budgetFor(st, month) {
   const pb = st.pb, cur = st.today.slice(0, 7)

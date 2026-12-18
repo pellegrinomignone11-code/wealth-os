@@ -79,6 +79,10 @@ test('Safe to Spend · generated cases equal the brute-force model (300 cases)',
     const got = safeToSpend({ today, end, L, items, reserves }), want = model({ today, end, L, items, reserves })
     assert.deepEqual([got.free, got.daily], [want.free, want.daily], `case ${c}`)
     assert.ok(got.daily * BigInt(got.days) <= (got.free > 0n ? got.free : 0n), 'no money created: daily × days ≤ free')
+    assert.equal(got.path.length, got.days, `case ${c}: one path point per day`)
+    assert.equal(got.path.at(-1).minor, got.free - got.daily * BigInt(got.days), `case ${c}: path ends at free − d·n`)
+    if (!got.deficit) assert.ok(got.path.every(p => p.minor >= 0n), `case ${c}: spending d a day never goes below zero`)
+    else assert.ok(got.path.some(p => p.minor < 0n), `case ${c}: a deficit shows in the path`)
   }
 })
 
@@ -128,6 +132,13 @@ test('Goals & reserves · progress, needed monthly saving, rhythm, estimate and 
   assert.deepEqual([short.get('a').accumulated, short.get('a').uses[0].status, short.get('a').uses[0].short], [0n, 'short', 7000n])
 })
 
+test('Emergency fund · months covered in tenths, rounded down (the ring)', () => {
+  const entry = m => ({ def: { kind: 'emergency', months: 6 }, accumulated: m, history: [], uses: [] })
+  assert.equal(goalProgress(entry(300000n), '2026-12-18', 150000n).coveredTenths, 20)   // 3.000 € / 1.500 € = 2,0 months
+  assert.equal(goalProgress(entry(299999n), '2026-12-18', 150000n).coveredTenths, 19)   // never rounded up
+  assert.equal(goalProgress(entry(0n), '2026-12-18', 150000n).coveredTenths, 0)
+  assert.equal(goalProgress(entry(300000n), '2026-12-18', null).coveredTenths, undefined) // E unknown: N/D, no figure
+})
 test('Autonomy · independent numeric example, no double subtraction, 10 % exact admitted, zero, negative, insufficient', () => {
   const base = { L: E(10000), cardDebt: E(1000), reservesTotal: E(3000), usableReserves: E(2000), months: ['2026-09', '2026-10', '2026-11'],
     unclassified: E(1000), expenses: E(10000), essential: [E(1500), E(1500), E(1800)], C30: E(1200), C30e: E(900), goalMonths: 6, emergencyAccumulated: E(900) }
