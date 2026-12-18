@@ -1,0 +1,12 @@
+OK   FG-01a · media mensile senza copertura dimostrata dei mesi intermedi: null
+OK   FG-01b · febbraio senza movimenti né copertura: risparmio null, tasso null
+OK   FG-01c · periodo futuro: risparmio null, copertura future
+OK   FG-01d · prima dei dati: risparmio null, copertura none
+OK   FG-01e · confronto maggio/aprile senza copertura confermata: N/D
+OK   FG-01f · proiezione annuale senza copertura: N/D
+OK   FG-03a · disponibilità iniziale −50 € senza scadenze: deficit 2026-12-10
+OK   FG-03b · deficit iniziale e recupero il 20/12: deficit 2026-12-10, recupero 2026-12-20
+OK   FG-02a · scadenza di spesa associata a un'entrata: OCCURRENCE_LINK_DIRECTION
+OK   FG-02b · scadenza associata a un giroconto: OCCURRENCE_LINK_DIRECTION
+OK   FG-02c · importo dichiarato dall'interfaccia 39,00 € per un movimento di 10,00 €: OCCURRENCE_AMOUNT_DIFFERS, importo registrato —
+OK   FG-04a · scadenza 3/1/2027 pagata il 10/12/2026: calendario data 2027-01-03, pagata il 2026-12-10

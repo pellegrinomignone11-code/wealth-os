@@ -11,7 +11,6 @@
 // context, so nothing is lost and nothing is recorded twice. Other tabs are told through a BroadcastChannel.
 import { createEngine } from '../../../engine/application/engine.js'
 import { memoryStore } from '../../../engine/persistence/memory.js'
-import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
 import { clockIn } from '../../../engine/domain/calendar.js'
 import { duplicateRisk, frequentCategories, repeatLast, suggest } from '../../../engine/experimental/quick-entry.js'
 import { metric, monthFigures } from '../../../engine/experimental/metric-quality.js'
@@ -19,11 +18,12 @@ import { classifyUnexplained, monthMetrics, suspenseDifferences } from '../../..
 import { holdEvidence, liquidityBreakdown, probableDuplicates } from '../../../engine/experimental/card-matching.js'
 import { seedBook } from '../seed.js'
 import { createEmptyBook, ensureFees, FEES } from './structure.js'
+import { setCategoryIcons } from '../ui/glyphs.js'
 
 // D46: the single authoritative book of the unified app. Earlier QA archives (wealth-os-experience,
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
 export { DATABASE } from './database.js'
-import { DATABASE } from './database.js'
+import { DATABASE, ENGINE_EXTENSION, openBookDatabase } from './database.js'
 // Build variant (app/build.mjs --qa): only QA builds prepare the synthetic demo book and carry the QA Center.
 export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
@@ -72,8 +72,10 @@ const INCOME_ACCOUNTS = ['current', 'cash', 'savings', 'deposit', 'prepaid']
 async function rebuildChoices(created = []) {
   const control = await store.engine.context()
   if (!control.activeBookId) { store.choices = { methods: {}, expense: [], income: [], categories: {}, expenseCategories: [], incomeCategories: [] }; return }
-  const [view, ledger] = await Promise.all([store.engine.accountsView(),
-    store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [control.activeBookId]))])
+  const [view, ledger, records] = await Promise.all([store.engine.accountsView(),
+    store.port.transaction(['accounts'], 'readonly', tx => tx.list('accounts', [control.activeBookId])),
+    // P03-T2/T3: the person's names, icons, order and archive of the categories (Phase 03 build only).
+    ENGINE_EXTENSION !== null ? store.port.transaction(['records'], 'readonly', tx => tx.list('records', [control.activeBookId])) : []])
   const contracts = new Map(view.contracts.map(c => [c.id, c]))
   // D53: the account's own name, as Conti e Carte shows it (a renamed account shows its new name).
   const nameOf = a => a?.profile?.displayName ?? a?.label ?? ''
@@ -96,22 +98,33 @@ async function rebuildChoices(created = []) {
   // Categories in the order the book created them (the ledger store lists them by id).
   const order = new Map(created.map((id, i) => [id, i]))
   ledger.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
-  const active = ledger.filter(row => row.state !== 'archived')
+  const meta = new Map(records.filter(r => r.kind === 'category' && r.state === 'active').map(r => [r.key, r.value]))
+  if (meta.size) {
+    for (const row of ledger) if (meta.has(row.id)) row.label = meta.get(row.id).label
+    const rank = row => { const v = meta.get(row.id); const parent = v?.parentId ? meta.get(v.parentId) : null
+      return [parent ? parent.order : v?.order ?? 5000, v?.parentId ? 1 : 0, v?.order ?? 5000] }
+    ledger.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] })
+  }
+  const active = ledger.filter(row => row.state !== 'archived' && !meta.get(row.id)?.archived)
+  setCategoryIcons(Object.fromEntries([...meta].map(([k, v]) => [k, v.icon])))
   store.choices = { hasFees: ledger.some(row => row.id === FEES), holdCards, methods, expense: [...cards.map(c => c.id), ...ofTypes(EXPENSE_ACCOUNTS)], income: ofTypes(INCOME_ACCOUNTS),
     categories: Object.fromEntries(ledger.filter(row => ['expense', 'income'].includes(row.class)).map(row => [row.id, row.label])),
     expenseCategories: active.filter(row => row.class === 'expense').map(row => row.id),
-    incomeCategories: active.filter(row => row.class === 'income').map(row => row.id) }
+    incomeCategories: active.filter(row => row.class === 'income').map(row => row.id),
+    ...(meta.size ? { icons: Object.fromEntries([...meta].map(([k, v]) => [k, v.icon])), parents: Object.fromEntries([...meta].filter(([, v]) => v.parentId).map(([k, v]) => [k, v.parentId])) } : {}) }
 }
 export const choices = () => store.choices
 
 async function rebuildIndex() {
   const rows = await store.port.transaction(['control', 'audit'], 'readonly', async tx => {
     const control = await tx.get('control', 'active')
+    // D87: the book and generation the index, the choices and the screens built on them were read from.
+    store.scope = control?.activeBookId ? { activeBookId: control.activeBookId, generation: control.generation } : null
     return control?.activeBookId ? tx.list('audit', [control.activeBookId]) : []
   })
   await rebuildChoices(rows.filter(r => r.command.action === 'account').map(r => r.command.account.id))
   // D52: a book opened before D52 (demo, restored copy) receives the Commissioni category once.
-  if ((await store.engine.context()).activeBookId && !store.choices.hasFees) { await ensureFees(store.engine); stale = false; return rebuildIndex() }
+  if ((await store.engine.context()).activeBookId && !store.choices.hasFees && !protectedBook()) { await ensureFees(store.engine); stale = false; return rebuildIndex() }
   const reversed = new Set(rows.filter(r => r.command.action === 'money.reverse').map(r => r.command.originalId))
   store.index = rows.filter(r => r.command.action === 'money.record' && ECONOMIC.includes(r.command.movement.type))
     .map(({ command: { id, movement: m }, clock }) => ({ kind: m.type, id, merchant: m.reason ?? '', categoryId: m.categoryId,
@@ -174,8 +187,8 @@ export async function fresh() {
 // leaves a partial book. Demo history keeps its synthetic recording times (engine clock during seeding only).
 async function seedDurably(progress) {
   let instant = null
-  const memory = memoryStore()
-  const seeding = createEngine(memory, { accountsEnabled: true, clock: z => clockIn(z)(instant ?? new Date()) })
+  const memory = memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} })
+  const seeding = createEngine(memory, { accountsEnabled: true, phase03: ENGINE_EXTENSION, clock: z => clockIn(z)(instant ?? new Date()) })
   const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at => { instant = at ? new Date(at) : null })
   const raw = await seeding.exportBackup()
   const e = store.engine
@@ -193,27 +206,85 @@ async function seedDurably(progress) {
   savePreferences()
 }
 
-export async function boot(progress, { open = options => openAccountsIndexedDB(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
+export async function boot(progress, { open = options => openBookDatabase(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
   store.port = await open({ name: DATABASE, onBlocked, onVersionChange })
-  store.engine = createEngine(store.port, { accountsEnabled: true, notify: message => { if (message.type === 'commit') { stale = true; announce() } } })
+  store.engine = createEngine(store.port, { accountsEnabled: true, phase03: ENGINE_EXTENSION, notify: message => { if (message.type === 'commit') { stale = true; announce() } } })
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
   store.legacy = await detectLegacy()
+  // D83: the active book is checked before anything else writes to it (structure, fees, screens).
+  await guard()
   if (!(await store.engine.context()).activeBookId) await (QA_BUILD ? seedDurably(progress) : createEmptyBook(store.engine))
   await rebuildIndex()
   connectTabs()
 }
 export async function reset(progress) {
   await seedDurably(progress)
+  await guard()
+  await rebuildIndex()
+  announce()
+}
+// ---------- D83 · protected book ----------
+// A Phase 03 QA book written under earlier rules that this build cannot replay is protected (engine/phase03/guard.js):
+// readable, never written again. The way out is explicit: a new book; the protected one stays on the device, retained.
+async function guard() { store.protection = ENGINE_EXTENSION !== null ? await ENGINE_EXTENSION.guard(store.engine, store.port) : null }
+export const protectedBook = () => store.protection?.state === 'protected'
+export const protection = () => store.protection
+export async function leaveProtectedBook(progress) {
+  if (QA_BUILD) return reset(progress)
+  await createEmptyBook(store.engine)
+  await guard()
   await rebuildIndex()
   announce()
 }
 
 // One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
 // the engine either records it once or returns the stored result. Any other error, QUOTA included, reaches the UI.
-async function commit(command) {
+// Phase 03: an operation prepared on one book carries its `scope` (book and activation generation) and is recorded only
+// there. The retry after STALE_CONTEXT happens only while that same book is active; after a restore or a change of book
+// it stops with BOOK_CHANGED and nothing is written. The engine's CAS binds each dispatch to the context it was given,
+// so a change between the check and the dispatch is refused by the engine and reaches the check again.
+export const scopeOf = context => ({ activeBookId: context.activeBookId, generation: context.generation })
+export const sameScope = (a, b) => Boolean(a && b) && a.activeBookId === b.activeBookId && a.generation === b.generation
+export const currentScope = async () => scopeOf(await store.engine.context())
+// D87: the scope of what the screens show (the last index rebuild): a sheet opened on it is bound to it, never to the
+// book active at the moment of the tap.
+export const shownScope = () => store.scope ?? null
+// D87: a read bound to one scope. The scope is read before and after; a read that crossed a change of book or generation
+// is repeated, so the data returned and the scope returned always belong to the same activation of the same book.
+export async function scopedRead(read) {
   for (let attempt = 0; ; attempt++) {
-    try { return await store.engine.dispatch(command, await store.engine.context()) }
+    const scope = await currentScope()
+    const value = await read(scope)
+    if (sameScope(scope, await currentScope())) return { value, scope }
+    if (attempt === 2) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+  }
+}
+// `confirmed` (D68) checks, on the state of `context`, that the economic conditions the person confirmed still hold; it
+// throws (CONDITIONS_CHANGED) otherwise. The engine accepts the write only at that same revision, so a commit landing in
+// between fails with STALE_CONTEXT and the check runs again: a retry resends the same command, never a different meaning.
+export async function commit(command, scope, confirmed = null) {
+  // D87: every operation is written only with the scope (book, generation) the person saw when it was prepared: without
+  // one it is refused before any read, never sent to whichever book happens to be active.
+  if (!scope) throw Object.assign(new Error('Conferma non vincolata a un libro'), { code: 'SCOPE_REQUIRED' })
+  for (let attempt = 0; ; attempt++) {
+    const context = await store.engine.context()
+    if (scope && !sameScope(scope, context)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+    // Gate M1: a command already written (outcome lost, then resent) returns its receipt, with no second write and no
+    // re-check of conditions it has itself changed. The engine compares book, generation and canonical payload.
+    // D87: the scope travels with the command; the engine checks it against the active book and generation inside the
+    // write transaction (a re-read context can never move the confirmation to another book), and never stores it.
+    const sent = { ...command, scope: { activeBookId: scope.activeBookId, generation: scope.generation } }
+    if (confirmed) {
+      const receipt = await store.engine.receipt(sent, context).catch(error => {
+        if (error.code === 'STALE_CONTEXT') return undefined // another book/generation now: the scope check above decides
+        throw error
+      })
+      if (receipt === undefined) { if (attempt === 2) throw Object.assign(new Error('Contesto cambiato'), { code: 'STALE_CONTEXT' }); continue }
+      if (receipt) return receipt
+      await confirmed(context)
+    }
+    try { return await store.engine.dispatch(sent, context) }
     catch (error) { if (error.code !== 'STALE_CONTEXT' || attempt === 2) throw error }
   }
 }
@@ -231,6 +302,45 @@ export async function netWorthSeries(days = 30) {
   return dates.map((date, i) => ({ date, minor: values[i] }))
 }
 
+// D76: months with reconciliation differences still to classify (the same source as monthStatus), month → amount.
+export async function incompleteMonths() {
+  const out = new Map()
+  for (const d of await suspenseDifferences(ctx())) {
+    const m = d.effectiveDate.slice(0, 7), delta = BigInt(d.delta)
+    out.set(m, (out.get(m) ?? 0n) + (delta < 0n ? -delta : delta))
+  }
+  return out
+}
+
+// Quality of a month's figures, as Home states it for the current month (metric-quality): incomplete while
+// unexplained differences are open, with their amount (Phase 03 · Movimenti, any month).
+export async function monthStatus(month) {
+  const m = await monthMetrics(ctx(), month)
+  const f = monthFigures({ income: m.income, expenses: m.expenses, unexplained: m.unexplained })
+  return { quality: f.income.quality, gap: f.income.gap }
+}
+
+// Phase 03 (D69, D71, D72): the month's figures leave out historical adjustments recorded in it (the shared projection
+// of Movimenti does the same). Foundation builds: unchanged figures (the define folds the branch away).
+async function ordinaryMonth(month) {
+  if (!(typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true)) return month
+  const id = (await store.engine.context()).activeBookId
+  const { income, expenses } = await store.port.transaction(['claims', 'journal', 'accounts'], 'readonly', async tx => {
+    const classes = new Map((await tx.list('accounts', [id])).map(a => [a.id, a.class]))
+    let income = 0n, expenses = 0n
+    for (const claim of await tx.list('claims', [id, 'historical-adjustment'])) {
+      const event = await tx.get('journal', [id, claim.key], 'eventId')
+      if (!event?.date.startsWith(month.month)) continue
+      for (const line of event.postings) {
+        if (classes.get(line.accountId) === 'income') income -= BigInt(line.minor)
+        else if (classes.get(line.accountId) === 'expense') expenses += BigInt(line.minor)
+      }
+    }
+    return { income, expenses }
+  })
+  return { ...month, income: (BigInt(month.income) - income).toString(), expenses: (BigInt(month.expenses) - expenses).toString() }
+}
+
 export async function homeData() {
   await fresh()
   const t = now()
@@ -240,7 +350,7 @@ export async function homeData() {
   const duplicates = probableDuplicates(evidence, unlinkedCard(evidence, shiftDate(t.date, -10)), t.at).filter(d => !store.dismissed.includes(d.holdId))
   // D28 / Codex review of 67418aa: the confirmed figure is the engine's own; the estimate is separate and never replaces it.
   const liquidity = liquidityBreakdown(evidence, duplicates)
-  const month = await monthMetrics(ctx(), t.date.slice(0, 7))
+  const month = await ordinaryMonth(await monthMetrics(ctx(), t.date.slice(0, 7)))
   const open = new Set((await suspenseDifferences(ctx())).map(d => d.reconciliationId))
   const differences = view.reconciliations.filter(r => open.has(r.id))
   const first = series[0].minor, change = BigInt(totals.netWorth) - BigInt(first)
@@ -267,18 +377,18 @@ export function quickContext(kind = 'expense') {
 export const duplicateOf = (draft, kind = 'expense') => duplicateRisk(live(kind), draft, now())
 // One command id per sheet: a second tap returns the stored result instead of a second movement.
 // Returned only after the IndexedDB transaction completed: a storage error never shows "Registrata".
-export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt }) {
+export async function recordMovement({ kind = 'expense', id, merchant, minor, categoryId, method, date, openedAt, scope = shownScope() }) {
   const target = store.choices.methods[method]
   if (!target) throw Object.assign(new Error('Metodo non disponibile'), { code: 'METHOD_NOT_AVAILABLE' })
   const result = await commit({ id, action: 'money.record', movement: { type: kind, date, categoryId, minor, reason: merchant,
-    ...(target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }) } })
+    ...(target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }) } }, scope)
   if (!result.retry) store.timings.push(Math.round(performance.now() - openedAt))
   await settled()
   const item = store.index.find(i => i.id === id)
   return { item, ms: store.timings.at(-1) }
 }
-export async function undoExpense(item) {
-  await commit({ id: 'undo-' + item.id, action: 'money.reverse', originalId: item.id, date: item.date, reason: 'Annullata subito dopo l’inserimento' })
+export async function undoExpense(item, scope = shownScope()) {
+  await commit({ id: 'undo-' + item.id, action: 'money.reverse', originalId: item.id, date: item.date, reason: 'Annullata subito dopo l’inserimento' }, scope)
   store.timings.pop()
   return settled()
 }
@@ -290,16 +400,22 @@ export async function holdDetail(holdId) {
   return { hold: evidence.holds.find(h => h.id === holdId), paid: store.index.find(i => i.id === dup?.movementId) }
 }
 // Explicit confirmation only (D28): one command, no second expense. The visual pairing is an interface preference.
-export async function releaseHold(holdId, movementId) {
-  await commit({ id: 'release-' + holdId, action: 'hold.release', holdId })
+export async function releaseHold(holdId, movementId, scope = shownScope()) {
+  await commit({ id: 'release-' + holdId, action: 'hold.release', holdId }, scope)
   if (movementId) store.linked[movementId] = holdId
   return settled()
 }
 export async function keepHold(holdId) { if (!store.dismissed.includes(holdId)) store.dismissed.push(holdId); return settled() }
 export async function differenceRow(id) { return (await store.engine.accountsView()).reconciliations.find(r => r.id === id) }
 // Smart Reconciliation (#11, D36 later): one deterministic key per difference, so a retry resumes instead of duplicating.
-export async function classifyDifference(row, choice, categoryId) {
-  await classifyUnexplained(ctx(), { key: 'classify-' + row.id, reconciliationId: row.id, choice,
+export async function classifyDifference(row, choice, categoryId, scope) {
+  // D87: the plan is bound to the context read here (engine CAS); that context must be the book the sheet was opened on.
+  const bound = { ...ctx(), engine: Object.create(store.engine, { context: { value: async () => {
+    const c = await store.engine.context()
+    if (!sameScope(scope, c)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
+    return c
+  } } }) }
+  await classifyUnexplained(bound, { key: 'classify-' + row.id, reconciliationId: row.id, choice,
     ...(choice === 'opening' ? {} : { date: row.date, categoryId }) })
   return settled()
 }

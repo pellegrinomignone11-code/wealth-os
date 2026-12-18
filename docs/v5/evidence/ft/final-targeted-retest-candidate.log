@@ -1,0 +1,6 @@
+PASS FC-02 July due of A paid from B after the move: OCCURRENCE_LINK_ACCOUNT, book unchanged
+PASS FC-05 4999 matured: 4/4 planned dues in the next 28 days
+PASS FC-05 5000 matured: 4/4 planned dues in the next 28 days
+PASS FC-05 5001 matured: 4/4 planned dues in the next 28 days
+PASS FC-04 clearVerification without a passed replay: BOOK_VERIFICATION_REQUIRED, mark kept
+PASS FC-04 after a passed replay on the same context the mark is lifted

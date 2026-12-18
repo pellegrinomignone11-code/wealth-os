@@ -1,0 +1,11 @@
+PASS 61/62/63/90/180/365 days, no duplicate dates
+PASS versions, pause, reactivation, amount/frequency edits, ending, leap year, postponement, legacy current pause
+PASS deleted plan: four previously matured undecided dues returned; 550 EUR kept in the forecast
+PASS D85 399 dues; listed 399, aggregated 0; total 3990000 cents vs 3990000
+PASS D85 400 dues; listed 400, aggregated 0; total 4000000 cents vs 4000000
+PASS D85 401 dues; listed 400, aggregated 1; total 4010000 cents vs 4010000
+PASS D85 1000 dues; listed 400, aggregated 600; total 10000000 cents vs 10000000
+PASS D85 5001 dues; listed 400, aggregated 4601; total 50010000 cents vs 50010000
+PASS SH-F12: wrong association 0.01 EUR retains original 100 EUR
+PASS D84 on-card payment counts, funding-account movement does not
+PASS independent domain model: 100 seeds 801–900, 10000 state transitions; cents, residual and economic date, no shared model logic

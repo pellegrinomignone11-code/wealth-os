@@ -14,7 +14,11 @@ import { build as bundle } from 'esbuild'
 const here = dirname(fileURLToPath(import.meta.url))
 const output = process.argv[2]
 if (!output) throw new Error('usage: node app/qa-package.mjs OUTPUT.zip')
-const SCOPE = 'wealth-os/app-qa'
+// --phase03 (D64): the Phase 03 QA package — its own scope, name, caches and database, never the Foundation's.
+const PHASE03 = process.argv.includes('--phase03')
+const SCOPE = PHASE03 ? 'wealth-os/app-p03-qa' : 'wealth-os/app-qa'
+const NAME = PHASE03 ? 'Wealth OS · Phase 03 QA' : 'Wealth OS · QA'
+const CACHE_PREFIX = PHASE03 ? 'wealth-os-app-p03-qa-' : 'wealth-os-app-qa-'
 const git = args => execSync('git ' + args, { cwd: here }).toString().trim()
 const commitFull = git('rev-parse HEAD')
 const commit = commitFull.slice(0, 7)
@@ -27,14 +31,14 @@ const built = git('show -s --format=%cI HEAD').replace('T', ' ').slice(0, 16) + 
 
 const stage = mkdtempSync(join(tmpdir(), 'app-qa-'))
 const dir = join(stage, SCOPE)
-execFileSync('node', [join(here, 'build.mjs'), dir, '--qa'], { stdio: 'ignore' })
+execFileSync('node', [join(here, 'build.mjs'), dir, '--qa', ...(PHASE03 ? ['--phase03'] : [])], { stdio: 'ignore' })
 
 // QA Center (QA builds only): its own ES-module bundle with chunks under qa/. Only here, node:test and
 // node:assert/strict resolve to browser stand-ins, and the suites' memoryStore to a runner-owned IndexedDB database.
 const shims = join(here, 'src/qa/shims')
 await bundle({
   entryPoints: { center: join(here, 'src/qa/center.js') }, outdir: join(dir, 'qa'), bundle: true, splitting: true, format: 'esm',
-  target: 'es2022', minify: true, legalComments: 'none', chunkNames: 'chunks/[name]-[hash]', logLevel: 'silent',
+  target: 'es2022', minify: true, legalComments: 'none', chunkNames: 'chunks/[name]-[hash]', logLevel: 'silent', define: { __PHASE03__: String(PHASE03) },
   alias: { 'node:test': join(shims, 'node-test.js'), 'node:assert/strict': join(shims, 'assert.js') },
   plugins: [{ name: 'suites-on-indexeddb', setup(b) {
     b.onResolve({ filter: /persistence\/memory\.js$/ }, args => /\.test\.js$/.test(args.importer) ? { path: join(shims, 'memory-on-indexeddb.js') } : undefined)
@@ -51,7 +55,7 @@ await bundle({
 for (const name of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png']) copyFileSync(join(here, 'qa-icons', name), join(dir, name))
 
 writeFileSync(join(dir, 'manifest.webmanifest'), JSON.stringify({
-  name: 'Wealth OS · QA', short_name: 'WOS QA', id: './', start_url: './', scope: './', display: 'standalone',
+  name: NAME, short_name: PHASE03 ? 'WOS P03' : 'WOS QA', id: './', start_url: './', scope: './', display: 'standalone',
   background_color: '#080A0D', theme_color: '#080A0D',
   icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
 }, null, 2))
@@ -67,7 +71,7 @@ writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker (F002-3).
 // - The new worker WAITS: the page tells it to take over only when no sheet is open, so no draft is ever lost.
 // - The page can ask which build controls it ('VERSION').
 const VERSION = ${JSON.stringify(version)}
-const CACHE = 'wealth-os-app-qa-' + VERSION
+const CACHE = ${JSON.stringify(CACHE_PREFIX)} + VERSION
 const FILES = ${JSON.stringify(files)}
 const canonical = path => new URL(path, self.registration.scope).href
 async function fresh(path) {
@@ -79,7 +83,7 @@ self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).the
   for (const path of FILES) await cache.put(canonical(path), await fresh(path))
 })))
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys
-  .filter(key => key.startsWith('wealth-os-app-qa-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())))
+  .filter(key => key.startsWith(${JSON.stringify(CACHE_PREFIX)}) && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())))
 self.addEventListener('message', event => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
   if (event.data === 'VERSION') event.ports[0]?.postMessage(VERSION)
@@ -144,15 +148,15 @@ const tail = `<p class="qa-mark" aria-hidden="true">QA</p>
 })()
 </script>`
 let html = readFileSync(join(dir, 'index.html'), 'utf8')
-html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" type="image/svg+xml">').replace(/<title>[^<]*<\/title>/, '<title>Wealth OS · QA</title>').replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
+html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" type="image/svg+xml">').replace(/<title>[^<]*<\/title>/, `<title>${NAME}</title>`).replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
 writeFileSync(join(dir, 'index.html'), html)
-writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>Wealth OS · QA</title><a href="/${SCOPE}/">Apri Experience QA</a>`)
+writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>${NAME}</title><a href="/${SCOPE}/">Apri ${NAME}</a>`)
 
 // BUILD.json: exact commit and SHA-256 of every file, for the check between sources and artifact (verify-qa-package.mjs).
 const list = dir2 => readdirSync(dir2, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
   .map(f => join(f.parentPath ?? f.path, f.name)).sort()
 const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex')
-writeFileSync(join(stage, 'BUILD.json'), JSON.stringify({ commit: commitFull, version, built, clean: !dirty,
+writeFileSync(join(stage, 'BUILD.json'), JSON.stringify({ commit: commitFull, version, built, clean: !dirty, ...(PHASE03 ? { phase03: true } : {}),
   files: Object.fromEntries(list(stage).map(path => [path.slice(stage.length + 1), sha(path)])) }, null, 2) + '\n')
 rmSync(output, { force: true })
 // Byte-reproducible archive (F004-2, evidence): fixed order, no directory entries, no extra attributes and every file

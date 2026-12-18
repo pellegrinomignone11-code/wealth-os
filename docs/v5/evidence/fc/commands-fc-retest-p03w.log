@@ -1,0 +1,8 @@
+PASS original 100/payment 100/refund 10/residual 10, completion and retry radar
+PASS direct command: stale amount rejected at expired and current revisions radar
+PASS original 100/payment 100/refund 10/residual 10, completion and retry C3
+PASS direct command: stale amount rejected at expired and current revisions C3
+PASS FC-03 binding book identity: confirmation prepared on A, restore activates B → original context STALE_CONTEXT, re-read context BOOK_CHANGED, nothing in B; new confirmation on B
+PASS FC-02 changing funding account after settlement keeps the paid historical 100 EUR due paid
+PASS FC-01 actual retire command: the 100 EUR already matured stays open, reachable and payable
+RESULT PASS

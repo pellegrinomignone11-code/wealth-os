@@ -15,6 +15,14 @@ export const ARCHIVE_FORMAT = 'wealth-os.ledger-archive'
 export const ARCHIVE_VERSION = 1
 // Datasets whose journal this prototype can stage. A newer dataset is refused before anything is written.
 export const KNOWN_DATASETS = Object.freeze([1, 2])
+// D66 (gate «Compatibilità»): archive format 1 keeps the audit rows, D36 plan markers included (ID08), but does not
+// represent Phase 03 books (dataset 3: capabilities, records, new claims). It is never produced for them and never read
+// with them: ARCHIVE_UNSUPPORTED_CAPABILITY, before anything is written. Format 2 (P03_VERSIONS.archive) is reserved for
+// them and is not produced by this prototype (F003-1 open).
+function representable(datasetVersion, audit) {
+  requireThat(KNOWN_DATASETS.includes(datasetVersion), 'ARCHIVE_UNSUPPORTED_CAPABILITY')
+  requireThat(Array.isArray(audit), 'INVALID_RECORD')
+}
 const PAYLOAD_FIELDS = ['datasetVersion', 'lineageId', 'timezone', 'producer', 'meta', 'accounts', 'events', 'audit',
   'claims', 'extras', 'archive', 'totals']
 const strip = rows => rows.map(({ bookId, ...row }) => row)
@@ -38,10 +46,12 @@ export async function exportArchive(port, { bookId, producer = 'prototype', dige
     const extras = {}
     for (const store of ACCOUNT_STORE_NAMES) extras[store] = projectionStores.includes(store) ? byId(strip(await tx.list(store, [id]))) : []
     requireThat(accounts || (book.datasetVersion ?? 1) === 1, 'ARCHIVE_SCHEMA_MISMATCH')
+    const audit = strip(await tx.list('audit', [id]))
+    representable(book.datasetVersion ?? 1, audit)
     return {
       datasetVersion: book.datasetVersion ?? 1, lineageId: book.lineageId, timezone: book.timezone, producer,
       meta: book.meta, accounts: byId(strip(await tx.list('accounts', [id]))),
-      events: strip(await tx.list('journal', [id])), audit: strip(await tx.list('audit', [id])),
+      events: strip(await tx.list('journal', [id])), audit,
       claims: byClaim(strip(await tx.list('claims', [id]))), extras,
       archive: (await tx.get('archives', [id, 'source']))?.value ?? null
     }
@@ -54,6 +64,7 @@ export async function exportArchive(port, { bookId, producer = 'prototype', dige
 
 // Builds the same archive from a compiled snapshot (no storage). Used by benchmarks and, after approval, by migration tools.
 export async function archiveFromCompiled(snapshot, compiled, { producer = 'prototype', digest = sha256 } = {}) {
+  representable(snapshot.datasetVersion, compiled.audit)
   const payload = { datasetVersion: snapshot.datasetVersion, lineageId: snapshot.lineageId, timezone: snapshot.timezone, producer,
     meta: compiled.meta, accounts: byId(compiled.accounts), events: compiled.events, audit: compiled.audit,
     claims: byClaim(compiled.claims), extras: Object.fromEntries(ACCOUNT_STORE_NAMES.map(store => [store, byId(compiled.extras[store] ?? [])])),
@@ -97,6 +108,7 @@ export async function decodeArchive(raw, digest = sha256) {
   const payload = envelope.payload // fresh objects from JSON.parse: no further copy needed
   requireThat(Object.keys(payload).every(key => PAYLOAD_FIELDS.includes(key)) && PAYLOAD_FIELDS.every(key => key in payload), 'INVALID_RECORD')
   requireThat(KNOWN_DATASETS.includes(payload.datasetVersion), 'BACKUP_FROM_NEWER_RELEASE')
+  representable(payload.datasetVersion, payload.audit)
   requireThat(validTimezone(payload.timezone), 'INVALID_TIMEZONE')
   requireThat(typeof payload.lineageId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/.test(payload.lineageId), 'INVALID_RECORD')
   // Review 2 F6: a projection this release cannot store would be dropped silently at the next export.

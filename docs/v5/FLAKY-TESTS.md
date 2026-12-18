@@ -77,3 +77,26 @@ verifica: con il meccanismo precedente fallisce.
 1. Revisione Codex della correzione e ripetizione indipendente dell'A/B (almeno 30+30 esecuzioni sotto carico).
 2. Verifica su iPhone fisico (gate aperto) del percorso di aggiornamento RC1 → RC2 con la pagina corretta.
 3. Nessun retry nella CI: un nuovo fallimento produce l'artefatto e riapre l'analisi.
+
+## FLAKY-002 — Filtri di Movimenti, limite d'importo invertito
+
+| Campo | Valore |
+|---|---|
+| Test | `app/history.context.test.mjs` › "P2: date impossibili nei filtri rifiutate senza eccezioni" |
+| Stato | **Aperto, correzione del test proposta** (17 dicembre 2026); resta aperto fino alla verifica di Codex sul commit corrente |
+| Sintomo | `amount 50–10: not applicable, explained` → `false`, CI run 50060745293 (evento push, commit `53c29f1`), job «Test browser (Chromium)» |
+| Osservazioni | Stesso commit: superato nel run 50060750849 (evento pull_request) e localmente (Signature 54/54, Node 24.24.0, Chromium Playwright). Il codice di Movimenti non è stato modificato dal mandato Structural Hardening |
+
+**Causa dimostrata dal codice.** Il ciclo prova tre limiti non validi in sequenza. Dopo il primo (`abc`) il pulsante
+«Mostra» è già disabilitato, quindi l'attesa `disabled === true` del secondo (`50`–`10`) è soddisfatta subito. Il testo
+di spiegazione viene invece riscritto da `syncFilterCount` dopo un `await` (conteggio dei risultati). Sotto carico il
+test può leggere ancora la spiegazione del limite precedente («minimo non valido») invece di «supera il massimo». È
+una corsa del test, non dell'app: `syncFilterCount` calcola i problemi dalla bozza corrente dopo l'`await`, quindi
+l'ultimo aggiornamento mostra sempre lo stato giusto.
+
+**Correzione proposta.** Il test attende la spiegazione attesa per quel limite, non solo il pulsante disabilitato. Le
+asserzioni sono invariate.
+
+Esecuzioni locali del 17/12/2026 (Node 24.24.0, Chromium Playwright, 4 processi che saturano la CPU): versione
+precedente del test 5 su 5 superate, versione corretta 5 su 5 superate, più 3 su 3 senza carico. Il fallimento **non
+è stato riprodotto localmente**: la causa resta dimostrata dal codice, non da una riproduzione.

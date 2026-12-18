@@ -1,0 +1,19 @@
+{
+  "build": "27be097",
+  "oldReplay": "OK",
+  "blocked": [
+    4
+  ],
+  "pendingWhileBlocked": true,
+  "oldClosedMeanwhile": "CONNECTION_CLOSED",
+  "unguarded": "BOOK_UNVERIFIED",
+  "guard": "protected",
+  "reason": "Date ricostruite: una data di pagamento derivata differisce (scadenza 01/07: 06/07 → 10/07). Registro e importi identici.",
+  "oldWrite": "CONNECTION_CLOSED",
+  "oldReopen": "INCOMPATIBLE_DATABASE",
+  "oldAdvanced": false,
+  "writeExisting": "BOOK_PROTECTED",
+  "priorRetained": true,
+  "resetWrite": "OK"
+}
+PASS FC-04 cross-build 27be097

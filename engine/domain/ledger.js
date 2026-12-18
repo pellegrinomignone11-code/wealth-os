@@ -32,14 +32,16 @@ export function accountRecord(input) {
   return { ...input }
 }
 
-export function eventInput(input, lookup, endDate, allowReversal = false) {
+// `p03` (Phase 03 planner only): the D72 kind `reclassification` exists. Every other caller keeps the legacy kinds.
+export function eventInput(input, lookup, endDate, allowReversal = false, p03 = false) {
   record(input, ['id', 'kind', 'date', 'postings', 'reason', 'originalId'])
   identifier(input.id)
   civilDate(input.date)
   requireThat(input.date <= endDate, 'FUTURE_EVENT')
-  requireThat(EVENT_KINDS.includes(input.kind) || (allowReversal && input.kind === 'reversal'), 'INVALID_EVENT_KIND')
-  note(input.reason, NEEDS_REASON.has(input.kind))
-  if (input.kind === 'reversal' || input.kind === 'refund') identifier(input.originalId)
+  requireThat(EVENT_KINDS.includes(input.kind) || (allowReversal && input.kind === 'reversal') ||
+    (p03 && input.kind === 'reclassification'), 'INVALID_EVENT_KIND')
+  note(input.reason, NEEDS_REASON.has(input.kind) || input.kind === 'reclassification')
+  if (['reversal', 'refund', 'reclassification'].includes(input.kind)) identifier(input.originalId)
   else requireThat(input.originalId === undefined, 'INVALID_ORIGINAL')
   requireThat(Array.isArray(input.postings) && input.postings.length >= 2 && input.postings.length <= 1000, 'INVALID_POSTINGS')
   const accounts = []
@@ -116,6 +118,10 @@ function validateShape(kind, accounts, amounts) {
     case 'dividend':
       requireThat(has('income', false) && all((_, i) => cash(i, true) || matching(i, 'income', false) ||
         matching(i, 'expense', true)), 'INVALID_DIVIDEND')
+      break
+    case 'reclassification':
+      // D72: between expense categories only, at least one up and one down; the sum is zero like every event.
+      requireThat(all(a => a.class === 'expense') && has('expense', true) && has('expense', false), 'RECLASSIFICATION_INVALID')
       break
     case 'sale':
       requireThat(all((a, i) => cash(i, true) || (!a.monetary && matching(i, 'asset', false)) ||

@@ -1,0 +1,109 @@
+{
+  "environment": {
+    "browser": "Chromium 158.0.8127.107",
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "cpus": 2,
+    "memoryGB": 7.8,
+    "adapter": "IndexedDB (Chromium, headless)",
+    "note": "PC Chromium: not iPhone/Safari, not strict durability."
+  },
+  "results": [
+    {
+      "movements": 1000,
+      "backupBytes": 277016,
+      "ms": {
+        "restore": {
+          "samples": 3,
+          "p50": 426.1,
+          "p95": 673.3
+        },
+        "verify": {
+          "samples": 3,
+          "p50": 324.1,
+          "p95": 357.7
+        },
+        "exportBackup": {
+          "samples": 3,
+          "p50": 362.9,
+          "p95": 367.7
+        },
+        "commitRefund": {
+          "samples": 20,
+          "p50": 9.4,
+          "p95": 11.9
+        },
+        "commitMeta": {
+          "samples": 20,
+          "p50": 2.6,
+          "p95": 3.2
+        }
+      },
+      "storageUsageBytes": 6883484
+    },
+    {
+      "movements": 10000,
+      "backupBytes": 2764617,
+      "ms": {
+        "restore": {
+          "samples": 3,
+          "p50": 4639.1,
+          "p95": 4652.8
+        },
+        "verify": {
+          "samples": 3,
+          "p50": 3202.1,
+          "p95": 3217.4
+        },
+        "exportBackup": {
+          "samples": 3,
+          "p50": 3751.1,
+          "p95": 4287.7
+        },
+        "commitRefund": {
+          "samples": 20,
+          "p50": 13.8,
+          "p95": 16.3
+        },
+        "commitMeta": {
+          "samples": 20,
+          "p50": 3.6,
+          "p95": 5.1
+        }
+      },
+      "storageUsageBytes": 57137308
+    },
+    {
+      "movements": 50000,
+      "backupBytes": 13904617,
+      "ms": {
+        "restore": {
+          "samples": 2,
+          "p50": 22311.7,
+          "p95": 22311.7
+        },
+        "verify": {
+          "samples": 2,
+          "p50": 14724.4,
+          "p95": 14724.4
+        },
+        "exportBackup": {
+          "samples": 2,
+          "p50": 15023.3,
+          "p95": 15023.3
+        },
+        "commitRefund": {
+          "samples": 20,
+          "p50": 11,
+          "p95": 15.3
+        },
+        "commitMeta": {
+          "samples": 20,
+          "p50": 3,
+          "p95": 5.3
+        }
+      },
+      "storageUsageBytes": 189177748
+    }
+  ]
+}

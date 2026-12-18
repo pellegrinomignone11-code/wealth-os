@@ -1,0 +1,38 @@
+{
+  "build": "27be097",
+  "oldReplay": "OK",
+  "blocked": [],
+  "pendingWhileBlocked": false,
+  "oldClosedMeanwhile": "OK",
+  "unguarded": "OK",
+  "guard": "protected",
+  "reason": "Replay non riuscito: REPLAY_MISMATCH",
+  "oldWrite": "OK",
+  "oldReopen": "OK",
+  "oldAdvanced": true,
+  "writeExisting": "BOOK_PROTECTED",
+  "priorRetained": true,
+  "resetWrite": "OK"
+}
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: the upgrade is blocked by the tab that keeps the connection
++ actual - expected
+
++ []
+- [
+-   4
+- ]
+
+    at file://<candidate>/scripts/probes/fc/d83-cross-build.mjs:87:10 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [],
+  expected: [ 4 ],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.24.0

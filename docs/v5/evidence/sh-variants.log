@@ -1,0 +1,19 @@
+V1 card paid: —
+V1 card refund OK
+V1 after card refund: card:2026-06-05:verify:1000 (Rimborso successivo: copertura ridotta)
+V1 regularize by bank OCCURRENCE_LINK_ACCOUNT
+V1 regularize by card OK
+V1 end: —
+V2 partial income: pay:2026-06-05:partial:50000
+V2 complete: —
+V2 after reversal: pay:2026-06-05:verify:50000 (Pagamento associato stornato: la scadenza è di nuovo aperta)
+V2 settle OK
+V2 end: —
+V3 regularized: —
+V3 reverse refund OK
+V3 after refund reversal: o:2026-06-05:verify:0 (Importo registrato diverso da quello del movimento)
+V4 postponed past end: p:2026-06-05:overdue:3000
+V4 pay postponed OK
+V4 end: p:2026-06-05:partial:2000
+V5 import link OK
+V5 end: —

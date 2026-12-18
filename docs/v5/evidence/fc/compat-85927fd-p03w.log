@@ -1,0 +1,30 @@
+{
+  "unguarded": "BOOK_UNVERIFIED",
+  "guard": {
+    "state": "protected",
+    "reason": "Replay non riuscito: BOOK_CONTRACT_INCOMPATIBLE",
+    "since": "2026-07-10",
+    "bookId": "legacy"
+  },
+  "guardMs": 13,
+  "oldWrite": "CONNECTION_CLOSED",
+  "oldAdvanced": false,
+  "guardAgain": {
+    "state": "protected",
+    "reason": "Replay non riuscito: BOOK_CONTRACT_INCOMPATIBLE",
+    "since": "2026-07-10",
+    "bookId": "legacy"
+  },
+  "priorRetained": true,
+  "oldReplay": "OK",
+  "verifyExisting": "BOOK_CONTRACT_INCOMPATIBLE",
+  "queryExisting": "OK",
+  "existingUnchangedByVerification": true,
+  "previewBad": "BOOK_CONTRACT_INCOMPATIBLE",
+  "stageBad": "BOOK_CONTRACT_INCOMPATIBLE",
+  "stillClean": true,
+  "restored": true,
+  "restoredReplay": "OK",
+  "writeExisting": "BOOK_PROTECTED",
+  "existingRevisionAdvanced": false
+}

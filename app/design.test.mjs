@@ -20,7 +20,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const builds = {}
 // WEALTH_DESIGN_BUILDS="qaDir,normalDir" audits other builds (e.g. the baseline, for the before/after report).
 const override = process.env.WEALTH_DESIGN_BUILDS?.split(',')
-for (const [i, [name, flags]] of [['qa', ['--qa']], ['normal', []]].entries()) {
+for (const [i, [name, flags]] of [['qa', ['--qa']], ['normal', []], ['p03', ['--qa', '--phase03']]].entries()) {
   if (override) { builds[name] = override[i]; continue }
   builds[name] = mkdtempSync(join(tmpdir(), 'design-' + name + '-'))
   execFileSync(process.execPath, [join(here, 'build.mjs'), builds[name], ...flags], { stdio: 'ignore' })
@@ -128,6 +128,37 @@ const EMPTY_SCREENS = [
   ['Quick Entry · libro vuoto', async ({ page }) => page.click('[data-action=quick]')],
 ]
 
+// Phase 03 (M1 Smart Transaction History): the new screens follow the same rules (Design System § 11–12).
+const P03_SCREENS = [
+  ['Home · Phase 03', async ({ page }) => page.waitForSelector('.home-links')],
+  ['Movimenti', async ({ page }) => { await page.click('[data-action=movements]'); await page.waitForSelector('.history') }],
+  ['Movimenti · ricerca', async ({ page }) => { await page.click('[data-action=movements]'); await page.locator('[data-field=history-query]').pressSequentially('esselunga') }],
+  ['Movimenti · filtri', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=history-filters]'); await page.click('[data-action=history-toggle][data-key=types][data-value=expense]') }],
+  ['Movimenti · filtri applicati', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=history-filters]'); await page.click('[data-action=history-toggle][data-key=types][data-value=expense]'); await page.click('[data-action=history-filters-apply]') }],
+  ['Movimento · dettaglio', async ({ page }) => { await page.click('[data-action=movements]'); await page.locator('.history-row').first().click() }],
+  ['Movimento · rimborso', async ({ page }) => { await page.click('[data-action=movements]'); await page.locator('.history-row', { hasText: 'Q8' }).first().click(); await page.click('[data-action=history-refund]'); await page.locator('[data-field=history-refund-amount]').fill('999') }],
+  ['Movimento · annulla', async ({ page }) => { await page.click('[data-action=movements]'); await page.locator('.history-row', { hasText: 'Esselunga' }).first().click(); await page.click('[data-action=history-reverse]') }],
+  ['Movimenti · selezione', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=history-select]'); await page.locator('.history-row').first().click() }],
+  // Final Phase 03 (Signature Editorial, Design System § 13): Radar, Import, Analisi, catalog, multiple operations.
+  ...[['Radar', []], ['Radar · calendario', ['[data-action=m34-go][data-id=calendar]']], ['Radar · abbonamenti', ['[data-action=m34-go][data-id=subscriptions]']],
+    ['Radar · ricorrenze', ['[data-action=m34-go][data-id=recurrences]']], ['Radar · nuova ricorrenza', ['[data-action=m34-go][data-id=recurrences]', '[data-action=m34-new]']],
+    ['Radar · suggerimenti', ['[data-action=m34-go][data-id=suggestions]', '[data-action=radar-analyze]']],
+    ['Radar · suggerimento', ['[data-action=m34-go][data-id=suggestions]', '[data-action=radar-analyze]', '.ed-row[data-action=m34-open]']],
+    ['Radar · promemoria', ['[data-action=m34-go][data-id=reminders]']], ['Radar · scadenza carta', ['[data-action=radar-horizon][data-id="90"]']]]
+    .map(([name, steps]) => [name, async ({ page }) => { await page.click('[data-action=radar]'); await page.waitForSelector('.radar'); for (const step of steps) { await page.click(step); await page.waitForTimeout(400) } }]),
+  ['Import · file', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=import]'); await page.waitForSelector('.import') }],
+  ['Import · storico', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=import]'); await page.click('[data-action=m34-go][data-id=imports]') }],
+  ...[['Analisi', []], ...['review', 'trends', 'anomalies', 'merchants', 'patterns', 'structure', 'lifestyle', 'opportunities', 'projection'].map(id => ['Analisi · ' + id, [`[data-action=m5-go][data-id=${id}]`]]),
+    ['Analisi · categoria', ['.ed-bar']], ['Analisi · intervallo', ['[data-action=m5-kind][data-id=custom]']], ['Analisi · classifica', ['.ed-bar', '.ed-row[data-action=m5-classify]']]]
+    .map(([name, steps]) => [name, async ({ page }) => { await page.click('[data-action=analysis]'); await page.waitForSelector('.analysis'); for (const step of steps) { await page.locator(step).first().click(); await page.waitForTimeout(400) } }]),
+  ...[['Categorie', 'categories', []], ['Categoria · nuova', 'categories', ['[data-action=cat-new]']], ['Categoria · modifica', 'categories', ['.ed-row[data-action=cat-open]']],
+    ['Esercenti e regole', 'merchants', []], ['Esercente · nuovo', 'merchants', ['[data-action=mer-new]']], ['Regole', 'merchants', ['[data-action=mer-tab][data-id=rules]']],
+    ['Regola · nuova', 'merchants', ['[data-action=mer-tab][data-id=rules]', '[data-action=rule-new]']]]
+    .map(([name, root, steps]) => [name, async ({ page, tab }) => { await tab('more'); await page.click(`[data-action=catalog][data-id=${root}]`); await page.waitForSelector('.catalog'); for (const step of steps) { await page.locator(step).first().click(); await page.waitForTimeout(400) } }]),
+  ['Movimenti · operazioni multiple', async ({ page }) => { await page.click('[data-action=movements]'); await page.click('[data-action=history-select]'); await page.locator('.history-row').first().click()
+    await page.click('[data-action=history-bulk]'); await page.locator('[data-action=history-bulk-cat]').nth(1).click(); await page.waitForTimeout(200); await page.click('[data-action=history-bulk-preview]'); await page.waitForTimeout(400) }],
+]
+
 // The approved screens (Home, Quick Entry, Conti) are audited too, as the reference the others must match; the few
 // approved details below the 44 px target are listed and kept as approved (no change to approved screens).
 // The Spesa · Entrata selector of Quick Entry is approved with 40 px segments inside a 44 px control (§ 7).
@@ -136,13 +167,14 @@ const APPROVED_EXCEPTIONS = [/target 40 px · (on|BUTTON) · (Spesa|Entrata)$/, 
 test('coerenza grafica di tutte le schermate implementate', { timeout: 600000 }, async () => {
   const qa = await walk(origins.qa, QA_SCREENS)
   const empty = await walk(origins.normal, EMPTY_SCREENS)
-  const found = { ...qa.found, ...empty.found }
+  const p03 = origins.p03 ? await walk(origins.p03, P03_SCREENS) : { found: {}, errors: [] }
+  const found = { ...qa.found, ...empty.found, ...p03.found }
   for (const [name, problems] of Object.entries(found)) {
     found[name] = problems.filter(problem => !APPROVED_EXCEPTIONS.some(exception => exception.test(problem)))
     if (!found[name].length) delete found[name]
   }
   assert.deepEqual(found, {})
-  assert.deepEqual([...qa.errors, ...empty.errors], [])
+  assert.deepEqual([...qa.errors, ...empty.errors, ...p03.errors], [])
 })
 
 test('Sposta denaro: il conto di destinazione non coincide mai con quello di origine', { timeout: 180000 }, async () => {

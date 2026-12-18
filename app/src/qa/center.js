@@ -15,7 +15,7 @@ import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js
 import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
 
-import { DATABASE as ACTIVE_DATABASE } from '../app/database.js' // read only, for the isolation fingerprint
+import { DATABASE as ACTIVE_DATABASE, DATABASE_VERSION, ENGINE_EXTENSION, openBookDatabase } from '../app/database.js' // read only, for the isolation fingerprint
 const CENTER_VERSION = 1
 const all = ['quick', 'full', 'stress'], full = ['full', 'stress'], stress = ['stress']
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -33,8 +33,19 @@ const NODE_SUITES = [
   ['N-HARD', 'Hardening del motore', 'engine/accounts/hardening.test.js', full, () => import('../../../engine/accounts/hardening.test.js')],
   ['N-BASE', 'Backup, restore, carte e verifiche (baseline)', 'engine/integration/baseline-engine.test.js', full, () => import('../../../engine/integration/baseline-engine.test.js')],
   ['N-CORE', 'Motore V5 core', 'engine/qa/core.test.js', full, () => import('../../../engine/qa/core.test.js')],
-  ['N-ADV', 'Avversariale', 'engine/qa/adversarial.test.js', stress, () => import('../../../engine/qa/adversarial.test.js')]
+  ['N-ADV', 'Avversariale', 'engine/qa/adversarial.test.js', stress, () => import('../../../engine/qa/adversarial.test.js')],
+  // Phase 03 build only: M1/M2 contracts, M3 Radar and M4 Import (C3 1.000 rows), M5 Spending Intelligence and catalog.
+  ...(__PHASE03__ ? [
+    ['N-P03', 'Phase 03 · C1, C2, D65–D72, compatibilità', 'engine/phase03/phase03.test.js', full, () => import('../../../engine/phase03/phase03.test.js')],
+    ['N-M34', 'Phase 03 · M3 Financial Radar e M4 Smart Import', 'engine/phase03/radar-import.test.js', full, () => import('../../../engine/phase03/radar-import.test.js')],
+    ['N-M5', 'Phase 03 · M5 Spending Intelligence, categorie, F-2', 'engine/phase03/insights.test.js', full, () => import('../../../engine/phase03/insights.test.js')],
+    ['N-FG', 'Phase 03 · gate funzionale FG-01–04 (D76–D79)', 'engine/phase03/fg.test.js', full, () => import('../../../engine/phase03/fg.test.js')]
+  ] : [])
 ]
+if (__PHASE03__) globalThis.__wealthQaPhase03Open = async name => {
+  const [{ openPhase03IndexedDB }, { PHASE03 }] = await Promise.all([import('../../../engine/persistence/indexed-db.js'), import('../../../engine/phase03/index.js')])
+  return openPhase03IndexedDB({ name }, PHASE03)
+}
 const collected = new Map()
 async function collect(id, loaders) {
   if (collected.has(id)) return collected.get(id)
@@ -89,7 +100,7 @@ async function buildRow(q) {
   q.equal('Pacchetto generato da un albero pulito', build.clean, true)
   q.equal('Worker controllante presente', Boolean(navigator.serviceWorker?.controller), true)
   q.equal('Versione del worker = pagina', await workerVersion(), qa().version)
-  const cacheName = 'wealth-os-app-qa-' + build.version
+  const cacheName = (typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-app-p03-qa-' : 'wealth-os-app-qa-') + build.version
   q.equal('Cache della build presente', (await caches.keys()).includes(cacheName), true)
   const cache = await caches.open(cacheName)
   const scope = new URL('./', location.href)
@@ -114,15 +125,15 @@ async function compatibilityRow(q) {
   if (!list) throw blocked('indexedDB.databases() non disponibile in questo browser')
   const active = list.find(db => db.name === ACTIVE_DATABASE)
   q.equal('Archivio attivo presente', Boolean(active), true)
-  q.equal('Nessun downgrade: versione dell’archivio ≤ versione della build', active.version <= ACCOUNT_VERSIONS.database, true)
-  q.equal('Versione dell’archivio = versione della build', active.version, ACCOUNT_VERSIONS.database)
-  return { database: active.version, build: ACCOUNT_VERSIONS.database, planBackup: PLAN_BACKUP_VERSION }
+  q.equal('Nessun downgrade: versione dell’archivio ≤ versione della build', active.version <= DATABASE_VERSION, true)
+  q.equal('Versione dell’archivio = versione della build', active.version, DATABASE_VERSION)
+  return { database: active.version, build: DATABASE_VERSION, planBackup: PLAN_BACKUP_VERSION }
 }
 // Only booleans leave this function: no identifier or digest of the active book enters the report.
 async function fingerprint() {
-  const port = await openAccountsIndexedDB({ name: ACTIVE_DATABASE })
+  const port = await openBookDatabase({ name: ACTIVE_DATABASE })
   try {
-    const probe = createEngine(port, { accountsEnabled: true })
+    const probe = createEngine(port, { accountsEnabled: true, phase03: ENGINE_EXTENSION })
     const c = await probe.context()
     return { revision: c.revision, generation: c.generation, book: c.activeBookId,
       totals: c.activeBookId ? await sha256(canonical((await probe.query()).totals)) : null,
@@ -337,7 +348,7 @@ async function report(state, model) {
   return {
     schema: 'wealth-os-qa-center-report-1', centerVersion: CENTER_VERSION, runner: { RUNNER_VERSION, SUITE_VERSION },
     exportedAt: new Date().toISOString(),
-    build: { version: qa().version, built: qa().built, commit: state.build?.commit ?? null, worker: await workerVersion(), database: ACCOUNT_VERSIONS.database, planBackup: PLAN_BACKUP_VERSION },
+    build: { version: qa().version, built: qa().built, commit: state.build?.commit ?? null, worker: await workerVersion(), database: DATABASE_VERSION, planBackup: PLAN_BACKUP_VERSION },
     device: device(model),
     storage: await navigator.storage?.estimate?.().then(e => ({ usage: e.usage, quota: e.quota })).catch(() => null) ?? null,
     persisted: await navigator.storage?.persisted?.().catch(() => null) ?? null,

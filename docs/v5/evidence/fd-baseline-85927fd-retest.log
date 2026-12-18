@@ -1,0 +1,5 @@
+PASS FG-01 / FG-03: assenza, zero confermato, esclusione, differenza aperta; ignoto, iniziale, futuro, recupero
+PASS FG-02 / FG-04 originali: link direzione rifiutato, scadenza agosto e pagamento luglio distinti
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+PASS FG-01 originale in Chromium: intervallo senza dati, osservato e N/D
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Confronto N\/D.*Variazioni significative N\/D.*Anomalie N\/D.*Da verificare 1 Differenze di riconciliazione.*12,40 €/. Input:

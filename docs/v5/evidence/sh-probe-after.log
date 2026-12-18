@@ -1,0 +1,17 @@
+PASS SH-01 · §1 una scadenza maturata e non decisa resta rilevabile oltre la finestra di 62 giorni
+PASS SH-02 · §1 sospensione successiva: le scadenze maturate prima restano, nessuna durante la pausa
+PASS SH-03 · §1 riattivazione: nessuna scadenza retroattiva del periodo sospeso
+PASS SH-04 · §1 terminazione: le scadenze maturate prima della fine restano dovute
+PASS SH-05 · §1 nuovo calendario: nessuna scadenza retroattiva, le maturate del vecchio restano
+PASS SH-06 · §1 importo modificato: le scadenze maturate e il residuo restano all’importo maturato
+PASS SH-07 · §2 rimborso dopo il saldo: residuo dovuto regolarizzabile con un nuovo pagamento
+PASS SH-08 · §2 storno di uno fra più pagamenti di una scadenza saldata: residuo regolarizzabile
+PASS SH-09 · §2 chiusura esplicita al coperto dopo un rimborso (decisione della persona)
+PASS SH-10 · §3 D68: una conferma preparata prima di uno storno concorrente viene rifiutata, nulla scritto
+PASS SH-11 · §3 D68: una riga C3 preparata prima di un pagamento concorrente rifiuta l’intero lotto
+PASS SH-12 · §3 idempotenza: lo stesso comando reinviato restituisce la ricevuta, nessuna seconda scrittura
+PASS SH-13 · §5 parziali fuori ordine: «pagato il» è l’ultima data economica, ordine di registrazione conservato
+PASS SH-14 · §1 piano eliminato: la scadenza pagata in parte resta dovuta
+PASS SH-15 · §4 D83: un libro di una build precedente non riproducibile viene protetto prima di ogni scrittura
+PASS SH-16 · §1 nessuna duplicazione: una scadenza rinviata compare una sola volta
+ALL PASS

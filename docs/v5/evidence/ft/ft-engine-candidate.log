@@ -1,0 +1,23 @@
+✔ FT02-1 · D86 scadenza di luglio del conto A, piano spostato su B ad agosto: un pagamento da B è rifiutato, nulla scritto; da A è accettato (Codex) (61.081746ms)
+✔ FT02-2 · D86 ogni scadenza con il proprio strumento: 1 agosto (prima della modifica) solo A, 1 settembre (dopo) solo B (24.561514ms)
+✔ FT02-3 · D86 carta→conto e conto→carta: la scadenza maturata resta dello strumento di allora (27.07943ms)
+✔ FT02-4 · D86 parziale su A, poi piano su B: il resto si paga solo da A; i pagamenti storici restano (17.304619ms)
+✔ FT02-5 · D86 anticipo: pagato da A prima della modifica per una scadenza successiva a B resta pagato; dopo la modifica un nuovo anticipo usa B (14.799676ms)
+✔ FT02-6 · D86 importazione C3: una riga sul conto B non salda la scadenza di luglio del conto A; una riga sul conto A sì (16.753415ms)
+✔ FT02-7 · D86 modello di lettura: pagamento da B registrato per la scadenza di luglio non la copre (funzione pura); anticipo del giorno sì (1.80852ms)
+✔ FT02-8 · D86 modifica nello stesso giorno del pagamento: il pagamento da A di quel giorno (scadenza o anticipo) resta valido dopo il passaggio a B (generativo seed 91) (14.854328ms)
+✔ FT05-1 · D88 previsione futura con 4.998…10.000 scadenze maturate: sempre le 4 settimanali dei prossimi 28 giorni (Codex: 4.999 → 1, 5.000 → 0) (23.954143ms)
+✔ FT05-2 · D88 occurrences: la finestra è indipendente dal numero di scadenze precedenti (pura) (4.909332ms)
+✔ FT05-3 · D88 decisioni anticipate oltre 5.000 scadenze: pagamento e salto della prossima scadenza accettati; il Radar resta esatto (22.060606ms)
+✔ FT04-1 · D83 clearVerification senza replay superato: rifiutata (BOOK_VERIFICATION_REQUIRED), il blocco resta e nessuna scrittura passa (Codex) (11.264593ms)
+✔ FT04-2 · D83 replay superato sullo stesso contesto: lo sblocco è ammesso; una verifica di un altro contesto o una prova superata da una scrittura no (17.805166ms)
+✔ FT04-3 · D83 libro verificato in un altro motore o un altro libro verificato: nessuna prova per questo contesto (7.103135ms)
+✔ FT04-4 · D83 guardia: libro compatibile sbloccato dopo il replay, libro protetto sbloccato solo con la protezione; barriera mantenuta (14.37028ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 358.384592

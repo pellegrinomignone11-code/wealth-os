@@ -1,0 +1,21 @@
+{
+  "candidate": "M3+M4 (claude/phase03)",
+  "environment": "Workspace Linux, 2 CPU, Node 22, Chromium headless (Playwright). Non è un iPhone: misure indicative, certificazione fisica NOT RUN.",
+  "nativeIndexedDB_C3": {
+    "source": "engine/phase03/qa/native.test.mjs P03-N4",
+    "rows": 1000,
+    "writesInOneTransaction": 4009,
+    "commitMs": 1965,
+    "undo1000Ms": 2734,
+    "faultPoints": "scritture 1, 2, 3, 50, metà, penultima, ultima: abort/quota alternati, stato invariato"
+  },
+  "pureFunctions_node": {
+    "source": "misura locale (script nel rapporto P03-M3-M4.md § 7)",
+    "calendar_50_recurrences_90_days_ms": 4.05,
+    "forecast_90_days_ms": 1.94,
+    "detect_10000_movements_ms": 29,
+    "detect_50000_movements_ms": 146,
+    "classify_1000_rows_vs_10000_movements_ms": { "before_EB09": 8822, "after_EB09": 236 },
+    "classify_1000_rows_vs_50000_movements_ms": { "before_EB09": 48431, "after_EB09": 1854, "note": "dati densi: 50.000 movimenti in 11 mesi, circa 150 al giorno; caso peggiore" }
+  }
+}

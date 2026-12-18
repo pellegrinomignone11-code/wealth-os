@@ -98,10 +98,14 @@ export async function planCommand(meta, command, clock, reader) {
   } else {
     const original = await getEvent(identifier(command.originalId))
     requireThat(original, 'ORIGINAL_NOT_FOUND')
-    requireThat(!['opening', 'reversal', 'refund', 'investmentPurchase', 'valuation', 'sale', 'dividend'].includes(original.kind),
+    // Phase 03 (D65, D72): the Phase 03 planner may reverse a refund or a reclassification, never with a replacement.
+    const typed = reader.p03 === true && ['refund', 'reclassification'].includes(original.kind) && command.replacement === null
+    requireThat(typed || !['opening', 'reversal', 'refund', 'investmentPurchase', 'valuation', 'sale', 'dividend', 'reclassification'].includes(original.kind),
       'CORRECTION_REQUIRES_DOMAIN_WORKFLOW')
     requireThat(!await getClaim('reversal', original.id), 'ALREADY_REVERSED')
-    requireThat(!await getClaim('refund-total', original.id), 'ORIGINAL_HAS_REFUNDS')
+    // A net refund total of zero (D65: every refund reversed) is the canonical empty claim {}: no refunds.
+    const refunds = await getClaim('refund-total', original.id)
+    requireThat(!refunds || Object.keys(refunds).length === 0, 'ORIGINAL_HAS_REFUNDS')
     note(command.reason, true)
     civilDate(command.date)
     requireThat(command.date >= original.date, 'REVERSAL_BEFORE_ORIGINAL')
@@ -128,7 +132,7 @@ export async function planCommand(meta, command, clock, reader) {
     const accounts = await getAccounts([...keys])
     balances = await getBalances([...keys])
     for (const proposed of eventsToPost) {
-      const row = eventInput(proposed, id => accounts.get(id), clock.today, command.action === 'correct')
+      const row = eventInput(proposed, id => accounts.get(id), clock.today, command.action === 'correct', reader.p03 === true)
       requireThat(!next.closed.length || row.date.slice(0, 7) > next.closed.at(-1), 'PERIOD_CLOSED')
       if (row.kind === 'opening') {
         const target = row.postings.find(line => accounts.get(line.accountId).class !== 'equity').accountId
@@ -143,14 +147,20 @@ export async function planCommand(meta, command, clock, reader) {
         const originalAccounts = await getAccounts([...new Set(original.postings.map(line => line.accountId))])
         const refunded = await getClaim('refund-total', original.id) ?? {}
         const newTotals = { ...refunded }
+        // D72: after a reclassification the capacity of a category is its effective part (claim), not the posting.
+        const effective = (await getClaim('reclassification', original.id))?.effective
         for (const line of row.postings.filter(line => accounts.get(line.accountId).class === 'expense')) {
-          const capacity = original.postings.reduce((sum, item) => item.accountId === line.accountId &&
+          const capacity = effective ? integer(effective.find(part => part.categoryId === line.accountId)?.minor ?? '0')
+            : original.postings.reduce((sum, item) => item.accountId === line.accountId &&
             originalAccounts.get(item.accountId)?.class === 'expense' ? sum + integer(item.minor) : sum, 0n)
           const total = integer(Object.hasOwn(newTotals, line.accountId) ? newTotals[line.accountId] : '0') - integer(line.minor)
           requireThat(total <= capacity, 'REFUND_EXCEEDS_ORIGINAL')
           newTotals[line.accountId] = String(total)
         }
         claims.push({ type: 'refund-total', key: original.id, value: newTotals })
+      }
+      if (row.kind === 'reclassification' || (row.kind === 'reversal' && command.action === 'correct' && reader.p03 === true)) {
+        await phase03Claims(row, command, { getEvent, getClaim, getAccounts }, claims)
       }
       requireThat(++next.events <= MAX_EVENTS, 'JOURNAL_LIMIT')
       const event = { ...row, sequence: next.events, createdAt: clock.timestamp, commandId: command.id }
@@ -169,6 +179,64 @@ export async function planCommand(meta, command, clock, reader) {
   }
   const audit = { sequence: next.entries, command, clock, result }
   return { next, events, balances, claims, account, audit }
+}
+
+// Phase 03, independent of the planner (gate: «controllo indipendente nel nucleo»). Keeps the claims of an original
+// consistent at every prefix: 0 ≤ net refunded ≤ effective part, for every category, after every event.
+//   reclassification E of O: effective(O) += E's lines (version + 1);
+//   reversal of a refund R of O: refund-total(O) −= R's lines, exactly once, zero entries removed ({} = none);
+//   reversal of a reclassification E of O: effective(O) −= E's lines (version + 1).
+const minorText = value => value.toString()
+async function phase03Claims(row, command, { getEvent, getClaim, getAccounts }, claims) {
+  const pending = type => claims.findLast?.(claim => claim.type === type && claim.key === key) ?? null
+  let key
+  const effectiveOf = async original => {
+    key = original.id
+    const claim = pending('reclassification')?.value ?? await getClaim('reclassification', original.id)
+    if (claim) return { version: claim.version, parts: claim.effective.map(part => ({ ...part })) }
+    const accounts = await getAccounts(original.postings.map(line => line.accountId))
+    const parts = []
+    for (const line of original.postings) if (accounts.get(line.accountId)?.class === 'expense' && integer(line.minor) > 0n) {
+      const found = parts.find(part => part.categoryId === line.accountId)
+      if (found) found.minor = minorText(integer(found.minor) + integer(line.minor))
+      else parts.push({ categoryId: line.accountId, minor: line.minor })
+    }
+    return { version: 0, parts }
+  }
+  const apply = async (original, lines, sign, code) => {
+    requireThat(['expense', 'cardPurchase'].includes(original?.kind) && !await getClaim('reversal', original.id), code)
+    const { version, parts } = await effectiveOf(original)
+    const refunded = await getClaim('refund-total', original.id) ?? {}
+    for (const line of lines) {
+      const delta = sign * integer(line.minor)
+      const part = parts.find(item => item.categoryId === line.accountId)
+      if (part) part.minor = minorText(integer(part.minor) + delta)
+      else parts.push({ categoryId: line.accountId, minor: minorText(delta) })
+    }
+    for (const part of parts) requireThat(integer(part.minor) >= integer(refunded[part.categoryId] ?? '0'), code)
+    claims.push({ type: 'reclassification', key: original.id,
+      value: { version: version + 1, effective: parts.filter(part => integer(part.minor) !== 0n) } })
+  }
+  if (row.kind === 'reclassification') {
+    await apply(await getEvent(row.originalId), row.postings, 1n, 'RECLASSIFICATION_EXCEEDS_AVAILABLE')
+    return
+  }
+  const reversed = await getEvent(row.originalId)
+  if (reversed?.kind === 'reclassification') {
+    await apply(await getEvent(reversed.originalId), reversed.postings, -1n, 'RECLASSIFICATION_REVERSAL_BLOCKED')
+  } else if (reversed?.kind === 'refund') {
+    const original = await getEvent(reversed.originalId)
+    key = original.id
+    const totals = { ...(pending('refund-total')?.value ?? await getClaim('refund-total', original.id) ?? {}) }
+    const accounts = await getAccounts(reversed.postings.map(line => line.accountId))
+    for (const line of reversed.postings) if (accounts.get(line.accountId)?.class === 'expense') {
+      const next = integer(totals[line.accountId] ?? '0') + integer(line.minor) // refund lines are negative
+      requireThat(next >= 0n, 'REFUND_REVERSAL_INVALID')
+      if (next === 0n) delete totals[line.accountId]
+      else totals[line.accountId] = minorText(next)
+    }
+    claims.push({ type: 'refund-total', key: original.id, value: totals })
+  }
 }
 
 export function overview(accounts, events, through) {

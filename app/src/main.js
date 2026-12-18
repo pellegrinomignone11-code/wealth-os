@@ -5,17 +5,22 @@
 import * as data from './app/data.js'
 import { homeView } from './ui/home.js'
 import { doneView, quickView } from './ui/quick.js'
-import { differenceView, holdView, nav, placeholder, legacyView } from './ui/sheets.js'
+import { differenceView, holdView, nav, placeholder, legacyView, protectedView } from './ui/sheets.js'
 import { escape, ICON_LARGE } from './ui/components.js'
 import { glyph } from './ui/glyphs.js'
 import { accountsIdle, mountAccounts } from './accounts/conti.js'
+import { drawHistory, drawHistorySheet, historyActions, historyIdle, installHistory, invalidateHistory } from './history/controller.js'
+import { drawImport, drawRadar, installM34, m34Actions, m34Idle, m34Reset, homeRadar } from './m34/controller.js'
+import { drawAnalysis, drawCatalog, homeAnalysis, installM5, invalidateM5, m5Actions, m5Idle, m5Reset } from './m5/controller.js'
+// Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
+const P03_TABS = ['movements', 'radar', 'import', 'analysis', 'catalog']
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
 // F002-3 / F004-1: the QA package's update script applies a new build only when nothing is in progress: no sheet of the
 // app open (Quick Entry, its confirmation, a Home sheet) and nothing in progress in Conti e Carte (form being filled,
 // confirmation, restore). Both announce wealth:idle when they become idle again.
-globalThis.wealthIdle = () => !ui.sheet && accountsIdle()
+globalThis.wealthIdle = () => !ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle() && m5Idle()))
 // Methods and categories come from the book (UF2): the cards and accounts of Conti e Carte, the ledger's categories.
 // Income: only accounts can receive it (no cards); its own categories.
 const book = () => data.choices()
@@ -56,7 +61,7 @@ let renders = 0
 async function render() {
   try { await draw() }
   catch (error) {
-    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : ui.tab)
+    app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : (__PHASE03__ && P03_TABS.includes(ui.tab)) ? 'home' : ui.tab)
     console.error(error)
   }
 }
@@ -72,6 +77,9 @@ async function draw() {
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
   if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
+  if (__PHASE03__ && s?.kind === 'protected') { app.innerHTML = protectedView({ ...data.protection(), busy: s.busy }); return }
+  // Phase 03 (M1 Smart Transaction History): its own sheets, in Phase 03 builds only.
+  if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = view; return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   await data.fresh()
@@ -95,7 +103,15 @@ async function draw() {
     dispatchEvent(new Event('wealth:idle'))
     return
   }
-  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel })
+  if (__PHASE03__ && P03_TABS.includes(ui.tab)) {
+    const view = ui.tab === 'movements' ? await drawHistory() : ui.tab === 'radar' ? await drawRadar() : ui.tab === 'import' ? await drawImport()
+      : ui.tab === 'analysis' ? await drawAnalysis() : await drawCatalog()
+    if (id !== renders) return
+    app.innerHTML = view + nav('home')
+    dispatchEvent(new Event('wealth:idle'))
+    return
+  }
+  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (await homeRadar()) + (await homeAnalysis()) : null })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
   app.innerHTML = view + nav(ui.tab)
@@ -103,7 +119,7 @@ async function draw() {
 }
 
 function openQuick(mode = 'expense') {
-  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now() }
+  ui.sheet = { kind: 'quick', id: 'qe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), openedAt: performance.now(), scope: data.shownScope() } // D87
   setMode(ui.sheet, mode)
 }
 // Spesa · Entrata: same sheet and command id; switching mode reloads suggestions and defaults for that kind.
@@ -128,8 +144,8 @@ async function confirm(s) {
   if (s.warning && performance.now() - s.warning.at < 600) return // a double tap is not a second decision
   s.busy = true; await render()
   const result = await data.recordMovement({ kind: s.mode, id: s.id, merchant: s.merchant.trim(), minor: s.minor, categoryId: s.categoryId,
-    method: s.method, date: s.date, openedAt: s.openedAt })
-  ui.sheet = { kind: 'done', ...result }
+    method: s.method, date: s.date, openedAt: s.openedAt, scope: s.scope }) // D87: only in the book the sheet was opened on (Ripeti too)
+  ui.sheet = { kind: 'done', ...result, scope: s.scope }
 }
 
 const actions = {
@@ -137,6 +153,10 @@ const actions = {
   backup: () => { ui.tab = 'backup' },
   close: () => { ui.sheet = null },
   'legacy-ok': () => { data.acknowledgeLegacy(); ui.sheet = null },
+  // D83: the protected book stays as it is; a new one is created only on this explicit request.
+  'protected-new': async s => { if (s.busy) return; s.busy = true; render(); try { await data.leaveProtectedBook(progress); ui.sheet = null; ui.tab = 'home' } catch (error) { s.busy = false; toast(error.code) } },
+  'protected-read': () => { ui.sheet = null },
+  'protected-open': () => { if (data.protectedBook()) ui.sheet = { kind: 'protected' } },
   'qa-center': () => { if (globalThis.WEALTH_QA_CENTER) ui.sheet = { kind: 'qa' } },
   privacy: () => { ui.privacy = !ui.privacy },
   prudent: () => { ui.open.prudent = !ui.open.prudent },
@@ -153,13 +173,13 @@ const actions = {
   repeat: s => { if (s.last) apply(s, s.last) },
   mode: (s, el) => { if (el.dataset.id !== s.mode) setMode(s, el.dataset.id) },
   confirm,
-  undo: async s => { await data.undoExpense(s.item); ui.sheet = null },
+  undo: async s => { await data.undoExpense(s.item, s.scope); ui.sheet = null },
   retry: async () => {}, // the handler renders again
   reset: async () => { app.innerHTML = bootScreen(); await data.reset(progress); ui.tab = 'home' },
-  difference: async (s, el) => { ui.sheet = { kind: 'difference', row: await data.differenceRow(el.dataset.id), categoryId: null } },
-  classify: async (s, el) => { s.busy = true; await render(); await data.classifyDifference(s.row, el.dataset.choice, s.categoryId); ui.sheet = null },
-  hold: async (s, el) => { ui.sheet = { kind: 'hold', ...await data.holdDetail(el.dataset.id) } },
-  release: async s => { s.busy = true; await render(); await data.releaseHold(s.hold.id, s.paid?.id); ui.sheet = null },
+  difference: async (s, el) => { const scope = data.shownScope(); ui.sheet = { kind: 'difference', row: await data.differenceRow(el.dataset.id), categoryId: null, scope } },
+  classify: async (s, el) => { s.busy = true; await render(); await data.classifyDifference(s.row, el.dataset.choice, s.categoryId, s.scope); ui.sheet = null },
+  hold: async (s, el) => { const scope = data.shownScope(); ui.sheet = { kind: 'hold', ...await data.holdDetail(el.dataset.id), scope } },
+  release: async s => { s.busy = true; await render(); await data.releaseHold(s.hold.id, s.paid?.id, s.scope); ui.sheet = null },
   'keep-hold': async s => { await data.keepHold(s.hold.id); ui.sheet = null }
 }
 
@@ -172,10 +192,15 @@ app.addEventListener('click', async event => {
     if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; await render(); return }
     const action = actions[el.dataset.action]
     if (!action) return
+    if (__PHASE03__ && !el.dataset.action.startsWith('history-') && !el.dataset.action.startsWith('radar-') && !el.dataset.action.startsWith('import') && el.dataset.action !== 'movements' &&
+      !/^(m34|m5|cat|mer|rule|analysis|catalog)/.test(el.dataset.action)) invalidateHistory() // a write elsewhere: reread
     await action(s, el)
     await render()
   } catch (error) {
     if (ui.sheet) ui.sheet.busy = false
+    // D87: the sheet belonged to another book or activation: it closes, the screens are read again from the active book,
+    // and the operation needs a new, explicit confirmation there.
+    if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } }
     toast(error.code ?? error.message)
     await render()
   }
@@ -195,8 +220,15 @@ const MESSAGES = {
   ABORTED: 'Non registrata: l’operazione è stata interrotta. Nulla è stato salvato.',
   STORAGE_DENIED: 'L’archivio del dispositivo non è accessibile. Nulla è stato salvato.',
   CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
+  UPGRADE_BLOCKED: 'Aggiornamento in attesa: Wealth OS è aperto in un’altra scheda con una versione precedente. Chiudi quella scheda; nulla è stato modificato.',
+  BOOK_UNVERIFIED: 'Libro non ancora verificato da questa versione: nessuna modifica è stata salvata. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
-  RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.'
+  RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.',
+  // D87: a confirmation belongs to the book it was prepared on; after a change of book nothing is written.
+  BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato dopo l’apertura. Nulla è stato salvato: controlla i dati aggiornati e conferma di nuovo.',
+  SCOPE_REQUIRED: 'Non registrata: riapri l’operazione e conferma di nuovo. Nulla è stato salvato.',
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
+    BOOK_PROTECTED: 'Non registrata: questo libro è protetto e si consulta in sola lettura. Da Altro puoi creare un nuovo libro.' } : {})
 }
 function toast(code) {
   const box = document.createElement('p'); box.className = 'toast'; box.setAttribute('role', 'alert')
@@ -208,10 +240,17 @@ const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 1
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
 // Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
-data.subscribe(() => { if (!ui.sheet && accountsIdle()) void render() })
+data.subscribe(() => { if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (!ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle() && m5Idle()))) void render() })
+if (__PHASE03__) {
+  Object.assign(actions, historyActions, m34Actions, m5Actions)
+  installHistory({ app, ui, render, openQuick, apply, methodsFor }); installM34({ app, ui, render }); installM5({ app, ui, render })
+  // A tab change from the navigation leaves the Phase 03 pages: their stacks start again next time.
+  app.addEventListener('click', event => { if (event.target.closest?.('[data-tab]')) { m34Reset(); m5Reset() } }, true)
+}
 
 app.innerHTML = bootScreen()
 data.boot(progress, {
-  onBlocked: () => toast('CONNECTION_CLOSED'),
+  // FC-04: a tab of an earlier build keeps the database open: the upgrade waits, and says so (never reported as done).
+  onBlocked: () => { const boot = document.querySelector('#boot'); if (boot) boot.textContent = MESSAGES.UPGRADE_BLOCKED; else toast('UPGRADE_BLOCKED') },
   onVersionChange: () => toast('CONNECTION_CLOSED')
-}).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })
+}).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; else if (__PHASE03__ && data.protectedBook()) ui.sheet = { kind: 'protected' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })

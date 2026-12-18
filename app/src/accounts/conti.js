@@ -61,6 +61,10 @@ let blocked = false
 let lastExportDigest
 let downloadURL
 const errors = {
+  // FC Final Corrective: readable messages instead of codes (D83 protection, D87 book changed under a preview).
+  ...(__PHASE03__ ? { BOOK_PROTECTED: 'Questo libro è protetto: si consulta ma non accetta nuove registrazioni. Nulla è stato modificato. Da Altro puoi creare un nuovo libro; quello protetto resta conservato.',
+    BOOK_CHANGED: 'Il libro attivo è cambiato dopo l’anteprima: nulla è stato registrato. Controlla i dati aggiornati e conferma di nuovo.' } : {}),
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.' } : {}),
   QUOTA: 'Spazio di salvataggio insufficiente. I dati precedenti sono conservati. Esporta una copia prima di riprovare.',
   CLOSED_CONNECTION: 'I dati sono aperti in un’altra versione. Riapri la pagina.',
   CONNECTION_CLOSED: 'I dati sono aperti in un’altra versione. Riapri la pagina.',
@@ -132,7 +136,9 @@ async function guarded(action) {
 }
 
 async function save(cmd, expected, token, next = route, id = detailId) {
-  await engine.dispatch(cmd, expected, token)
+  // D87: the operation is bound to the book and generation of the preview it was confirmed on (checked by the engine in
+  // the write transaction, never stored).
+  await engine.dispatch(expected?.activeBookId ? { ...cmd, scope: { activeBookId: expected.activeBookId, generation: expected.generation } } : cmd, expected, token)
   hooks.changed()
   await refresh()
   show(next, id)
@@ -736,7 +742,14 @@ function recovery() {
     form.querySelector('[data-restore]')?.remove()
     const details = make('div')
     details.dataset.restore = ''
+    // FC-06: payment dates this version rebuilds from the copy's log differently from the build that wrote it.
+    const rebuilt = restore.reconstructions ?? []
+    const day = date => date.split('-').reverse().slice(0, 2).join('/')
     details.append(named('Patrimonio nella copia', euro(restore.totals.netWorth)), note(restore.counts.events + ' movimenti nella copia.'),
+      ...(rebuilt.length ? [note('Date ricostruite: ' + (rebuilt.length === 1 ? 'per una scadenza' : 'per ' + rebuilt.length + ' scadenze') +
+        ' la data di pagamento sarà la più recente tra i pagamenti validi, non quella dell’ultimo pagamento registrato (' +
+        rebuilt.slice(0, 3).map(r => 'scadenza ' + day(r.due) + ': ' + day(r.registered) + ' → ' + day(r.rebuilt)).join('; ') + (rebuilt.length > 3 ? '; …' : '') +
+        '). Importi e movimenti invariati.')] : []),
       button('Prepara ripristino', () => void guarded(async () => {
         await engine.stageRestore({ raw, bookId: newId(), expected: restore.expected, confirmation: restore.confirmation })
         await refresh()

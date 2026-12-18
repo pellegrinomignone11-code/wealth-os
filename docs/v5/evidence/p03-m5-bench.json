@@ -1,0 +1,9 @@
+{
+  "source": "insights.js, misura locale su movimenti sintetici distribuiti su 5 anni (300 esercenti, 12 categorie); Node 22, workspace Linux a 2 CPU. Non è un iPhone.",
+  "ms": {
+    "10000": { "lines": 21, "overview": 3, "trends": 16, "anomalies": 23, "merchants": 22, "patterns": 7, "lifestyle": 7, "opportunities": 21, "projection": 8, "review": 39 },
+    "50000": { "lines": 60, "overview": 3, "trends": 32, "anomalies": 323, "merchants": 127, "patterns": 20, "lifestyle": 19, "opportunities": 49, "projection": 26, "review": 286 }
+  },
+  "beforeEB12": { "10000": { "anomalies": 95, "review": 1322 }, "50000": { "anomalies": 2169, "review": 34926 } },
+  "caching": "base analitica letta una volta per libro · generazione · revisione; ogni analisi memorizzata su quella chiave e sui suoi parametri"
+}

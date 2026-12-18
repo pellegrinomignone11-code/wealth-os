@@ -189,3 +189,46 @@ Verifica automatica (`app/design.test.mjs`), su ogni schermata implementata, anc
 - aree di tocco ≥ 44 px.
 
 L'unica eccezione approvata sono le voci da 40 px del selettore Spesa · Entrata, dentro un controllo da 44 px. I confronti al pixel (`app/visual.test.mjs`, `app/conti.test.mjs`) proteggono le schermate approvate.
+
+## 13. Signature Editorial (direzione approvata il 16/12/2026)
+
+Il Founder ha approvato una direzione estetica per le schermate secondarie: un'evoluzione del Design System Signature, non una sua sostituzione. Le immagini di riferimento sono una guida estetica, non una specifica pixel-perfect; dati, grafici e marchi dimostrativi non sono specifiche contabili. Le immagini non sono nel repository perché contengono marchi di terzi.
+
+Home, Conti e Quick Entry restano invariati e protetti dai confronti al pixel. Le regole dei §§ 1–12 restano valide; questa sezione le precisa per le schermate secondarie.
+
+### 13.1 Principi
+
+| Principio | Come si applica |
+|---|---|
+| Numeri protagonisti | Ogni schermata ha una cifra dominante (40–48 px, 200, `--money`); le cifre di supporto 24–28 px 200 in una riga a due colonne separata da un filetto verticale |
+| Gerarchia | Titolo dell'intestazione centrato · cifra dominante · contesto in una riga 13 px · sezioni con titolo 17 px e contatore in un disco champagne piccolo |
+| Meno contenitori | Nessun riquadro attorno a cifre e grafici; righe con filetti. Un pannello solo per un messaggio o per una scelta (fogli) |
+| Grafici minimali | Linea sottile champagne, area sfumata quasi trasparente, tratto punteggiato per la parte stimata con etichetta «Stima»; nessuna griglia, nessun asse se non indispensabile. Solo dati reali del libro |
+| Icone | Tratto sottile uniforme dell'insieme `glyphs.js`; mai loghi o marchi di esercenti |
+| Oro con moderazione | Selezione corrente, azione primaria, contatore, un'icona per sezione |
+| Progressività | La panoramica mostra l'essenziale; calendario, abbonamenti, suggerimenti, promemoria e storico sono righe che aprono la loro schermata |
+| Una sola azione primaria | Champagne a piena larghezza; le alternative sono riquadri leggeri affiancati (icona + etichetta, filetto `--line`) o righe |
+| Stati come etichette | Pillola piccola con punto o bordo: Registrato `--sage`, Previsto avorio, Da verificare champagne, Saltato `--faint`; legenda disponibile nel calendario |
+| Navigazione | Barra inferiore invariata; il contenuto termina sopra la barra (spazio inferiore ≥ altezza della barra + area sicura), nessuna sovrapposizione |
+
+### 13.2 Applicazione per schermata (prossimo ciclo, insieme a M5 e alle attività P03-T1–T4)
+
+| Schermata | Struttura |
+|---|---|
+| Financial Radar | Selettore 7 / 30 / 90 · «Saldo previsto» dominante con variazione rispetto a oggi · grafico del saldo previsto (reale fino a oggi, stimato dopo) · disponibilità effettiva e «fino all'entrata» affiancate · «Prossime scadenze» (3 righe) · righe Calendario, Abbonamenti, Suggerimenti, Promemoria con contatore |
+| Calendario | Mese con frecce, griglia dei giorni con punto sotto i giorni con scadenze, oggi in un disco champagne · elenco del giorno scelto o del periodo · stati come etichette · legenda |
+| Dettaglio scadenza | Icona e nome · tipo e stato · importo dominante · righe Data, Ricorrenza, Categoria, Conto / Carta · Associa, Rinvia, Salta affiancati · «Registra pagamento» primaria con la spiegazione sotto |
+| Abbonamenti | Costo annuale dominante e costo mensile · variazioni osservate · schede Attivi / Sospesi / Terminati con contatore · righe con prossimo pagamento · storico importi per abbonamento |
+| Ricorrenze | Come Abbonamenti, raggruppate per tipo; editor con i campi del § 12 |
+| Suggerimenti | Messaggio di sintesi con il numero trovato e la regola usata · righe spiegate · «Vedi proposte» primaria e «Ignora tutte» leggera |
+| Smart Import | Pannello file con icona di caricamento · elenco delle garanzie (formati, mappatura, anteprima, atomicità fino a 1.000 righe) · riga «Storico importazioni» |
+| Anteprima importazione | Entrate, Uscite, Effetto previsto · contatori Nuovi / Associati / Duplicati / Errori con icona · schede di filtro · righe con casella di selezione · «Importa N righe» primaria |
+| Storico importazioni | Una voce per importazione con data, conto e contatori; stato e annullamento nel dettaglio |
+| Movimenti e dettagli | Stessa gerarchia: cifra dominante del mese, contatori, righe; dettaglio con cifra dominante, righe chiave–valore, azioni leggere affiancate, una primaria |
+
+### 13.3 Vincoli
+
+- Tutte le funzioni, le protezioni finanziarie (D68, CAS, conferme esplicite, stati onesti, N/D) e l'accessibilità (etichette, aree di tocco ≥ 44 px, contrasto, ordine di lettura) restano.
+- Le verifiche del § 12 (`design.test.mjs`) si estendono alle nuove schermate; si aggiunge il controllo che nessun contenuto finisca sotto la barra di navigazione.
+- Nessun ciclo dedicato solo alla grafica: l'evoluzione accompagna lo sviluppo funzionale.
+- Consegna con screenshot delle schermate effettivamente implementate.

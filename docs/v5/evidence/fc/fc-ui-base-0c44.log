@@ -1,0 +1,161 @@
+✖ FC03-UI-1 · D87 Radar: conferma preparata nel libro A, ripristino concorrente attiva B → nulla registrato, messaggio, nuova conferma su B (6212.78056ms)
+✖ FC03-UI-2 · D87 Spesa rapida e modifica del piano preparate in A non scrivono in B (6145.378903ms)
+✖ FC03-UI-3 · D87 Smart Import: anteprima analizzata in A, conferma dopo il ripristino di B → nessuna riga importata (10432.921244ms)
+✖ FC05-UI · D85 riga aggregata → elenco delle singole scadenze → apertura e pagamento di una scadenza aggregata (Codex aggregate-browser) (33903.020289ms)
+✖ FC01-UI · D86 piano eliminato: la scadenza maturata e mai decisa resta nel calendario e si paga dal suo dettaglio (3264.678439ms)
+✖ FC04-UI · D83 tra build: scheda della build precedente aperta → «Aggiornamento in attesa», mai «pronto»; chiusa → libro verificato e protetto (30118.847501ms)
+✖ FC06-UI · anteprima del ripristino (build Phase 03 ordinaria): copia 27be097 con pagamenti fuori ordine → «Date ricostruite» 06/07 → 10/07, importi invariati (20752.595921ms)
+✖ FC-UI · «Pagato più del dovuto»: scadenza saldata, rimborso, regolarizzazione e storno del rimborso → eccedenza effettiva mostrata, nessuna nuova operazione (6645.301253ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 0
+ℹ fail 8
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 117916.130736
+
+✖ failing tests:
+
+test at app/fc.p03.test.mjs:66:1
+✖ FC03-UI-1 · D87 Radar: conferma preparata nel libro A, ripristino concorrente attiva B → nulla registrato, messaggio, nuova conferma su B (6212.78056ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   {
+  +     bookId: 'fc-other-book',
+  +     key: 'rec-mxhcvzk0roa8:2026-12-03',
+  +     type: 'occurrence',
+  +     value: {
+  +       contract: 'd77',
+  +       difference: 'none',
+  +       eventId: 'p03-occ-mxhcvzk0645i',
+  +       expected: '3900',
+  +       minor: '3900',
+  +       paidOn: '2026-12-10',
+  +       payments: [
+  +         {
+  +           date: '2026-12-10',
+  +           eventId: 'p03-occ-mxhcvzk0645i',
+  +           minor: '3900'
+  +         }
+  +       ],
+  +       state: 'confirmed'
+  +     }
+  +   }
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file://<baseline-0c44ada>/app/fc.p03.test.mjs:79:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { type: 'occurrence', key: 'rec-mxhcvzk0roa8:2026-12-03', value: [Object], bookId: 'fc-other-book' } ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at app/fc.p03.test.mjs:96:1
+✖ FC03-UI-2 · D87 Spesa rapida e modifica del piano preparate in A non scrivono in B (6145.378903ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Il libro attivo è cambiato dopo l’apertura/. Input:
+  
+  'Abbonamento Modifica Palestra FitLife 45,00 € Abbonamento · Mensile · Attivo Costo mensile 45,00 € Costo annuale 540,00 € Prossimo pagamento 3 gen 2027 Prima scadenza 3 dic 2026 Categoria Tempo libero Conto / Carta Debito •• 4821 Storico importi Nessun pagamento confermato. Sospendi Termina oggi Modifiche, sospensione e termine valgono per il futuro: i movimenti già registrati non cambiano.'
+  
+      at TestContext.<anonymous> (file://<baseline-0c44ada>/app/fc.p03.test.mjs:112:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Abbonamento Modifica Palestra FitLife 45,00 € Abbonamento · Mensile · Attivo Costo mensile 45,00 € Costo annuale 540,00 € Prossimo pagamento 3 gen 2027 Prima scadenza 3 dic 2026 Categoria Tempo libero Conto / Carta Debito •• 4821 Storico importi Nessun pagamento confermato. Sospendi Termina oggi Modifiche, sospensione e termine valgono per il futuro: i movimenti già registrati non cambiano.',
+    expected: /Il libro attivo è cambiato dopo l’apertura/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at app/fc.p03.test.mjs:132:1
+✖ FC03-UI-3 · D87 Smart Import: anteprima analizzata in A, conferma dopo il ripristino di B → nessuna riga importata (10432.921244ms)
+  AssertionError [ERR_ASSERTION]: nothing imported into B
+  
+  170 !== 167
+  
+      at TestContext.<anonymous> (file://<baseline-0c44ada>/app/fc.p03.test.mjs:152:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 170,
+    expected: 167,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/fc.p03.test.mjs:176:1
+✖ FC05-UI · D85 riga aggregata → elenco delle singole scadenze → apertura e pagamento di una scadenza aggregata (Codex aggregate-browser) (33903.020289ms)
+  locator.innerText: Timeout 30000ms exceeded.
+  Call log:
+  [2m  - waiting for locator('[data-action=m34-open][data-id^="aggregate|"]')[22m
+  
+      at TestContext.<anonymous> (<baseline-0c44ada>/app/fc.p03.test.mjs:189:30) {
+    name: 'TimeoutError',
+    log: [ `  - waiting for locator('[data-action=m34-open][data-id^="aggregate|"]')` ]
+  }
+
+test at app/fc.p03.test.mjs:216:1
+✖ FC01-UI · D86 piano eliminato: la scadenza maturata e mai decisa resta nel calendario e si paga dal suo dettaglio (3264.678439ms)
+  page.evaluate: Error: INVALID_RECORD
+      at requireThat (http://127.0.0.1:36245/engine/domain/money.js:5:39)
+      at record (http://127.0.0.1:36245/engine/domain/ledger.js:15:3)
+      at metadata (http://127.0.0.1:36245/engine/phase03/commands.js:107:3)
+      at planPhase03 (http://127.0.0.1:36245/engine/phase03/commands.js:45:67)
+      at async applyCommand (http://127.0.0.1:36245/engine/application/engine.js:125:20)
+      at async http://127.0.0.1:36245/engine/application/engine.js:458:25
+      at async Object.transaction (http://127.0.0.1:36245/engine/persistence/indexed-db.js:101:26)
+      at async Object.dispatch (http://127.0.0.1:36245/engine/application/engine.js:441:22)
+      at async eval (eval at evaluate (:311:30), <anonymous>:10:20)
+      at async <anonymous>:337:30
+      at viaEngine (<baseline-0c44ada>/app/fc.p03.test.mjs:161:15)
+      at TestContext.<anonymous> (<baseline-0c44ada>/app/fc.p03.test.mjs:221:9) {
+    log: []
+  }
+
+test at app/fc.p03.test.mjs:237:1
+✖ FC04-UI · D83 tra build: scheda della build precedente aperta → «Aggiornamento in attesa», mai «pronto»; chiusa → libro verificato e protetto (30118.847501ms)
+  locator.waitFor: Timeout 30000ms exceeded.
+  Call log:
+  [2m  - waiting for getByText('Aggiornamento in attesa') to be visible[22m
+  
+      at TestContext.<anonymous> (<baseline-0c44ada>/app/fc.p03.test.mjs:261:69) {
+    name: 'TimeoutError',
+    log: [ "  - waiting for getByText('Aggiornamento in attesa') to be visible" ]
+  }
+
+test at app/fc.p03.test.mjs:294:1
+✖ FC06-UI · anteprima del ripristino (build Phase 03 ordinaria): copia 27be097 con pagamenti fuori ordine → «Date ricostruite» 06/07 → 10/07, importi invariati (20752.595921ms)
+  locator.waitFor: Timeout 20000ms exceeded.
+  Call log:
+  [2m  - waiting for getByText('Date ricostruite:') to be visible[22m
+  
+      at TestContext.<anonymous> (<baseline-0c44ada>/app/fc.p03.test.mjs:321:18) {
+    name: 'TimeoutError',
+    log: [ "  - waiting for getByText('Date ricostruite:') to be visible" ]
+  }
+
+test at app/fc.p03.test.mjs:329:1
+✖ FC-UI · «Pagato più del dovuto»: scadenza saldata, rimborso, regolarizzazione e storno del rimborso → eccedenza effettiva mostrata, nessuna nuova operazione (6645.301253ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Pagato più del dovuto.*eccedenza 10,00/. Input:
+  
+  'Palestra FitLife Da verificare 3 dic 2026 · pagato il 10 dic 2026 · restano 0,00 € · Importo registrato diverso da quello del movimento 0,00 €'
+  
+      at TestContext.<anonymous> (file://<baseline-0c44ada>/app/fc.p03.test.mjs:369:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Palestra FitLife Da verificare 3 dic 2026 · pagato il 10 dic 2026 · restano 0,00 € · Importo registrato diverso da quello del movimento 0,00 €',
+    expected: /Pagato più del dovuto.*eccedenza 10,00/,
+    operator: 'match',
+    diff: 'simple'
+  }

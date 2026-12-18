@@ -1,0 +1,5 @@
+FAIL FC-02 July due of A paid from B after the move: ACCEPTED, book CHANGED
+FAIL FC-05 4999 matured: 1/4 planned dues in the next 28 days
+FAIL FC-05 5000 matured: 0/4 planned dues in the next 28 days
+FAIL FC-05 5001 matured: 0/4 planned dues in the next 28 days
+FAIL FC-04 clearVerification without a passed replay: LIFTED, mark REMOVED

@@ -1,0 +1,7 @@
+PASS original 100/payment 100/refund 10/residual 10, completion and retry radar
+PASS direct command, no bound(): stale amount rejected at expired and current revisions radar
+PASS original 100/payment 100/refund 10/residual 10, completion and retry C3
+PASS direct command, no bound(): stale amount rejected at expired and current revisions C3
+FAIL binding book identity: original scope rejects (STALE_CONTEXT), same original economic seal with newly acquired scope books payment in restored book
+FAIL changing funding account after settlement reopens the paid historical 100 EUR due in the forecast
+FAIL actual retire command: 100 EUR already matured goes from open to omitted without payment or settlement

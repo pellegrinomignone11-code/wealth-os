@@ -34,6 +34,35 @@ function compare(expected, control) {
   requireThat(!control.purge, 'PURGE_PENDING')
 }
 
+// D87 (FC-03): a command may carry `scope` — the book and activation generation the person confirmed it on. It is an
+// authorization, not data: checked inside the write transaction against the control row, never stored, never replayed.
+function scoped(input) {
+  const { scope, ...command } = copyJSON(input)
+  if (scope !== undefined) requireThat(scope && typeof scope === 'object' && !Array.isArray(scope) && Object.keys(scope).length === 2 &&
+    typeof scope.activeBookId === 'string' && Number.isSafeInteger(scope.generation), 'INVALID_SCOPE')
+  return { scope, command }
+}
+// FC-04 (D83): books marked by the database upgrade (indexed-db.js) and not yet verified by this build.
+const unverified = control => control.unverified ?? []
+const inScope = (scope, control) => scope === undefined || (scope.activeBookId === control.activeBookId && scope.generation === control.generation)
+
+// FC-06: which claims differ between the stored projection and the replay, and in which fields of their value.
+function claimDifferences(diff) {
+  if (!diff) return []
+  const key = row => canonical([row.type, row.key])
+  const rebuilt = new Map(diff.rebuilt.map(row => [key(row), row]))
+  const stored = new Map(diff.stored.map(row => [key(row), row]))
+  const out = []
+  for (const k of [...new Set([...stored.keys(), ...rebuilt.keys()])].sort()) {
+    const a = stored.get(k), b = rebuilt.get(k)
+    if (a && b && canonical(a) === canonical(b)) continue
+    const fields = a && b ? [...new Set([...Object.keys(a.value ?? {}), ...Object.keys(b.value ?? {})])].filter(f => canonical(a.value?.[f] ?? null) !== canonical(b.value?.[f] ?? null)).sort() : null
+    const { type, key: claimKey } = a ?? b
+    out.push({ type, key: claimKey, fields, stored: a?.value ?? null, rebuilt: b?.value ?? null })
+  }
+  return out
+}
+
 function withoutBook(rows) {
   return rows.map(({ bookId, ...row }) => row)
 }
@@ -82,7 +111,9 @@ function diagnostic(code) {
 }
 
 export function createEngine(port, {
-  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false
+  clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false,
+  // Phase 03 extension (engine/phase03/index.js), passed only by Phase 03 builds (D64, D66).
+  phase03 = null
 } = {}) {
   const run = (stores, mode, action) => port.transaction(stores, mode, action)
 
@@ -90,10 +121,13 @@ export function createEngine(port, {
   const claimOf = async (tx, id, key) => (await tx.get('claims', [id, 'command', key]))?.value
 
   // Opens the active book for a write: same generation, no purge, active book, legacy source unchanged.
-  async function openForWrite(tx, context) {
+  async function openForWrite(tx, context, action = null) {
     const control = await readControl(tx)
     requireThat(sameGeneration(context, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
     const id = control.activeBookId
+    // FC-04 (D83): a book that crossed the database barrier takes no write until this build has verified it; the only
+    // write allowed meanwhile is its protection (guard.js). Checked here, in the write transaction, whoever calls.
+    requireThat(!unverified(control).includes(id) || action === 'book.protect', 'BOOK_UNVERIFIED')
     const book = await tx.get('books', id)
     requireThat(book?.status === 'active', 'INTEGRITY_ERROR')
     if (book.diverged) throw diagnostic('LEGACY_DIVERGED')
@@ -118,10 +152,23 @@ export function createEngine(port, {
   })
 
   // Plans one command against the book as the transaction sees it and writes every row it produces.
-  async function applyCommand(tx, id, book, command, plan) {
-    const change = await (accountsEnabled ? planAccounts : planCommand)(book.meta, command, copyJSON(clock(book.timezone)), {
-      timezone: book.timezone, ...readerFor(tx, id)
+  async function applyCommand(tx, id, book, command, plan, scope) {
+    const planner = accountsEnabled ? phase03?.planner ?? planAccounts : planCommand
+    const change = await planner(book.meta, command, copyJSON(clock(book.timezone)), {
+      timezone: book.timezone, ...readerFor(tx, id), scoped: scope !== undefined
     }, true)
+    // D66: the book and its capability markers change in the same transaction as the command that needs them. The first
+    // Phase 03 capability promotes the book to dataset 3; plans already in its log are declared with it.
+    // A dataset 2 book declares nothing (its envelope already says whether it has plans).
+    let capabilities = book.capabilities ?? []
+    if (phase03) {
+      const needed = phase03.union(change.capabilities ?? [], plan ? ['d36-plans'] : [])
+      const p03Book = book.datasetVersion === phase03.versions.dataset
+      if (!p03Book && needed.some(name => phase03.p03Capabilities.includes(name))) {
+        const plans = (await tx.list('audit', [id])).some(row => row.plan !== undefined)
+        capabilities = phase03.union(plans ? ['d36-plans'] : [], needed)
+      } else if (p03Book) capabilities = phase03.union(capabilities, needed)
+    }
     if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
     await addRows(tx, 'journal', id, change.events)
     await addRows(tx, 'postings', id, postingRows(change.events))
@@ -130,14 +177,16 @@ export function createEngine(port, {
     }
     for (const claim of change.claims) {
       const row = { ...claim, bookId: id }
-      if (['posted', 'refund-total', 'reconciliation-head'].includes(row.type)) await tx.put('claims', row)
+      if (['posted', 'refund-total', 'reconciliation-head', 'reclassification', 'occurrence', 'occurrence-event', 'import-source', 'import-link'].includes(row.type)) await tx.put('claims', row)
       else await tx.add('claims', row)
     }
     for (const { store, row } of change.changes ?? []) await tx.put(store, { ...row, bookId: id })
     // D36 (F002-1): the plan marker is written with the command, in the same transaction.
     await tx.add('audit', { ...change.audit, ...(plan ? { plan } : {}), bookId: id })
     await tx.add('claims', { bookId: id, type: 'command', key: command.id, value: change.audit.sequence })
-    return { book: { ...book, meta: change.next }, result: change.audit.result }
+    const promoted = phase03 !== null && capabilities.some(name => phase03.p03Capabilities.includes(name))
+    return { book: { ...book, meta: change.next, ...(promoted ? { capabilities } : {}),
+      ...(promoted ? { datasetVersion: phase03.versions.dataset } : {}) }, result: change.audit.result }
   }
 
   // D36 — validation of the whole plan before the transaction: 1..PLAN_LIMIT steps, distinct valid ids, reconciliation
@@ -195,7 +244,7 @@ export function createEngine(port, {
       })
     }
     compare(context, control)
-    requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+    requireThat(writable(book), 'PROMOTION_REQUIRED')
     if (!preview) requireThat(token === planToken(context, steps), 'INVALID_PLAN_TOKEN')
     const commands = []
     const results = []
@@ -204,7 +253,9 @@ export function createEngine(port, {
       const command = preview && step.action === 'reconcile.record' && step.evidence === undefined
         ? { ...step, evidence: await reconciliationEvidence(book.meta, step.observation, readerFor(tx, id), clock(book.timezone).today) }
         : step
-      const applied = await applyCommand(tx, id, book, command, commands.length === 0 ? planMarker(steps.length) : undefined)
+      // D87: a plan is bound by its token to the context it was previewed on (book, generation, revision), compared above.
+      const applied = await applyCommand(tx, id, book, command, commands.length === 0 ? planMarker(steps.length) : undefined,
+        { activeBookId: context.activeBookId, generation: context.generation })
       book = applied.book
       // One revision per command, exactly as sequential dispatch() calls would leave the control row.
       revision = bump(revision)
@@ -212,15 +263,19 @@ export function createEngine(port, {
       results.push({ ...applied.result, revision, retry: false })
     }
     await tx.put('books', book)
-    await tx.put('control', { ...control, revision })
+    await tx.put('control', { ...control, revision, ...(phase03 ? { datasetVersion: book.datasetVersion } : {}) })
     return { retry: false, revision, commands, results }
   }
-  const stores = accountsEnabled ? [...STORE_NAMES, ...ACCOUNT_STORE_NAMES] : STORE_NAMES
-  const bookStores = accountsEnabled ? [...BOOK_STORES, ...ACCOUNT_STORE_NAMES] : BOOK_STORES
+  // Extra stores of an accounts book; Phase 03 adds its own (D66: staging, restore and purge cover them too).
+  const EXTRA = accountsEnabled ? [...ACCOUNT_STORE_NAMES, ...(phase03?.storeNames ?? [])] : []
+  const stores = [...STORE_NAMES, ...EXTRA]
+  const bookStores = [...BOOK_STORES, ...EXTRA]
+  const writable = book => book.datasetVersion === ACCOUNT_VERSIONS.dataset || (phase03 !== null && book.datasetVersion === phase03.versions.dataset)
   async function readControl(tx) {
     const value = await tx.get('control', CONTROL) ?? INITIAL
     requireThat(value.datasetVersion === VERSIONS.dataset ||
-      accountsEnabled && value.datasetVersion === ACCOUNT_VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+      accountsEnabled && value.datasetVersion === ACCOUNT_VERSIONS.dataset ||
+      accountsEnabled && phase03 !== null && value.datasetVersion === phase03.versions.dataset, 'INCOMPATIBLE_DATASET')
     return value
   }
 
@@ -257,7 +312,8 @@ export function createEngine(port, {
       const existing = hasLegacy && legacyReader ? legacyReader() : []
       const guardLegacy = purpose === 'migration' || (hasLegacy && existing.some(([, value]) => value !== null))
       const book = { id: bookId, lineageId: snapshot.lineageId, timezone: snapshot.timezone, status: 'candidate',
-        purpose, checksum, ...(accountsEnabled ? { datasetVersion: snapshot.datasetVersion } : {}), preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
+        purpose, checksum, ...(accountsEnabled ? { datasetVersion: snapshot.datasetVersion } : {}),
+        ...(phase03 && snapshot.datasetVersion === phase03.versions.dataset ? { capabilities: compiled.capabilities } : {}), preparedGeneration: control.generation, preparedRevision: control.revision, meta: compiled.meta, guardLegacy, diverged: false,
         migrationKey: hasLegacy ? snapshot.archive.migrationKey : null }
       if (guardLegacy) requireThat(legacyReader && canonical(existing) === canonical(snapshot.archive.source), 'LEGACY_DIVERGED')
       await tx.add('books', book)
@@ -267,7 +323,7 @@ export function createEngine(port, {
       await addRows(tx, 'balances', bookId, [...compiled.balances].map(([accountId, minor]) => ({ accountId, minor: exactBalance(minor) })))
       await addRows(tx, 'audit', bookId, compiled.audit)
       await addRows(tx, 'claims', bookId, compiled.claims)
-      if (accountsEnabled) for (const store of ACCOUNT_STORE_NAMES) await addRows(tx, store, bookId, compiled.extras[store])
+      for (const store of EXTRA) await addRows(tx, store, bookId, compiled.extras[store] ?? [])
       if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
       return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
     })
@@ -282,11 +338,12 @@ export function createEngine(port, {
       requireThat(book && book.status !== 'candidate', 'BOOK_NOT_AVAILABLE')
       const audit = withoutBook(await tx.list('audit', [resolved]))
       const snapshot = emptySnapshot(book.lineageId, book.timezone, book.datasetVersion ?? VERSIONS.dataset)
+      if (phase03 && book.datasetVersion === phase03.versions.dataset) snapshot.capabilities = book.capabilities
       snapshot.log = audit.map(({ command, clock, plan }) => ({ command, clock, ...(plan ? { plan } : {}) }))
       snapshot.archive = (await tx.get('archives', [resolved, 'source']))?.value ?? null
-      const extras = accountsEnabled ? Object.fromEntries(await Promise.all(ACCOUNT_STORE_NAMES.map(async store =>
-        [store, withoutBook(await tx.list(store, [resolved]))]))) : {}
-      return { snapshot, audit, book, extras, events: withoutBook(await tx.list('journal', [resolved])),
+      const extras = Object.fromEntries(await Promise.all(EXTRA.map(async store =>
+        [store, withoutBook(await tx.list(store, [resolved]))])))
+      return { snapshot, audit, book, control, extras, events: withoutBook(await tx.list('journal', [resolved])),
         accounts: withoutBook(await tx.list('accounts', [resolved])), postings: withoutBook(await tx.list('postings', [resolved])),
         claims: withoutBook(await tx.list('claims', [resolved])), balances: withoutBook(await tx.list('balances', [resolved])) }
     })
@@ -294,20 +351,31 @@ export function createEngine(port, {
 
   const sortedRecords = (rows, key) => [...rows].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)
 
+  // FC-04 (D83): the last replay this engine saw pass, with the book, generation and revision it read. Private: only a
+  // replay that matched every store sets it; clearVerification accepts it only on that same control row.
+  let passed = null
   async function verifiedSnapshot(bookId) {
+    passed = null
     const data = await readSnapshot(bookId)
-    const compiled = await compileSnapshot(data.snapshot)
-    const matches = (a, b) => requireThat(canonical(a) === canonical(b), 'REPLAY_MISMATCH')
-    matches(data.book.meta, compiled.meta)
-    matches(data.events, compiled.events)
-    matches(data.audit, compiled.audit)
-    matches(data.postings, postingRows(compiled.events))
-    matches(data.accounts, sortedRecords(compiled.accounts, row => row.id))
-    matches(data.claims, sortedRecords(compiled.claims, row => canonical([row.type, row.key])))
-    matches(data.balances, sortedRecords([...compiled.balances].map(([accountId, minor]) =>
+    const compiled = await compileSnapshot(data.snapshot, phase03)
+    // FC-06: every part is compared and the error names those that differ (and, for claims, which claims and fields),
+    // so that a difference of a derived projection is told apart from one of the journal. Still REPLAY_MISMATCH.
+    const differs = []
+    const matches = (store, a, b) => { if (canonical(a) !== canonical(b)) differs.push({ store, stored: a, rebuilt: b }) }
+    matches('meta', data.book.meta, compiled.meta)
+    matches('journal', data.events, compiled.events)
+    matches('audit', data.audit, compiled.audit)
+    matches('postings', data.postings, postingRows(compiled.events))
+    matches('accounts', data.accounts, sortedRecords(compiled.accounts, row => row.id))
+    matches('claims', data.claims, sortedRecords(compiled.claims, row => canonical([row.type, row.key])))
+    matches('balances', data.balances, sortedRecords([...compiled.balances].map(([accountId, minor]) =>
       ({ accountId, minor: exactBalance(minor) })), row => row.accountId))
-    if (accountsEnabled) for (const store of ACCOUNT_STORE_NAMES) matches(data.extras[store],
-      sortedRecords(compiled.extras[store], row => row.id))
+    for (const store of EXTRA) matches(store, data.extras[store], sortedRecords(compiled.extras[store] ?? [], row => row.id))
+    // D66: the capabilities the book declares are those its log needs.
+    if (phase03 && data.book.datasetVersion === phase03.versions.dataset) matches('capabilities', data.book.capabilities, compiled.capabilities)
+    if (differs.length) throw Object.assign(new Error('REPLAY_MISMATCH'), { code: 'REPLAY_MISMATCH', stores: differs.map(d => d.store),
+      claims: claimDifferences(differs.find(d => d.store === 'claims')) })
+    passed = { bookId: data.book.id, activeBookId: data.control.activeBookId, generation: data.control.generation, revision: data.control.revision }
     return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
   }
 
@@ -330,13 +398,36 @@ export function createEngine(port, {
 
   return {
     context: () => run(['control'], READ, readControl),
+    // FC-04 (D83): the guard lifts the barrier mark of the active book only with a proof checked here, in the write
+    // transaction, on the context it read (another book, generation or revision → STALE_CONTEXT): the book is protected
+    // (nothing more can be written to it), it holds no d77 association (nothing the earlier rules could have written), or
+    // this engine replayed it with a full match on this very book, generation and revision. Otherwise
+    // BOOK_VERIFICATION_REQUIRED and the mark stays.
+    async clearVerification(expected) {
+      const context = copyJSON(expected)
+      return run(['control', 'books', ...(EXTRA.includes('records') ? ['records'] : [])], WRITE, async tx => {
+        const control = await readControl(tx)
+        compare(context, control)
+        const marked = unverified(control)
+        if (!marked.includes(control.activeBookId)) return false
+        const book = await tx.get('books', control.activeBookId)
+        const protection = EXTRA.includes('records') ? await tx.get('records', [control.activeBookId, 'protection:book']) : null
+        const replayed = passed !== null && passed.bookId === control.activeBookId && passed.activeBookId === control.activeBookId &&
+          passed.generation === control.generation && passed.revision === control.revision
+        requireThat(protection?.state === 'active' || !(book?.capabilities ?? []).includes('d77-association') || replayed, 'BOOK_VERIFICATION_REQUIRED')
+        const rest = marked.filter(id => id !== control.activeBookId)
+        const { unverified: _, ...plain } = control
+        await tx.put('control', rest.length ? { ...plain, unverified: rest } : plain)
+        return true
+      })
+    },
     catalog: () => run(['control', 'books'], READ, async tx => ({
       control: await readControl(tx), books: await tx.list('books')
     })),
     async stageEmpty(bookId, timezone, expected) {
       const context = copyJSON(expected)
       const snapshot = emptySnapshot(bookId, timezone, accountsEnabled ? ACCOUNT_VERSIONS.dataset : VERSIONS.dataset)
-      return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), context, 'empty')
+      return stage(bookId, snapshot, await compileSnapshot(snapshot, phase03), await digest(canonical(snapshot)), context, 'empty')
     },
     async stagePromotion(bookId, expected) {
       requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
@@ -344,7 +435,7 @@ export function createEngine(port, {
       const { snapshot } = await verifiedSnapshot(expected.activeBookId)
       requireThat(snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       snapshot.datasetVersion = ACCOUNT_VERSIONS.dataset
-      return stage(bookId, snapshot, await compileSnapshot(snapshot), await digest(canonical(snapshot)), expected, 'promotion')
+      return stage(bookId, snapshot, await compileSnapshot(snapshot, phase03), await digest(canonical(snapshot)), expected, 'promotion')
     },
     async previewRestore(raw) {
       const expected = await run(['control', 'accounts', 'balances', ...(accountsEnabled ? ['cardContracts'] : [])], READ, async tx => {
@@ -357,18 +448,20 @@ export function createEngine(port, {
           id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest)
+      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest, phase03)
       requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
         [field, (BigInt(amount) - BigInt(expected.totals[field])).toString()]))
       return { checksum, confirmation: await digest(canonical([checksum, expected.control])), expected: expected.control,
         counts: { accounts: compiled.accounts.length, events: compiled.events.length },
-        before: expected.totals, totals, changes }
+        before: expected.totals, totals, changes,
+        // FC-06: derived dates this build rebuilds from the log differently from earlier builds (shown in the preview).
+        ...(phase03?.reconstructions ? { reconstructions: phase03.reconstructions(compiled.claims) } : {}) }
     },
     async stageRestore({ bookId, raw, expected, confirmation }) {
       const context = copyJSON(expected)
-      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest)
+      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest, phase03)
       requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
       return stage(bookId, snapshot, compiled, checksum, context, 'restore')
     },
@@ -411,11 +504,11 @@ export function createEngine(port, {
     },
     inspectLegacy,
     async dispatch(input, expected, token) {
-      const command = copyJSON(input)
+      const { scope, command } = scoped(input)
       identifier(command.id)
       const context = copyJSON(expected)
       const result = await run(stores, WRITE, async tx => {
-        const opened = await openForWrite(tx, context)
+        const opened = await openForWrite(tx, context, command.action)
         if (opened.divergence) return opened
         const { control, id, book } = opened
         const claimed = await claimOf(tx, id, command.id)
@@ -424,17 +517,20 @@ export function createEngine(port, {
           requireThat(existing && canonical(existing.command) === canonical(command), 'COMMAND_PAYLOAD_MISMATCH')
           return { ...existing.result, retry: true }
         }
+        // D87: confirmed on another book or activation → refused here, in the transaction that would write it.
+        requireThat(inScope(scope, control), 'BOOK_CHANGED')
         compare(context, control)
         if (accountsEnabled) {
-          requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+          requireThat(writable(book), 'PROMOTION_REQUIRED')
           if (command.action === 'reconcile.record') {
             requireThat(token === reconciliationToken(context, command), 'INVALID_RECONCILIATION_TOKEN')
           }
         }
-        const applied = await applyCommand(tx, id, book, command)
+        const applied = await applyCommand(tx, id, book, command, undefined, scope)
         const revision = bump(control.revision)
         await tx.put('books', applied.book)
-        await tx.put('control', { ...control, revision })
+        // The control row names the active book's dataset (activation does too): a promotion updates it in the same commit.
+        await tx.put('control', { ...control, revision, ...(phase03 ? { datasetVersion: applied.book.datasetVersion } : {}) })
         return { ...applied.result, revision, retry: false }
       })
       if (result.divergence) {
@@ -452,6 +548,22 @@ export function createEngine(port, {
     // previewPlan runs the plan in a write transaction that is always rolled back. A reconcile.record step without
     // `evidence` receives the evidence of the book as the previous steps leave it. The returned commands are the exact
     // payloads dispatchPlan will store, and `token` binds them to the context the user confirmed.
+    // Phase 03 (gate M1, receipt after a lost outcome): the receipt of a command already written, read in one snapshot
+    // with the active book. Same book and generation as `scope`, or STALE_CONTEXT; the stored command must be canonically
+    // identical to `input`, or COMMAND_PAYLOAD_MISMATCH. An id alone is never taken as proof. null when not written.
+    async receipt(input, scope) {
+      const { command } = scoped(input)
+      identifier(command.id)
+      return run(['control', 'claims', 'audit'], READ, async tx => {
+        const control = await readControl(tx)
+        requireThat(sameGeneration(scope, control) && control.activeBookId && !control.purge, 'STALE_CONTEXT')
+        const claimed = await claimOf(tx, control.activeBookId, command.id)
+        if (claimed === undefined) return null
+        const existing = await tx.get('audit', [control.activeBookId, claimed])
+        requireThat(existing && canonical(existing.command) === canonical(command), 'COMMAND_PAYLOAD_MISMATCH')
+        return { ...existing.result, revision: control.revision, retry: true }
+      })
+    },
     async previewPlan(input, expected) {
       requireThat(accountsEnabled, 'INCOMPATIBLE_DATASET')
       const steps = planInput(input, false)
@@ -496,7 +608,7 @@ export function createEngine(port, {
         requireThat(expected.activeBookId && !expected.purge, 'NO_ACTIVE_BOOK')
         const id = expected.activeBookId
         const book = await tx.get('books', id)
-        requireThat(book.datasetVersion === ACCOUNT_VERSIONS.dataset, 'PROMOTION_REQUIRED')
+        requireThat(writable(book), 'PROMOTION_REQUIRED')
         const evidence = await reconciliationEvidence(book.meta, observation, {
           ...accountReader(tx, id),
           getAccounts: async ids => new Map(await Promise.all(ids.map(async key => [key, await tx.get('accounts', [id, key])])))
@@ -596,7 +708,7 @@ export function createEngine(port, {
     },
     async exportBackup(bookId) {
       const { snapshot } = await verifiedSnapshot(bookId)
-      return encodeBackup(snapshot, digest)
+      return encodeBackup(snapshot, digest, phase03)
     },
     async discardCandidate(bookId, expected, checksum) {
       identifier(bookId)
