@@ -150,13 +150,15 @@ test('FC02-2 · D86 varianti: conto→carta, carta→conto, carta→carta, impor
     assert.ok(await verified(h), label)
   }
 })
-test('FC02-3 · D86 parziale, poi cambio di conto: il resto si paga dal conto nuovo o da quello della scadenza; C3 e rimborso dopo la modifica', async () => {
+test('FC02-3 · D86 parziale, poi cambio di conto: il resto si paga dal conto della scadenza, non da quello nuovo del piano; rimborso dopo la modifica', async () => {
   const h = await book()
   await pay(h, 'p1', 4000, { difference: 'partial' })
   await edit(h, 'to-bank2', { accountId: 'bank2' })
   assert.deepEqual(await owed(h), [[DUE, 'partial', 6000n]], 'the partial keeps its 40 € (paid from the account of then)')
+  // Final Targeted Fix (Codex on bb21a6c): the plan's account now is not the due's — refused, nothing written.
+  await unchanged(h, async () => pay(h, 'p3-new', 3000, { via: 'bank2' }), 'OCCURRENCE_LINK_ACCOUNT')
   await pay(h, 'p2', 3000, { via: 'bank', difference: 'partial' }) // the due's own account
-  await pay(h, 'p3', 3000, { via: 'bank2' }) // the plan's account now
+  await pay(h, 'p3', 3000, { via: 'bank' })
   assert.deepEqual(await owed(h), [])
   // A refund after the edit reduces the coverage of the payment it refunds, nothing else.
   const list = [{ categoryId: 'food', minor: 3000n }]

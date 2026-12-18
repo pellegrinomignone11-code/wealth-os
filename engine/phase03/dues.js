@@ -11,7 +11,8 @@
 // day it was recorded to the day the next version was recorded); a suspended interval matures nothing, so a later
 // reactivation does not invent the dues of the pause, and a new schedule does not invent dues before it was recorded.
 // The first version is in force from its anchor: the person declares when the plan started.
-import { addDays, dayDiff, FREQUENCIES, nth, occurrences } from './radar.js'
+import { addDays, floorIndex, nth, occurrences } from './radar.js'
+export { floorIndex }
 import { obligationOf } from './settlement.js'
 
 export const MATURED_LIMIT = 400 // undecided matured dues listed one by one per recurrence; the rest are aggregated
@@ -43,22 +44,6 @@ function maturesUntil(v) {
 // FC-05 (D85, D88): the matured dues of a plan are counted, not enumerated. Each version contributes one segment of its
 // schedule — the indexes n of nth(schedule, n) inside the interval it was in force and maturing — so that counts and
 // amounts are exact whatever the number of dues (no silent cap), in time bounded by the number of versions.
-// Index of the last due on or before `date` (−1 if none): an estimate from the calendar, corrected by at most a few steps.
-export function floorIndex(schedule, date) {
-  const { anchor, frequency, interval = 1 } = schedule
-  if (date < anchor) return -1
-  const days = frequency === 'custom-days' ? interval : FREQUENCIES[frequency]?.days ? FREQUENCIES[frequency].days * interval : null
-  let n
-  if (days) n = Math.floor(dayDiff(anchor, date) / days)
-  else {
-    const months = frequency === 'custom-months' ? interval : FREQUENCIES[frequency].months * interval
-    const [ay, am] = anchor.split('-').map(Number), [dy, dm] = date.split('-').map(Number)
-    n = Math.floor(((dy * 12 + dm) - (ay * 12 + am)) / months)
-  }
-  while (n >= 0 && nth(schedule, n) > date) n--
-  while (nth(schedule, n + 1) <= date) n++
-  return n
-}
 const ceilIndex = (schedule, date) => floorIndex(schedule, addDays(date, -1)) + 1
 // Segments of matured dues: [{ schedule, lo, hi, minor }] with lo ≤ hi, oldest first.
 export function maturedSegments(versions, today) {
@@ -95,7 +80,8 @@ export function plannedDates(versions, today, to) {
   const v = versions.at(-1)
   if (v.value.state === 'suspended') return []
   const end = v.value.state === 'ended' ? v.value.endedOn : null
-  return occurrences(v.value.schedule, addDays(today, 1), end && end < to ? end : to, { until: v.value.until ?? null })
+  // Bounded by the window, not by a count (D88: no silent cap on the forecast).
+  return occurrences(v.value.schedule, addDays(today, 1), end && end < to ? end : to, { until: v.value.until ?? null, limit: Infinity })
     .map(({ due }) => ({ due, minor: BigInt(v.value.minor) }))
 }
 // Is `due` a due of this recurrence the engine may decide? On the schedule of the version in force on that date and
@@ -105,6 +91,21 @@ export function isLifecycleDue(versions, due, today, retiredOn = null) {
   if (retiredOn !== null) return due <= today && due <= retiredOn && segmentOf(maturedSegments(versions, retiredOn < today ? retiredOn : today), due) !== null
   if (due > today) return plannedDates(versions, today, due).some(x => x.due === due)
   return segmentOf(maturedSegments(versions, today), due) !== null
+}
+// D86 (FC-02): the instruments a payment of `due` may use. The due keeps the account or card of the version in force on
+// its date: an edit of the plan never moves it to the new instrument. A payment made before the due's date (an advance)
+// was made on the plan's terms of that day, so the instrument in force on the payment's date pays it too.
+// Versions are recorded by day: on a day the plan was edited, every version in force during that day counts (the one
+// before the edit included), so a payment recorded that day before the edit stays valid after it.
+function inForceDuring(versions, day) {
+  const edited = versions.some(v => v.recordedOn === day)
+  return [versionAt(versions, day), ...(edited ? [versionAt(versions, addDays(day, -1)), ...versions.filter(v => v.recordedOn === day)] : [])]
+}
+export function dueInstruments(versions, due, date = null) {
+  const list = [...inForceDuring(versions, due), ...(date !== null && date < due ? inForceDuring(versions, date) : [])]
+  const out = new Map()
+  for (const v of list) out.set(`${v.value.accountId ?? ''}|${v.value.cardId ?? ''}`, { accountId: v.value.accountId ?? null, cardId: v.value.cardId ?? null })
+  return [...out.values()]
 }
 // The amount a due is owed for before any decision: the version in force on its date (never a later edit).
 export const minorAt = (versions, due) => BigInt(versionAt(versions, due).value.minor)

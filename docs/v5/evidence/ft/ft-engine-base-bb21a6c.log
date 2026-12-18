@@ -1,0 +1,459 @@
+✖ FT02-1 · D86 scadenza di luglio del conto A, piano spostato su B ad agosto: un pagamento da B è rifiutato, nulla scritto; da A è accettato (Codex) (44.891056ms)
+✖ FT02-2 · D86 ogni scadenza con il proprio strumento: 1 agosto (prima della modifica) solo A, 1 settembre (dopo) solo B (11.455269ms)
+✖ FT02-3 · D86 carta→conto e conto→carta: la scadenza maturata resta dello strumento di allora (9.330916ms)
+✖ FT02-4 · D86 parziale su A, poi piano su B: il resto si paga solo da A; i pagamenti storici restano (14.614916ms)
+✔ FT02-5 · D86 anticipo: pagato da A prima della modifica per una scadenza successiva a B resta pagato; dopo la modifica un nuovo anticipo usa B (19.631129ms)
+✖ FT02-6 · D86 importazione C3: una riga sul conto B non salda la scadenza di luglio del conto A; una riga sul conto A sì (10.316434ms)
+✖ FT02-7 · D86 modello di lettura: pagamento da B registrato per la scadenza di luglio non la copre (funzione pura); anticipo del giorno sì (1.081049ms)
+✔ FT02-8 · D86 modifica nello stesso giorno del pagamento: il pagamento da A di quel giorno (scadenza o anticipo) resta valido dopo il passaggio a B (generativo seed 91) (17.196497ms)
+✖ FT05-1 · D88 previsione futura con 4.998…10.000 scadenze maturate: sempre le 4 settimanali dei prossimi 28 giorni (Codex: 4.999 → 1, 5.000 → 0) (12.178055ms)
+✖ FT05-2 · D88 occurrences: la finestra è indipendente dal numero di scadenze precedenti (pura) (7.747844ms)
+✖ FT05-3 · D88 decisioni anticipate oltre 5.000 scadenze: pagamento e salto della prossima scadenza accettati; il Radar resta esatto (18.093249ms)
+✖ FT04-1 · D83 clearVerification senza replay superato: rifiutata (BOOK_VERIFICATION_REQUIRED), il blocco resta e nessuna scrittura passa (Codex) (6.101539ms)
+✖ FT04-2 · D83 replay superato sullo stesso contesto: lo sblocco è ammesso; una verifica di un altro contesto o una prova superata da una scrittura no (8.307345ms)
+✖ FT04-3 · D83 libro verificato in un altro motore o un altro libro verificato: nessuna prova per questo contesto (7.843073ms)
+✔ FT04-4 · D83 guardia: libro compatibile sbloccato dopo il replay, libro protetto sbloccato solo con la protezione; barriera mantenuta (15.409402ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 3
+ℹ fail 12
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 284.905549
+
+✖ failing tests:
+
+test at engine/phase03/ft.test.js:71:1
+✖ FT02-1 · D86 scadenza di luglio del conto A, piano spostato su B ad agosto: un pagamento da B è rifiutato, nulla scritto; da A è accettato (Codex) (44.891056ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async unchanged (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:59:3)
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:73:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'OCCURRENCE_LINK_ACCOUNT' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:83:1
+✖ FT02-2 · D86 ogni scadenza con il proprio strumento: 1 agosto (prima della modifica) solo A, 1 settembre (dopo) solo B (11.455269ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async unchanged (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:59:3)
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:85:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'OCCURRENCE_LINK_ACCOUNT' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:96:1
+✖ FT02-3 · D86 carta→conto e conto→carta: la scadenza maturata resta dello strumento di allora (9.330916ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async unchanged (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:59:3)
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:98:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'OCCURRENCE_LINK_ACCOUNT' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:105:1
+✖ FT02-4 · D86 parziale su A, poi piano su B: il resto si paga solo da A; i pagamenti storici restano (14.614916ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async unchanged (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:59:3)
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:111:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'OCCURRENCE_LINK_ACCOUNT' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:129:1
+✖ FT02-6 · D86 importazione C3: una riga sul conto B non salda la scadenza di luglio del conto A; una riga sul conto A sì (10.316434ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async unchanged (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:59:3)
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:134:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'OCCURRENCE_LINK_ACCOUNT' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:147:1
+✖ FT02-7 · D86 modello di lettura: pagamento da B registrato per la scadenza di luglio non la copre (funzione pura); anticipo del giorno sì (1.081049ms)
+  TypeError [Error]: instruments.some is not a function
+      at paymentFact (file://<baseline-bb21a6c>/engine/phase03/settlement.js:26:31)
+      at fact (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:154:42)
+      at TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:156:16)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at engine/phase03/ft.test.js:190:1
+✖ FT05-1 · D88 previsione futura con 4.998…10.000 scadenze maturate: sempre le 4 settimanali dei prossimi 28 giorni (Codex: 4.999 → 1, 5.000 → 0) (12.178055ms)
+  AssertionError [ERR_ASSERTION]: N = 4998
+  + actual - expected
+  
+    [
+      '2026-12-17',
+      '2026-12-24',
+  -   '2026-12-31',
+  -   '2027-01-07'
+    ]
+  
+      at TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:194:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ '2026-12-17', '2026-12-24' ],
+    expected: [ '2026-12-17', '2026-12-24', '2026-12-31', '2027-01-07' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:197:1
+✖ FT05-2 · D88 occurrences: la finestra è indipendente dal numero di scadenze precedenti (pura) (7.747844ms)
+  AssertionError [ERR_ASSERTION]: weekly
+  + actual - expected
+  
+  + []
+  - [
+  -   {
+  -     due: '2026-12-16',
+  -     n: 6620
+  -   },
+  -   {
+  -     due: '2026-12-23',
+  -     n: 6621
+  -   },
+  -   {
+  -     due: '2026-12-30',
+  -     n: 6622
+  -   },
+  -   {
+  -     due: '2027-01-06',
+  -     n: 6623
+  -   },
+  -   {
+  -     due: '2027-01-13',
+  -     n: 6624
+  -   },
+  -   {
+  -     due: '2027-01-20',
+  -     n: 6625
+  -   },
+  -   {
+  -     due: '2027-01-27',
+  -     n: 6626
+  -   },
+  -   {
+  -     due: '2027-02-03',
+  -     n: 6627
+  -   },
+  -   {
+  -     due: '2027-02-10',
+  -     n: 6628
+  -   },
+  -   {
+  -     due: '2027-02-17',
+  -     n: 6629
+  -   },
+  -   {
+  -     due: '2027-02-24',
+  -     n: 6630
+  -   },
+  -   {
+  -     due: '2027-03-03',
+  -     n: 6631
+  -   },
+  -   {
+  -     due: '2027-03-10',
+  -     n: 6632
+  -   },
+  -   {
+  -     due: '2027-03-17',
+  -     n: 6633
+  -   },
+  -   {
+  -     due: '2027-03-24',
+  -     n: 6634
+  -   },
+  -   {
+  -     due: '2027-03-31',
+  -     n: 6635
+  -   },
+  -   {
+  -     due: '2027-04-07',
+  -     n: 6636
+  -   },
+  -   {
+  -     due: '2027-04-14',
+  -     n: 6637
+  -   },
+  -   {
+  -     due: '2027-04-21',
+  -     n: 6638
+  -   },
+  -   {
+  -     due: '2027-04-28',
+  -     n: 6639
+  -   },
+  -   {
+  -     due: '2027-05-05',
+  -     n: 6640
+  -   },
+  -   {
+  -     due: '2027-05-12',
+  -     n: 6641
+  -   },
+  -   {
+  -     due: '2027-05-19',
+  -     n: 6642
+  -   },
+  -   {
+  -     due: '2027-05-26',
+  -     n: 6643
+  -   },
+  -   {
+  -     due: '2027-06-02',
+  -     n: 6644
+  -   },
+  -   {
+  -     due: '2027-06-09',
+  -     n: 6645
+  -   },
+  -   {
+  -     due: '2027-06-16',
+  -     n: 6646
+  -   },
+  -   {
+  -     due: '2027-06-23',
+  -     n: 6647
+  -   },
+  -   {
+  -     due: '2027-06-30',
+  -     n: 6648
+  -   },
+  -   {
+  -     due: '2027-07-07',
+  -     n: 6649
+  -   },
+  -   {
+  -     due: '2027-07-14',
+  -     n: 6650
+  -   },
+  -   {
+  -     due: '2027-07-21',
+  -     n: 6651
+  -   },
+  -   {
+  -     due: '2027-07-28',
+  -     n: 6652
+  -   },
+  -   {
+  -     due: '2027-08-04',
+  -     n: 6653
+  -   },
+  -   {
+  -     due: '2027-08-11',
+  -     n: 6654
+  -   },
+  -   {
+  -     due: '2027-08-18',
+  -     n: 6655
+  -   },
+  -   {
+  -     due: '2027-08-25',
+  -     n: 6656
+  -   },
+  -   {
+  -     due: '2027-09-01',
+  -     n: 6657
+  -   },
+  -   {
+  -     due: '2027-09-08',
+  -     n: 6658
+  -   },
+  -   {
+  -     due: '2027-09-15',
+  -     n: 6659
+  -   },
+  -   {
+  -     due: '2027-09-22',
+  -     n: 6660
+  -   },
+  -   {
+  -     due: '2027-09-29',
+  -     n: 6661
+  -   },
+  -   {
+  -     due: '2027-10-06',
+  -     n: 6662
+  -   },
+  -   {
+  -     due: '2027-10-13',
+  -     n: 6663
+  -   },
+  -   {
+  -     due: '2027-10-20',
+  -     n: 6664
+  -   },
+  -   {
+  -     due: '2027-10-27',
+  -     n: 6665
+  -   },
+  -   {
+  -     due: '2027-11-03',
+  -     n: 6666
+  -   },
+  -   {
+  -     due: '2027-11-10',
+  -     n: 6667
+  -   },
+  -   {
+  -     due: '2027-11-17',
+  -     n: 6668
+  -   },
+  -   {
+  -     due: '2027-11-24',
+  -     n: 6669
+  -   },
+  -   {
+  -     due: '2027-12-01',
+  -     n: 6670
+  -   },
+  -   {
+  -     due: '2027-12-08',
+  -     n: 6671
+  -   },
+  -   {
+  -     due: '2027-12-15',
+  -     n: 6672
+  -   },
+  -   {
+  -     due: '2027-12-22',
+  -     n: 6673
+  -   },
+  -   {
+  -     due: '2027-12-29',
+  -     n: 6674
+  -   }
+  - ]
+  
+      at TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:203:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [
+      { n: 6620, due: '2026-12-16' }, { n: 6621, due: '2026-12-23' },
+      { n: 6622, due: '2026-12-30' }, { n: 6623, due: '2027-01-06' },
+      { n: 6624, due: '2027-01-13' }, { n: 6625, due: '2027-01-20' },
+      { n: 6626, due: '2027-01-27' }, { n: 6627, due: '2027-02-03' },
+      { n: 6628, due: '2027-02-10' }, { n: 6629, due: '2027-02-17' },
+      { n: 6630, due: '2027-02-24' }, { n: 6631, due: '2027-03-03' },
+      { n: 6632, due: '2027-03-10' }, { n: 6633, due: '2027-03-17' },
+      { n: 6634, due: '2027-03-24' }, { n: 6635, due: '2027-03-31' },
+      { n: 6636, due: '2027-04-07' }, { n: 6637, due: '2027-04-14' },
+      { n: 6638, due: '2027-04-21' }, { n: 6639, due: '2027-04-28' },
+      { n: 6640, due: '2027-05-05' }, { n: 6641, due: '2027-05-12' },
+      { n: 6642, due: '2027-05-19' }, { n: 6643, due: '2027-05-26' },
+      { n: 6644, due: '2027-06-02' }, { n: 6645, due: '2027-06-09' },
+      { n: 6646, due: '2027-06-16' }, { n: 6647, due: '2027-06-23' },
+      { n: 6648, due: '2027-06-30' }, { n: 6649, due: '2027-07-07' },
+      { n: 6650, due: '2027-07-14' }, { n: 6651, due: '2027-07-21' },
+      { n: 6652, due: '2027-07-28' }, { n: 6653, due: '2027-08-04' },
+      { n: 6654, due: '2027-08-11' }, { n: 6655, due: '2027-08-18' },
+      { n: 6656, due: '2027-08-25' }, { n: 6657, due: '2027-09-01' },
+      { n: 6658, due: '2027-09-08' }, { n: 6659, due: '2027-09-15' },
+      { n: 6660, due: '2027-09-22' }, { n: 6661, due: '2027-09-29' },
+      { n: 6662, due: '2027-10-06' }, { n: 6663, due: '2027-10-13' },
+      { n: 6664, due: '2027-10-20' }, { n: 6665, due: '2027-10-27' },
+      { n: 6666, due: '2027-11-03' }, { n: 6667, due: '2027-11-10' },
+      { n: 6668, due: '2027-11-17' }, { n: 6669, due: '2027-11-24' },
+      { n: 6670, due: '2027-12-01' }, { n: 6671, due: '2027-12-08' },
+      { n: 6672, due: '2027-12-15' }, { n: 6673, due: '2027-12-22' },
+      { n: 6674, due: '2027-12-29' }
+    ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:207:1
+✖ FT05-3 · D88 decisioni anticipate oltre 5.000 scadenze: pagamento e salto della prossima scadenza accettati; il Radar resta esatto (18.093249ms)
+  Error: OCCURRENCE_INVALID
+      at requireThat (file://<baseline-bb21a6c>/engine/domain/money.js:5:39)
+      at decideOccurrence (file://<baseline-bb21a6c>/engine/phase03/commands.js:600:3)
+      at async occurrence (file://<baseline-bb21a6c>/engine/phase03/commands.js:714:5)
+      at async applyCommand (file://<baseline-bb21a6c>/engine/application/engine.js:157:20)
+      at async file://<baseline-bb21a6c>/engine/application/engine.js:516:25
+      at async run (file://<baseline-bb21a6c>/engine/persistence/memory.js:50:24) {
+    code: 'OCCURRENCE_INVALID'
+  }
+
+test at engine/phase03/ft.test.js:234:1
+✖ FT04-1 · D83 clearVerification senza replay superato: rifiutata (BOOK_VERIFICATION_REQUIRED), il blocco resta e nessuna scrittura passa (Codex) (6.101539ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:237:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'BOOK_VERIFICATION_REQUIRED' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:241:1
+✖ FT04-2 · D83 replay superato sullo stesso contesto: lo sblocco è ammesso; una verifica di un altro contesto o una prova superata da una scrittura no (8.307345ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:247:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'BOOK_VERIFICATION_REQUIRED' },
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at engine/phase03/ft.test.js:261:1
+✖ FT04-3 · D83 libro verificato in un altro motore o un altro libro verificato: nessuna prova per questo contesto (7.843073ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection: the proof is the engine's own
+      at async TestContext.<anonymous> (file://<baseline-bb21a6c>/engine/phase03/ft.test.js:265:3)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 'BOOK_VERIFICATION_REQUIRED' },
+    operator: 'rejects',
+    diff: 'simple'
+  }

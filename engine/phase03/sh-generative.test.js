@@ -84,23 +84,31 @@ async function payDue(w, key, date, { importRow = false, stale = null } = {}) {
   const earliest = M.plusDays(date, -12) < START ? START : M.plusDays(date, -12)
   const day = earliest > w.time.today ? w.time.today : M.plusDays(earliest, w.int(0, Math.max(0, (Date.parse(w.time.today) - Date.parse(earliest)) / 864e5)))
   const id = 'pay-' + ++w.n
-  // D86: paid with the plan's instrument as it is now, or with the one of the due's own version.
-  let using = w.random() < 0.75 ? M.currentInstrument(plan) : M.instrumentAt(plan, date)
+  // D86: tried with the plan's instrument as it is now or with the one of the due's own version; only the due's own (or,
+  // for an advance, the one of the payment's day) is accepted.
+  let using = w.random() < 0.5 ? M.currentInstrument(plan) : M.instrumentAt(plan, date)
   // An imported row moves the account of the statement: only a plan paid from an account.
   if (importRow) using = [M.currentInstrument(plan), M.instrumentAt(plan, date)].find(i => i.accountId) ?? null
   if (importRow && !using) return
   const movement = { type: 'expense', date: day, minor: amount.toString(), ...pays(using), categoryId: 'subs', reason: 'Pagamento ' + key }
   const extra = { ...(full ? {} : { difference: 'partial' }), ...(stale ? { confirmed: stale } : {}) }
-  const attempt = importRow
+  const attempt = () => importRow
     ? send(w.e, command(id, 'import.batch', { contract: 'd77', batch: { target: { accountId: using.accountId }, profileId: null, label: 'Estratto', namespace: 'csv',
       counts: { rows: 1, duplicates: 0, errors: 0, skipped: 0 } }, rows: [{ ref: 0, op: 'create', source: { key: 'row:' + w.n.toString(16).padStart(16, '0') },
       movement, occurrence: { recurrenceId: key, due: date, ...extra } }] }))
     : send(w.e, command(id, 'plan.occurrence', { contract: 'd77', recurrenceId: key, due: date, decision: 'confirm', ...extra, movement }))
   if (stale && JSON.stringify(stale) !== JSON.stringify(conditions(plan, date))) {
-    await assert.rejects(attempt, { code: 'OCCURRENCE_CONDITIONS_CHANGED' })
+    await assert.rejects(attempt(), { code: 'OCCURRENCE_CONDITIONS_CHANGED' })
     return
   }
-  await attempt
+  const same = (a, b) => (a.accountId ?? null) === (b.accountId ?? null) && (a.cardId ?? null) === (b.cardId ?? null)
+  if (!M.acceptedInstruments(plan, date, day).some(i => same(i, using))) {
+    const before = await w.e.exportBackup()
+    await assert.rejects(attempt(), { code: 'OCCURRENCE_LINK_ACCOUNT' })
+    assert.equal(await w.e.exportBackup(), before, 'a refused payment writes nothing')
+    return
+  }
+  await attempt()
   const eventId = importRow ? id + '.0' : id // an imported row's movement is <batch>.<ref>
   const due = plan.dues.get(date) ?? { obligation: s.obligation, payments: [] }
   // A regularization keeps the payments that still count, in registration order.
@@ -136,7 +144,7 @@ const operations = {
     const date = w.pick(dates); const s = M.state(w.plans[key], date)
     const before = await w.e.exportBackup()
     await assert.rejects(send(w.e, command('over-' + ++w.n, 'plan.occurrence', { contract: 'd77', recurrenceId: key, due: date, decision: 'confirm',
-      movement: { type: 'expense', date: w.time.today, minor: (s.residue + 1n).toString(), ...pays(M.currentInstrument(w.plans[key])), categoryId: 'subs', reason: 'x' } })), { code: 'OCCURRENCE_AMOUNT_DIFFERS' })
+      movement: { type: 'expense', date: w.time.today, minor: (s.residue + 1n).toString(), ...pays(M.instrumentAt(w.plans[key], date)), categoryId: 'subs', reason: 'x' } })), { code: 'OCCURRENCE_AMOUNT_DIFFERS' })
     assert.equal(await w.e.exportBackup(), before)
   },
   async reverse(w) {

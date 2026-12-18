@@ -5,7 +5,7 @@
 import * as data from '../app/data.js'
 import { calendar, detect, forecast, startingLiquidity, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
 import { conditionsIn, readRadar } from '../../../engine/phase03/read.js'
-import { aggregatedPage, dueAt, versionsOf } from '../../../engine/phase03/dues.js'
+import { aggregatedPage, dueAt, dueInstruments, versionsOf } from '../../../engine/phase03/dues.js'
 import { classify, decode, detectDateFormat, detectDecimal, parseCSV, proposeMapping, readRows, sourceKey, summary, IMPORT_LIMIT } from '../../../engine/phase03/import.js'
 import { normalizeMerchant } from '../../../engine/phase03/metadata.js'
 import { sha256 } from '../../../engine/application/canonical.js'
@@ -36,6 +36,11 @@ export function aggregatedDues(plans, recurrenceId, today, offset, size = 50) {
 export function dueItem(plans, recurrenceId, due, today) {
   const r = planOf(plans, recurrenceId)
   return r ? dueAt(r, optionsOf(plans, r, today), due) : null
+}
+// D86 (FC-02): the accounts or cards a movement of `date` may pay this due with — the engine's rule (dues.js).
+export function instrumentsOfDue(plans, recurrenceId, due, date) {
+  const r = planOf(plans, recurrenceId)
+  return r ? dueInstruments(versionsOf(r, plans.versions[r.id] ?? [], plans.changedOn[r.id] ?? null), due, date) : []
 }
 // D68: the conditions of a due the person is looking at (its obligation, what is covered, the plan version).
 export const conditionsOfDue = (plans, item) => conditionsIn(plans, item.recurrenceId, item.due)

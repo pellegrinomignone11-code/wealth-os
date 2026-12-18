@@ -239,3 +239,19 @@ tutti gli importi e gli identificativi economici risultano identici.»
 
 «I limiti di visualizzazione, paginazione, aggregazione e ottimizzazione non possono produrre omissioni economiche
 silenziose. Se un risultato non è calcolabile integralmente, deve risultare esplicitamente incompleto o N/D.»
+
+## Direttiva permanente «Product First — Excellence Later» (Product Owner, 18/12/2026)
+
+Dal mandato «Wealth OS — Phase 03 · Final Targeted Fix — Product First», testo alla lettera:
+
+«Adottiamo la strategia Product First — Excellence Later.
+
+L'obiettivo attuale è completare il prodotto mantenendo correttezza finanziaria, integrità dei dati e buone prestazioni.
+
+Le ottimizzazioni avanzate e i perfezionamenti differibili saranno affrontati nella fase finale di Production
+Excellence.»
+
+Applicazione di D86 indicata dallo stesso mandato (FC-02): «Utilizza lo strumento valido per la specifica scadenza, anche
+nell'interfaccia, nelle associazioni e nelle importazioni C3. Preserva i pagamenti storici legittimi. Non introdurre
+nuove funzionalità di cambio strumento sulla singola scadenza.» Attuazione: `P03-FC-CLOSURE.md` § 8.
+

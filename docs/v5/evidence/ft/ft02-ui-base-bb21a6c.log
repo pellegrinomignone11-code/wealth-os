@@ -1,0 +1,25 @@
+✖ FT02-UI · D86 scadenza del 3/12 sulla carta di debito, piano spostato sulla carta di credito il 10/12: la scheda propone solo movimenti della carta di debito e paga con essa (Codex, Final Targeted Fix) (7244.971183ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7656.245483
+
+✖ failing tests:
+
+test at app/fc.p03.test.mjs:379:1
+✖ FT02-UI · D86 scadenza del 3/12 sulla carta di debito, piano spostato sulla carta di credito il 10/12: la scheda propone solo movimenti della carta di debito e paga con essa (Codex, Final Targeted Fix) (7244.971183ms)
+  AssertionError [ERR_ASSERTION]: the credit card purchase is never offered for a due of the debit card
+      at TestContext.<anonymous> (file://<baseline-bb21a6c>/app/fc.p03.test.mjs:391:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

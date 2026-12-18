@@ -343,7 +343,7 @@ export function createEngine(port, {
       snapshot.archive = (await tx.get('archives', [resolved, 'source']))?.value ?? null
       const extras = Object.fromEntries(await Promise.all(EXTRA.map(async store =>
         [store, withoutBook(await tx.list(store, [resolved]))])))
-      return { snapshot, audit, book, extras, events: withoutBook(await tx.list('journal', [resolved])),
+      return { snapshot, audit, book, control, extras, events: withoutBook(await tx.list('journal', [resolved])),
         accounts: withoutBook(await tx.list('accounts', [resolved])), postings: withoutBook(await tx.list('postings', [resolved])),
         claims: withoutBook(await tx.list('claims', [resolved])), balances: withoutBook(await tx.list('balances', [resolved])) }
     })
@@ -351,7 +351,11 @@ export function createEngine(port, {
 
   const sortedRecords = (rows, key) => [...rows].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)
 
+  // FC-04 (D83): the last replay this engine saw pass, with the book, generation and revision it read. Private: only a
+  // replay that matched every store sets it; clearVerification accepts it only on that same control row.
+  let passed = null
   async function verifiedSnapshot(bookId) {
+    passed = null
     const data = await readSnapshot(bookId)
     const compiled = await compileSnapshot(data.snapshot, phase03)
     // FC-06: every part is compared and the error names those that differ (and, for claims, which claims and fields),
@@ -371,6 +375,7 @@ export function createEngine(port, {
     if (phase03 && data.book.datasetVersion === phase03.versions.dataset) matches('capabilities', data.book.capabilities, compiled.capabilities)
     if (differs.length) throw Object.assign(new Error('REPLAY_MISMATCH'), { code: 'REPLAY_MISMATCH', stores: differs.map(d => d.store),
       claims: claimDifferences(differs.find(d => d.store === 'claims')) })
+    passed = { bookId: data.book.id, activeBookId: data.control.activeBookId, generation: data.control.generation, revision: data.control.revision }
     return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
   }
 
@@ -393,15 +398,23 @@ export function createEngine(port, {
 
   return {
     context: () => run(['control'], READ, readControl),
-    // FC-04 (D83): the guard, having replayed the active book with this build's rules (or protected it), lifts the
-    // barrier mark of that book. Only on the context it verified: another book, generation or revision → STALE_CONTEXT.
+    // FC-04 (D83): the guard lifts the barrier mark of the active book only with a proof checked here, in the write
+    // transaction, on the context it read (another book, generation or revision → STALE_CONTEXT): the book is protected
+    // (nothing more can be written to it), it holds no d77 association (nothing the earlier rules could have written), or
+    // this engine replayed it with a full match on this very book, generation and revision. Otherwise
+    // BOOK_VERIFICATION_REQUIRED and the mark stays.
     async clearVerification(expected) {
       const context = copyJSON(expected)
-      return run(['control', 'books'], WRITE, async tx => {
+      return run(['control', 'books', ...(EXTRA.includes('records') ? ['records'] : [])], WRITE, async tx => {
         const control = await readControl(tx)
         compare(context, control)
         const marked = unverified(control)
         if (!marked.includes(control.activeBookId)) return false
+        const book = await tx.get('books', control.activeBookId)
+        const protection = EXTRA.includes('records') ? await tx.get('records', [control.activeBookId, 'protection:book']) : null
+        const replayed = passed !== null && passed.bookId === control.activeBookId && passed.activeBookId === control.activeBookId &&
+          passed.generation === control.generation && passed.revision === control.revision
+        requireThat(protection?.state === 'active' || !(book?.capabilities ?? []).includes('d77-association') || replayed, 'BOOK_VERIFICATION_REQUIRED')
         const rest = marked.filter(id => id !== control.activeBookId)
         const { unverified: _, ...plain } = control
         await tx.put('control', rest.length ? { ...plain, unverified: rest } : plain)

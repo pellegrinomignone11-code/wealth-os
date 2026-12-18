@@ -1,8 +1,8 @@
 // Phase 03 · Structural Hardening — the read side of the Radar, shared by the app (app/src/m34/source.js), the QA tests
 // and the probes: plans, their lifecycle versions, decisions and the settlement of every decided due, read in ONE
 // readonly transaction with the same functions the engine uses when it records a decision (settlement.js, dues.js).
-import { conditionsOf, instrumentsOf, paymentFact, paymentsOf, settlement } from './settlement.js'
-import { minorAt, termsAt, versionsOf } from './dues.js'
+import { conditionsOf, paymentFact, paymentsOf, settlement } from './settlement.js'
+import { dueInstruments, minorAt, termsAt, versionsOf } from './dues.js'
 
 const splitKey = key => { const i = key.lastIndexOf(':'); return [key.slice(0, i), key.slice(i + 1)] }
 
@@ -34,12 +34,12 @@ export async function readRadar(port, bookId) {
     }
     for (const r of [...recurrences, ...retired]) {
       const vs = versionsOf(r, versions[r.id] ?? [], changedOn[r.id] ?? null)
-      const instruments = instrumentsOf(vs)
       for (const [due, d] of Object.entries(decisions[r.id] ?? {})) {
         if (!d || !['confirmed', 'linked', 'partial'].includes(d.state)) continue
-        // D86: the due is read on the terms of the version in force on its date (direction, amount); its payments on
-        // any instrument the plan had (a later edit never reopens a due already paid).
+        // D86: the due is read on the terms of the version in force on its date (direction, amount, instrument); a later
+        // edit never reopens a due already paid, nor lets another instrument pay it.
         const terms = termsAt(r, vs, due)
+        const instruments = date => dueInstruments(vs, due, date)
         const facts = new Map()
         for (const p of paymentsOf(d)) { const x = await rawOf(p.eventId); if (x) facts.set(p.eventId, paymentFact(x, terms, instruments)) }
         decisions[r.id][due] = { ...d, integrity: settlement(terms, d, facts, minorAt(vs, due)) }

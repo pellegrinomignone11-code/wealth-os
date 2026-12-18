@@ -9,8 +9,9 @@
 //   · residue = obligation − Σ counts (never below zero); paidOn = latest economic date among payments that count.
 //   · FC-01 (D86): deleting a plan is a version ended on that day (a suspended plan stays suspended): the dues matured up
 //     to it stay owed, nothing matures while it is deleted, a reactivation is a new version from its day;
-//   · FC-02 (D86): a payment accepted once keeps counting whatever later edits change (account, card, amount): the
-//     instrument of a version only decides which new payments are accepted (current, or the due's own instrument).
+//   · FC-02 (D86): a payment accepted once keeps counting whatever later edits change (account, card, amount). A due is
+//     paid with the instrument of the version in force on its date — never the plan's current one if it changed later;
+//     a payment made before the due's date (an advance) may also use the instrument in force on the payment's day.
 
 const pad = n => String(n).padStart(2, '0')
 const parse = date => date.split('-').map(Number)
@@ -51,6 +52,7 @@ export function matured(plan, today) {
 }
 export const amountAt = (plan, date) => BigInt(inForce(plan, date).minor)
 export const instrumentAt = (plan, date) => { const v = inForce(plan, date); return { accountId: v.accountId, cardId: v.cardId } }
+export const acceptedInstruments = (plan, due, day) => day < due ? [instrumentAt(plan, due), instrumentAt(plan, day)] : [instrumentAt(plan, due)]
 export const currentInstrument = plan => { const v = plan.versions.at(-1); return { accountId: v.accountId, cardId: v.cardId } }
 // Deletion and reactivation (FC-01): versions of the plan like any edit.
 export function retire(plan, today) {

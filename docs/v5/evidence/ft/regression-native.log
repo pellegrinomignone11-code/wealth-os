@@ -1,0 +1,35 @@
+✔ D36-N1: two real connections commit the same confirmed context: one plan wins, the other is STALE_CONTEXT or a retry (460.159755ms)
+✔ D36-N2: abort and quota injected at every write of the plan leave the native database untouched (454.721288ms)
+✔ F004-2 native: synchronous throw at every add of the batches, real pending requests, nothing unhandled (736.059406ms)
+✔ DB01/02: upgrade additivo con blocco reale, writer V1 chiuso, parità e riapertura (381.879842ms)
+✔ AC02/RC03/RC08/DB06: due schede, T14, abort nella scrittura e quota iniettata (293.792679ms)
+✔ DB03/04/07: candidato V2 offline, verifica ripristino, purge dopo la riapertura (387.270552ms)
+✔ CC05: cattura e rilascio concorrenti condividono la stessa revisione (233.706755ms)
+✔ DH native: pagamento residuo concorrente, reload e ripresa riconciliazione (386.627231ms)
+✔ P03-N1: barriera IndexedDB v3, nessun downgrade, upgrade con copia verificata e rollback con ripristino esplicito (393.160271ms)
+✔ P03-N2: due connessioni reali sulla stessa anteprima confermata — un rimborso, l’altro rifiutato, residui mai negativi (339.228218ms)
+✔ P03-N3: abort e quota a ogni scrittura di ogni comando Phase 03 — nessuno stato parziale, poi un solo commit (1150.674154ms)
+{"c3":{"writes":4009,"commitMs":1410,"undoMs":1854,"events":3001}}
+✔ P03-N4: importazione C3 di 1.000 righe — atomica sotto abort/quota, concorrenza tra due connessioni, annullamento (15519.347807ms)
+✔ P03-N5: D76/D77 su IndexedDB nativo — copertura e associazione parziale durevoli, concorrenza tra connessioni, backup e restore (255.924653ms)
+✔ P03-N6: D83 su IndexedDB nativo — un libro QA con la regola D77 precedente non entra: nessuna copia preparata, libro attivo invariato (222.500024ms)
+✔ P03-N7: due connessioni — condizioni mostrate superate da uno storno dell’altra connessione, conferme concorrenti sulla stessa scadenza (261.468897ms)
+✔ P03-N8: D83 con due connessioni — libro incompatibile della build precedente protetto da guardie concorrenti; nessuna scrittura dopo, recupero esplicito (227.73379ms)
+✔ P03-N9: FC-04 barriera D83 tra build — upgrade bloccato non concluso, connessione precedente chiusa e mai riaperta, nessuna scrittura prima della verifica (1454.187335ms)
+✔ T01/T16/T25/T26 native: due schede, retry, abort IDB a metà batch e replay (409.991406ms)
+✔ T15/T17/T20/T27/T28 native: migrazione riapribile, divergenza post-cutover, restore e purge (432.520679ms)
+✔ T32 native: versionchange chiude il client, upgrade blocked e binario V1 rifiuta schema V2 (197.815262ms)
+✔ T23/T24 parziale: /wealth-os/ e riapertura di profilo Chromium offline (524.387516ms)
+﹣ T31 saturazione fisica: override quota Chromium e verifica del rifiuto (0.24957ms) # Override CDP non applicato in questo runtime; prova opt-in
+✔ T31: errore quota iniettato durante la transazione IDB reale, nessun candidato parziale (253.739619ms)
+✔ ADV09 native: abort dopo scrittura del puntatore e retry da connessione indipendente (236.431025ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 26949.724881
+
+| IndexedDB nativo | **PASS** | 23 | 0 | 1 | v24.24.0 | SKIP: T31 saturazione fisica: override quota Chromium e verifica del rifiuto — Override CDP non applicato in questo runtime; prova opt-in |

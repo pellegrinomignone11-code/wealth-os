@@ -44,10 +44,29 @@ export const monthlyFactor = schedule => {
   const months = frequency === 'custom-months' ? interval : FREQUENCIES[frequency].months * interval
   return [1n, BigInt(months)]
 }
+// Index of the last due on or before `date` (−1 if none): an estimate from the calendar, corrected by at most a few steps.
+export function floorIndex(schedule, date) {
+  const { anchor, frequency, interval = 1 } = schedule
+  if (date < anchor) return -1
+  const days = frequency === 'custom-days' ? interval : FREQUENCIES[frequency]?.days ? FREQUENCIES[frequency].days * interval : null
+  let n
+  if (days) n = Math.floor(dayDiff(anchor, date) / days)
+  else {
+    const months = frequency === 'custom-months' ? interval : FREQUENCIES[frequency].months * interval
+    const [ay, am] = anchor.split('-').map(Number), [dy, dm] = date.split('-').map(Number)
+    n = Math.floor(((dy * 12 + dm) - (ay * 12 + am)) / months)
+  }
+  while (n >= 0 && nth(schedule, n) > date) n--
+  while (nth(schedule, n + 1) <= date) n++
+  return n
+}
 // Due dates in [from, to] (inclusive), never before the anchor, never after `until`, at most `limit`.
+// FC-05 (D88): the walk starts at the first due on or after `from` (floorIndex), never at the anchor: how many dues came
+// before the window has no bearing on which dues fall inside it (no cap on the history). `n` stays the schedule's index.
 export function occurrences(schedule, from, to, { until = null, limit = 400 } = {}) {
   const out = []
-  for (let n = 0; out.length < limit && n < 5000; n++) {
+  if (from > to) return out
+  for (let n = Math.max(0, floorIndex(schedule, addDays(from, -1)) + 1); out.length < limit; n++) {
     const due = nth(schedule, n)
     if (until && due > until) break
     if (due > to) break

@@ -15,8 +15,8 @@ import { integer, requireThat } from '../domain/money.js'
 import { allocateRefund, effectiveParts, explicitRefund, residuals, text } from './allocation.js'
 import { normalizeMerchant } from './metadata.js'
 import { validDeclaration } from './coverage.js'
-import { conditionsOf, economicGross, instrumentsOf, paymentFact, paysWith, settlement } from './settlement.js'
-import { isLifecycleDue, minorAt, termsAt, versionAt, versionsOf } from './dues.js'
+import { conditionsOf, economicGross, paymentFact, paysWith, settlement } from './settlement.js'
+import { dueInstruments, isLifecycleDue, minorAt, termsAt, versionsOf } from './dues.js'
 
 export const P03_ACTIONS = new Set(['meta.put', 'meta.retire', 'money.correct', 'money.reclassify', 'plan.occurrence', 'import.batch', 'import.undo', 'book.protect'])
 const POSTING_CLAIMS = new Set(['posted', 'refund-total', 'source', 'opening', 'reclassification'])
@@ -601,10 +601,10 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
   requireThat(rec.state === 'active' || ['partial', 'confirmed', 'linked'].includes(previous?.state) ||
     (lifecycleRule && input.due <= retiredOn && (!previous || ['postponed', 'reopened'].includes(previous.state))), 'PLAN_NOT_FOUND')
   const base = minorAt(versions, input.due)
-  // D86 (FC-02): the due keeps the terms of the version in force on its date. Bound decisions (lifecycle rule) are
-  // computed on them and accept payments on any instrument the plan had; decisions recorded before replay as planned then.
+  // D86 (FC-02): the due keeps the terms of the version in force on its date, its instrument included (dueInstruments:
+  // the due's own, the one of the day for an advance). Decisions recorded before the lifecycle rule replay as planned then.
   const terms = lifecycleRule ? termsAt({ id: key0, ...value }, versions, input.due) : value
-  const instruments = lifecycleRule ? instrumentsOf(versions) : [value]
+  const instruments = lifecycleRule ? date => dueInstruments(versions, input.due, date) : [value]
   const direction = INCOME_DUE_KINDS.has(terms.kind) ? 'in' : 'out'
   let state = null
   if (previous && ['partial', 'confirmed', 'linked'].includes(previous.state)) {
@@ -640,10 +640,10 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
       requireThat(event && !['reversal', 'refund', 'opening', 'reclassification'].includes(event.kind) && !await reader.getClaim('reversal', eventId), 'OCCURRENCE_INVALID')
       requireThat(!claims.has('occurrence-event|' + eventId) && !await reader.getClaim('occurrence-event', eventId), 'OCCURRENCE_ALREADY_DECIDED')
       requireThat(DIRECTION_KINDS[direction].has(event.kind), 'OCCURRENCE_LINK_DIRECTION')
-      // The instrument: the plan's as it is now, or (lifecycle rule) the one of the due's version or of the version in force
-      // on the payment's date — the same set the read model accepts (D86).
+      // The instrument (D86): the due's own — never the plan's current one when it changed after the due — or, for an
+      // advance, the one in force on the payment's date. The same set the read model accepts.
       const cardOf = (await reader.getClaim('card-event', eventId))?.cardId ?? null
-      const allowed = lifecycleRule ? [value, terms, versionAt(versions, event.date).value] : [value]
+      const allowed = typeof instruments === 'function' ? instruments(event.date) : instruments
       requireThat(allowed.some(i => paysWith(i, event, cardOf, direction)), 'OCCURRENCE_LINK_ACCOUNT')
       const { net } = await paidAmount(reader, event, direction)
       requireThat(net > 0n, 'OCCURRENCE_LINK_DIRECTION')

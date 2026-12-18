@@ -1,0 +1,4 @@
+bb21a6c wrote the defect; its verify: OK
+candidate verify: BOOK_CONTRACT_INCOMPATIBLE
+guard: protected economic | Replay non riuscito: BOOK_CONTRACT_INCOMPATIBLE
+write after guard: BOOK_PROTECTED

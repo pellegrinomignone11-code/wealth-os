@@ -3,7 +3,7 @@
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
-import { aggregatedDues, classifyFile, conditionsOfDue, decide, dueItem, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
+import { aggregatedDues, classifyFile, conditionsOfDue, instrumentsOfDue, decide, dueItem, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
   saveProfile, saveRecurrence, suggestions as findSuggestions, paymentHistory, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
 import * as V from './view.js'
 import { EDITORIAL_CSS } from '../p03/editorial.js'
@@ -200,10 +200,11 @@ async function openOccurrence(recurrenceId, due) {
   // already bound to another due; the closest dates first (never a 1,50 € coffee for a 39 € subscription).
   const h = await import('../history/source.js').then(m => m.readHistory())
   const bound = new Set(Object.values(st.plans.decisions).flatMap(x => Object.values(x ?? {})).flatMap(d => (d?.payments ?? [d]).map(q => q?.eventId)).filter(Boolean))
-  // The same rules as the engine (D77): direction and type, account or card; the engine checks them again.
-  const kinds = item.sign > 0n ? ['income'] : r.cardId ? ['cardPurchase'] : ['expense']
-  const candidates = h.movements.filter(m => !m.reversedBy && !bound.has(m.id) && kinds.includes(m.kind) &&
-    (r.cardId ? m.cardId === r.cardId : !r.accountId || m.money.some(a => a.id === r.accountId)) && Math.abs(new Date(m.date) - new Date(item.date)) <= 7 * 86400000 &&
+  // The same rules as the engine (D77): direction and type; D86: the account or card of this due (not the plan's current
+  // one when it changed later), or for an advance the one in force on the movement's date. The engine checks them again.
+  const pays = m => instrumentsOfDue(st.plans, recurrenceId, due, m.date).some(i => item.sign > 0n ? m.kind === 'income' && (!i.accountId || m.money.some(a => a.id === i.accountId))
+    : i.cardId ? ['expense', 'cardPurchase'].includes(m.kind) && m.cardId === i.cardId : m.kind === 'expense' && (!i.accountId || m.money.some(a => a.id === i.accountId)))
+  const candidates = h.movements.filter(m => !m.reversedBy && !bound.has(m.id) && pays(m) && Math.abs(new Date(m.date) - new Date(item.date)) <= 7 * 86400000 &&
     (m.effect > 0n) === (item.sign > 0n)).map(m => ({ id: m.id, date: m.date, reason: m.reason, amount: m.effect < 0n ? -m.effect : m.effect }))
     // Similar amount (±20 %), or lower: a possible partial payment, which the person must then state (D77).
     .filter(c => c.amount <= item.amount || (c.amount - item.amount) * 5n <= item.amount)
@@ -352,7 +353,8 @@ export const m34Actions = {
     const r = p.recurrence, i = p.item
     p.busy = true
     try {
-      const pay = r.cardId ? { cardId: r.cardId } : { accountId: r.accountId }
+      // D86: the due's own account or card (the version in force on its date), never the plan's current one.
+      const pay = i.cardId ? { cardId: i.cardId } : i.accountId ? { accountId: i.accountId } : r.cardId ? { cardId: r.cardId } : { accountId: r.accountId }
       const movement = { type: i.sign > 0n ? 'income' : 'expense', date: p.date, minor: String(p.minor), ...pay, categoryId: r.categoryId, reason: r.label }
       const difference = differenceOf(p, p.minor)
       await decide(p.commandId, { recurrenceId: r.id, due: i.due, decision: 'confirm', movement, ...(difference ? { difference } : {}), confirmed: p.confirmed }, p.scope)
