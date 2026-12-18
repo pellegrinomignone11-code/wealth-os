@@ -1,0 +1,232 @@
+// Phase 04 · the planning formulas (pure, deterministic, integer cents). Documented in docs/v5/P04-PLANNING.md § 3 and
+// verified against an independent model (planning.test.js). No function here reads or writes the book.
+import { addDays, addMonths, addMonthsToDate, daysInMonth, daysIncl, monthEndDate, monthIndex, monthOfIndex } from './dates.js'
+import { accumulatedAt } from './reserves.js'
+
+export const P04_THRESHOLDS = /* @__PURE__ */ Object.freeze({   // R-02 (D75 register): central, never repeated in the screens
+  budgetNearBp: 8000,        // a budget line is «near the limit» from 80 % spent
+  paceToleranceBp: 500,      // spending pace «in line» within ±5 % of the limit
+  unclassifiedMaxBp: 1000,   // autonomy N/D when unclassified spending is MORE than 10 % (10 % exact is admitted)
+  suggestionMinMonths: 3,    // budget suggestions: median of 3–6 complete confirmed months
+  suggestionMaxMonths: 6,
+  suggestionStepMinor: 500n, // rounded up to 5 €
+  autonomyMinMonths: 3,      // autonomy: at least 3 complete confirmed months
+  autonomyMaxMonths: 12,
+  rhythmMonths: 3,           // effective rhythm of a reserve: the last 3 months, if it is that old
+  horizonDays: 30            // «next 30 days»: today + 29
+})
+const T = P04_THRESHOLDS
+const max0 = v => v > 0n ? v : 0n
+const floorDiv = (a, b) => { const q = a / b; return (a % b !== 0n && (a < 0n) !== (b < 0n)) ? q - 1n : q }
+const ceilDiv = (a, b) => -floorDiv(-a, b)
+export const bp = (part, whole) => whole > 0n ? Number(floorDiv(part * 10000n, whole)) : null
+
+// ---------------------------------------------------------------- Horizons
+// end of month · day before the next confirmed salary · next 30 days (today + 29). The horizon always contains today.
+export function horizons(today, salaryDate = null) {
+  const out = [{ id: 'month', end: monthEndDate(today.slice(0, 7)) }, { id: 'days', end: addDays(today, T.horizonDays - 1) }]
+  out.splice(1, 0, salaryDate && salaryDate > today ? { id: 'salary', end: addDays(salaryDate, -1) } : { id: 'salary', end: null })
+  return out
+}
+
+// ---------------------------------------------------------------- Safe to Spend (M3)
+// L: eligible liquidity (liquidity.js; null = unknown), complete: no account of unknown access.
+// items: planned outflows { key, date|null, amount>0, estimated, kind: 'due'|'card', categoryId?, essential? } — dues still
+//   open (or the open rest of partial ones, D77), recurrences paid by card on their date, card debits (cards.js). A date
+//   before today or unknown counts today (prudent). Card debts (K) always count, at the latest at the end of the horizon:
+//   F(t) = L − K(t) − C(t) − R. Future incomes are never items: no money is counted before it exists.
+// reserves: [{ id, accumulated, dueKey|null }] active reserves; a reserve destined to an item within the horizon counts
+//   only for what exceeds that item (the item is already subtracted): never subtracted twice.
+// The budget is a plan, not a debt: it is never subtracted.
+export function safeToSpend({ today, end, L, complete = true, items = [], reserves = [], monthConfirmed = true }) {
+  if (L === null || L === undefined) return { status: 'unknown', reliability: 'unknown', end, today }
+  const H = end
+  // A card debt is money already spent: counted whole (K), on its debit date (F-6) or at the end of the horizon if it is
+  // debited later; a due is counted only if it falls within the horizon.
+  const at = i => (i.date === null || i.date < today) ? today : i.kind === 'card' && i.date > H ? H : i.date
+  const within = items.filter(i => at(i) <= H)
+  const byKey = new Map(within.map(i => [i.key, i]))
+  let reserved = 0n, reservedGross = 0n, coveredByItems = 0n
+  const reserveRows = reserves.map(r => {
+    const a = r.accumulated, item = r.dueKey ? byKey.get(r.dueKey) : null
+    const counted = item ? max0(a - item.amount) : a
+    reserved += counted; reservedGross += a; coveredByItems += a - counted
+    return { id: r.id, accumulated: a, counted, dueKey: r.dueKey ?? null, dueInHorizon: Boolean(item) }
+  })
+  const n = daysIncl(today, H)
+  // F(t) = L − C(t) − R, for every day t of the horizon; d = the largest daily amount with F(t) − d·n(t) ≥ 0 for all t.
+  const byDay = new Map()
+  for (const i of within) byDay.set(at(i), (byDay.get(at(i)) ?? 0n) + i.amount)
+  let C = 0n, daily = null, deficit = null, tightest = null
+  for (let k = 0; k < n; k++) {
+    const t = addDays(today, k)
+    C += byDay.get(t) ?? 0n
+    const F = L - C - reserved
+    if (F < 0n && deficit === null) deficit = { date: t, amount: -F, current: k === 0 }
+    const q = floorDiv(F, BigInt(k + 1))
+    if (daily === null || q < daily) { daily = q; tightest = t }
+  }
+  const free = L - C - reserved
+  const cards = within.filter(i => i.kind === 'card')
+  const estimated = !complete || !monthConfirmed || within.some(i => i.estimated) || within.some(i => i.kind === 'card' && i.date === null)
+  return {
+    status: deficit ? (deficit.current ? 'current' : 'future') : 'ok', reliability: estimated ? 'estimated' : 'confirmed', today, end: H, days: n,
+    liquidity: L, commitments: C - cards.reduce((t, i) => t + i.amount, 0n), cards: cards.reduce((t, i) => t + i.amount, 0n),
+    reserved, reservedGross, coveredByItems, free, daily: deficit ? 0n : max0(daily), tightest: deficit ? deficit.date : tightest, deficit,
+    items: within.map(i => ({ ...i, on: at(i) })), reserves: reserveRows,
+    reasons: [...(!complete ? ['account'] : []), ...(!monthConfirmed ? ['coverage'] : []), ...(within.some(i => i.estimated) ? ['estimate'] : []),
+      ...(within.some(i => i.kind === 'card' && i.date === null) ? ['card-date'] : [])]
+  }
+}
+
+// ---------------------------------------------------------------- Smart Budget (M1)
+// lines: insights lines (insights.js lines()); the spent of a line is the consumption of its category and of its
+// subcategories in the month; the total spent is every expense of the month (the same figure as Analisi and the CSV),
+// never the sum of the lines: no category, subcategory or total is counted twice.
+const median = list => { const s = [...list].sort((a, b) => a < b ? -1 : a > b ? 1 : 0); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2n }
+const roundUp = (v, step) => v <= 0n ? 0n : ceilDiv(v, step) * step
+export function spentOf(lines, month, target = null, parentOf = () => undefined) {
+  let s = 0n
+  for (const l of lines) if (l.class === 'expense' && l.month === month && (target === null || l.categoryId === target || parentOf(l.categoryId) === target)) s += l.minor
+  return s
+}
+// The proposal of a line (or of the total, target null): median of the last 3–6 complete confirmed months, rounded up to 5 €.
+export function budgetSuggestion(lines, confirmedMonths, target = null, parentOf = () => undefined) {
+  const months = confirmedMonths.slice(-T.suggestionMaxMonths)
+  if (months.length < T.suggestionMinMonths) return { available: false, months: months.length, required: T.suggestionMinMonths }
+  const values = months.map(m => ({ month: m, minor: spentOf(lines, m, target, parentOf) }))
+  const med = median(values.map(v => v.minor))
+  return { available: true, minor: roundUp(med, T.suggestionStepMinor), median: med, values }
+}
+// recurring: (categoryId|null) → { toDate, month } dues of the month falling in that line, already due by today / in total.
+export function budgetStatus({ month, today, value, lines, parentOf = () => undefined, recurring = () => ({ toDate: 0n, month: 0n }),
+  fromReserves = new Map(), paceAvailable = true }) {
+  const G = daysInMonth(month)
+  const cur = today.slice(0, 7)
+  const g = month < cur ? G : month > cur ? 0 : Number(today.slice(8, 10))
+  const pace = (limit, spent, dues) => {
+    if (!paceAvailable || month !== cur || limit === null) return null
+    const rest = max0(limit - dues.month)
+    const expected = dues.toDate + rest * BigInt(g) / BigInt(G)
+    const diff = spent - expected
+    const tolerance = limit * BigInt(T.paceToleranceBp) / 10000n
+    return { expected, diff, state: diff > tolerance ? 'ahead' : diff < -tolerance ? 'margin' : 'inline' }
+  }
+  const state = (limit, spent) => limit === null ? null : spent > limit ? 'over' : bp(spent, limit) >= T.budgetNearBp ? 'near' : 'ok'
+  const spentTotal = spentOf(lines, month)
+  const total = value?.total ? BigInt(value.total) : null
+  const targets = new Set((value?.lines ?? []).map(l => l.target))
+  const rows = (value?.lines ?? []).map(l => {
+    const limit = BigInt(l.minor), spent = spentOf(lines, month, l.target, parentOf)
+    const covered = [...fromReserves].filter(([cat]) => cat === l.target || parentOf(cat) === l.target).reduce((t, [, v]) => t + v, 0n)
+    return { target: l.target, limit, spent, rest: limit - spent, shareBp: bp(spent, limit), state: state(limit, spent), fromReserves: covered,
+      topLevel: !targets.has(parentOf(l.target)), pace: pace(limit, spent, recurring(l.target)) }
+  })
+  const assigned = rows.filter(r => r.topLevel).reduce((t, r) => t + r.limit, 0n)
+  const unbudgeted = spentTotal - rows.filter(r => r.topLevel).reduce((t, r) => t + r.spent, 0n)
+  const coveredTotal = [...fromReserves.values()].reduce((t, v) => t + v, 0n)
+  return { month, days: G, elapsed: g, total, spent: spentTotal, rest: total === null ? null : total - spentTotal, shareBp: total === null ? null : bp(spentTotal, total),
+    state: state(total, spentTotal), pace: pace(total, spentTotal, recurring(null)), unassigned: total === null ? null : total - assigned,
+    unbudgetedSpent: unbudgeted, fromReserves: coveredTotal, rows }
+}
+
+// ---------------------------------------------------------------- Goals & reserves (M2)
+// entry: reserveLedger entry; E: essential monthly spending (emergency target = months × E), null when not available.
+export function goalProgress(entry, today, E = null) {
+  const def = entry.def, A = entry.accumulated
+  const target = def.kind === 'emergency' ? (E === null ? null : BigInt(def.months) * E) : def.target ? BigInt(def.target) : null
+  if (target === null) return { target: null, accumulated: A, missing: null, shareBp: null, status: def.kind === 'emergency' ? 'nd' : 'open' }
+  const missing = max0(target - A)
+  const cur = monthIndex(today.slice(0, 7))
+  const monthsLeft = def.date ? Math.max(1, monthIndex(def.date.slice(0, 7)) - cur) : null
+  const needed = def.date && missing > 0n ? ceilDiv(missing, BigInt(monthsLeft)) : def.date ? 0n : null
+  const first = entry.history[0]?.date ?? null
+  const back = addMonthsToDate(today, -T.rhythmMonths)
+  const rhythm = first !== null && first <= back ? floorDiv(A - accumulatedAt(entry, back), BigInt(T.rhythmMonths)) : null
+  let estimate = null
+  if (missing === 0n) estimate = today.slice(0, 7)
+  else if (rhythm !== null && rhythm > 0n) estimate = monthOfIndex(cur + Number(ceilDiv(missing, rhythm)))
+  const delay = def.date && estimate ? Math.max(0, monthIndex(estimate) - monthIndex(def.date.slice(0, 7))) : null
+  const status = missing === 0n ? 'reached' : delay > 0 ? 'late' : def.date && rhythm !== null && rhythm <= 0n ? 'stalled' : def.date && rhythm === null ? 'young' : 'ontrack'
+  return { target, accumulated: A, missing, shareBp: bp(A < target ? A : target, target), monthsLeft, needed, rhythm, estimate, delay, status }
+}
+
+// ---------------------------------------------------------------- Autonomy (M3 § 8)
+// «If from today I had no more income, for how long could I sustain my essential spending?»
+//   E  = average monthly essential spending of the last 3–12 complete confirmed months (confirmed classification only)
+//   W  = L − card debt − reserves set aside                 (free: reserves untouched)
+//   We = W + usable reserves                                (emergency: the reserves usable in an emergency)
+//   from today:   W / E   and   We / E  months
+//   after the next 30 days: (W − M30) / E, with M30 = C30 + max(0, E − C30e) — every commitment of the next 30 days plus
+//   the essential spending of that month NOT already among them (C30e: commitments in essential categories), so an
+//   essential expense is never subtracted twice.
+// N/D: fewer than 3 confirmed months, unclassified spending above 10 %, E = 0 (nothing essential recorded).
+// W ≤ 0: zero months, said as such (liquidity already committed or negative).
+export const monthsTenths = (W, E) => W <= 0n ? 0 : Number(W * 10n / E)
+export function autonomy({ L, cardDebt = 0n, reservesTotal = 0n, usableReserves = 0n, months = [], unclassified = 0n, expenses = 0n, essential = [], C30 = 0n, C30e = 0n, goalMonths = null, emergencyAccumulated = 0n }) {
+  if (L === null || L === undefined) return { status: 'nd', reason: 'liquidity' }
+  if (months.length < T.autonomyMinMonths) return { status: 'nd', reason: 'months', months: months.length, required: T.autonomyMinMonths }
+  if (expenses > 0n && unclassified * 10000n > expenses * BigInt(T.unclassifiedMaxBp)) return { status: 'nd', reason: 'classification', unclassifiedBp: bp(unclassified, expenses) }
+  const E = essential.reduce((t, v) => t + v, 0n) / BigInt(essential.length)
+  if (E === 0n) return { status: 'nd', reason: 'zero', months: months.length }
+  const W = L - cardDebt - reservesTotal, We = W + usableReserves
+  const M30 = C30 + max0(E - C30e)
+  const capital = goalMonths ? BigInt(goalMonths) * E : null
+  return { status: W < 0n && We < 0n ? 'negative' : 'ok', E, months, unclassifiedBp: bp(unclassified, expenses), W, We, M30,
+    free: monthsTenths(W, E), emergency: monthsTenths(We, E), freeAfter30: monthsTenths(W - M30, E), emergencyAfter30: monthsTenths(We - M30, E),
+    capital, distance: capital === null ? null : max0(capital - emergencyAccumulated) }
+}
+
+// ---------------------------------------------------------------- One planning snapshot (and the simulation, M4)
+// Every figure of the Piano screens from one set of inputs, so that a simulation is the SAME computation on a simulated
+// situation — never a shortcut on the results (F' = F − (x − u) is not used: a reserve destined to a due, used for
+// another purchase, loses its coverage of the due and the due stays a commitment).
+//   input: { today, horizon: 'month'|'salary'|'days', salaryDate, L, complete, items, reserves (ledger entries),
+//            monthConfirmed, budget: { value, lines, parentOf, recurring, fromReserves, paceAvailable },
+//            autonomy: { months, unclassified, expenses, essential, goalMonths } }
+export function dueKeyOf(reserve, items) {
+  const rec = reserve.def?.recurrenceId
+  if (!rec) return null
+  return items.filter(i => i.recurrenceId === rec).sort((a, b) => (a.date ?? '') < (b.date ?? '') ? -1 : 1)[0]?.key ?? null
+}
+export function planningSnapshot(input) {
+  const { today, items = [], reserves = [] } = input
+  const active = reserves.filter(r => r.state === 'active')
+  const hs = horizons(today, input.salaryDate ?? null)
+  const h = hs.find(x => x.id === input.horizon && x.end) ?? hs[0]
+  const reserveArgs = active.map(r => ({ id: r.id, accumulated: r.accumulated, dueKey: dueKeyOf(r, items) }))
+  const sts = safeToSpend({ today, end: h.end, L: input.L, complete: input.complete, items, reserves: reserveArgs, monthConfirmed: input.monthConfirmed })
+  const b = input.budget ?? null
+  const budget = b ? budgetStatus({ month: today.slice(0, 7), today, ...b }) : null
+  const reservesTotal = active.reduce((t, r) => t + r.accumulated, 0n)
+  const usable = active.filter(r => r.def.kind === 'emergency' || r.def.usable).reduce((t, r) => t + r.accumulated, 0n)
+  const emergency = active.find(r => r.def.kind === 'emergency') ?? null
+  const end30 = addDays(today, T.horizonDays - 1)
+  const at = i => (i.date === null || i.date < today) ? today : i.date
+  const in30 = items.filter(i => at(i) <= end30)
+  const a = input.autonomy ?? null
+  const auto = a ? autonomy({ L: input.L, cardDebt: items.filter(i => i.kind === 'card').reduce((t, i) => t + i.amount, 0n), reservesTotal, usableReserves: usable,
+    months: a.months, unclassified: a.unclassified, expenses: a.expenses, essential: a.essential,
+    C30: in30.filter(i => i.kind !== 'card').reduce((t, i) => t + i.amount, 0n), C30e: in30.filter(i => i.kind !== 'card' && i.essential).reduce((t, i) => t + i.amount, 0n),
+    goalMonths: emergency?.def.months ?? a.goalMonths ?? null, emergencyAccumulated: emergency?.accumulated ?? 0n }) : null
+  const E = auto?.E ?? null
+  const goals = active.map(r => ({ id: r.id, def: r.def, ...goalProgress(r, today, E) }))
+  return { today, horizon: h.id, horizons: hs, sts, budget, autonomy: auto, goals, reservesTotal, usableReserves: usable, emergencyId: emergency?.id ?? null }
+}
+// M4 «Posso permettermelo?» — a hypothetical purchase of `amount` today in `categoryId`, `fromReserve` (≤ its
+// accumulated) taken from a reserve. In memory only: the inputs are copied, nothing is written anywhere.
+export function simulate(input, { amount, categoryId = null, reserveId = null, use = null }) {
+  const x = BigInt(amount)
+  const reserve = reserveId ? input.reserves.find(r => r.id === reserveId && r.state === 'active') : null
+  const u = reserve ? (use === null ? (x < reserve.accumulated ? x : reserve.accumulated) : BigInt(use)) : 0n
+  const today = input.today
+  const after = {
+    ...input,
+    L: input.L === null || input.L === undefined ? input.L : input.L - x,
+    reserves: input.reserves.map(r => r === reserve ? { ...r, accumulated: r.accumulated - u, history: [...r.history, { date: today, delta: -u, op: 'use', ref: 'simulation' }] } : r),
+    budget: input.budget ? { ...input.budget, lines: [...input.budget.lines, { class: 'expense', month: today.slice(0, 7), categoryId: categoryId ?? '__simulated__', minor: x, id: 'simulation' }],
+      fromReserves: reserve && categoryId ? new Map([...input.budget.fromReserves, [categoryId, (input.budget.fromReserves.get(categoryId) ?? 0n) + u]]) : input.budget.fromReserves } : null
+  }
+  const before = planningSnapshot(input), now = planningSnapshot(after)
+  return { amount: x, used: u, extra: x - u, reserveId: reserve?.id ?? null, categoryId, before, after: now }
+}

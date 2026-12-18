@@ -10,9 +10,9 @@ import { chromium } from 'playwright'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const types = { '.html': 'text/html', '.woff2': 'font/woff2', '.webp': 'image/webp' }
-export async function harness(prefix) {
+export async function harness(prefix, flag = '--phase03') {
   const dir = mkdtempSync(join(tmpdir(), prefix))
-  execFileSync(process.execPath, [join(here, 'build.mjs'), dir, '--qa', '--phase03'], { stdio: 'ignore' })
+  execFileSync(process.execPath, [join(here, 'build.mjs'), dir, '--qa', flag], { stdio: 'ignore' })
   const server = createServer((req, res) => { const p = new URL(req.url, 'http://127.0.0.1/').pathname
     try { res.writeHead(200, { 'content-type': types[extname(p) || '.html'] ?? 'application/octet-stream' }); res.end(readFileSync(join(dir, p === '/' ? 'index.html' : p))) }
     catch { res.writeHead(404); res.end() } })

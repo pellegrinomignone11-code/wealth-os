@@ -40,6 +40,11 @@ const NODE_SUITES = [
     ['N-M34', 'Phase 03 · M3 Financial Radar e M4 Smart Import', 'engine/phase03/radar-import.test.js', full, () => import('../../../engine/phase03/radar-import.test.js')],
     ['N-M5', 'Phase 03 · M5 Spending Intelligence, categorie, F-2', 'engine/phase03/insights.test.js', full, () => import('../../../engine/phase03/insights.test.js')],
     ['N-FG', 'Phase 03 · gate funzionale FG-01–04 (D76–D79)', 'engine/phase03/fg.test.js', full, () => import('../../../engine/phase03/fg.test.js')]
+  ] : []),
+  // Phase 04 build only: planning contracts and formulas (independent model).
+  ...(typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? [
+    ['N-P04', 'Phase 04 · contratti di pianificazione', 'engine/phase04/commands.test.js', full, () => import('../../../engine/phase04/commands.test.js')],
+    ['N-P04F', 'Phase 04 · formule (modello indipendente)', 'engine/phase04/planning.test.js', full, () => import('../../../engine/phase04/planning.test.js')]
   ] : [])
 ]
 if (__PHASE03__) globalThis.__wealthQaPhase03Open = async name => {
@@ -100,7 +105,7 @@ async function buildRow(q) {
   q.equal('Pacchetto generato da un albero pulito', build.clean, true)
   q.equal('Worker controllante presente', Boolean(navigator.serviceWorker?.controller), true)
   q.equal('Versione del worker = pagina', await workerVersion(), qa().version)
-  const cacheName = (typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-app-p03-qa-' : 'wealth-os-app-qa-') + build.version
+  const cacheName = (typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 'wealth-os-app-p04-qa-' : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-app-p03-qa-' : 'wealth-os-app-qa-') + build.version
   q.equal('Cache della build presente', (await caches.keys()).includes(cacheName), true)
   const cache = await caches.open(cacheName)
   const scope = new URL('./', location.href)

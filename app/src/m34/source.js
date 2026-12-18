@@ -57,9 +57,14 @@ export function cardItems(view, today) {
 export const radarLiquidity = view => startingLiquidity(liquidityBreakdown(view).availablePrudential, view.cash)
 // The same due may come from two calendar reads (two windows): one item per recurrence and due date.
 export const distinctDues = items => [...new Map(items.map(i => [i.recurrenceId + '|' + i.due, i])).values()]
-export function radarSummary(plans, prudential, view, today, days = 30) {
+// Phase 04 (F-6): a Phase 04 build places the card debts on their debit dates (engine/phase04/cards.js) and passes them
+// here as `cards`; without them (Phase 03 builds) the debts stay «da verificare» at the end of the month, as before.
+let cardHook = null
+export const setCardHook = f => { cardHook = f }
+export const cardsFor = async (view, today, plans) => cardHook && view ? cardHook(view, today, plans) : null
+export function radarSummary(plans, prudential, view, today, days = 30, cards = null) {
   const items = [...calendar([...plans.recurrences, ...plans.retired], today, days, plans.decisions, { versions: plans.versions, changedOn: plans.changedOn }),
-    ...(view ? cardItems(view, today) : [])]
+    ...(view ? cards ?? cardItems(view, today) : [])]
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
   return { items, forecast: forecast(prudential, items, today, days), today, days }
 }

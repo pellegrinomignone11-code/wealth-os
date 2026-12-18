@@ -3,7 +3,7 @@
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
-import { aggregatedDues, classifyFile, conditionsOfDue, instrumentsOfDue, decide, dueItem, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
+import { cardsFor, aggregatedDues, classifyFile, conditionsOfDue, instrumentsOfDue, decide, dueItem, dismiss, distinctDues, importCommand, learn, prepareFile, preview, profileFor, radarLiquidity, radarSummary, readPlans, runImport,
   saveProfile, saveRecurrence, suggestions as findSuggestions, paymentHistory, undoImport, subscriptionView, slug, IMPORT_LIMIT } from './source.js'
 import * as V from './view.js'
 import { EDITORIAL_CSS } from '../p03/editorial.js'
@@ -106,7 +106,7 @@ async function radarState() {
   const view = await data.store.engine.accountsView()
   const prudential = radarLiquidity(view) // D78: overdrawn accounts are a deficit already present (finding 3)
   const today = data.now().date
-  const summary = radarSummary(plans, prudential, view, today, m34.days)
+  const summary = radarSummary(plans, prudential, view, today, m34.days, await cardsFor(view, today, plans))
   const subs = plans.recurrences.filter(r => r.kind === 'subscription').map(r => {
     const history = paymentHistory(plans, r.id) // D79: observed payments by payment date
     const next = occurrences(r.schedule, today, data.shiftDate(today, 400), { until: r.until, limit: 1 })[0]?.due ?? null
@@ -517,7 +517,7 @@ export async function homeRadar() {
     const plans = await readPlans()
     const view = await data.store.engine.accountsView()
     if (!plans.recurrences.length && !view.contracts.some(c => BigInt(c.due ?? '0') > 0n)) return V.radarRow(null)
-    return V.radarRow(radarSummary(plans, radarLiquidity(view), view, data.now().date, 30))
+    return V.radarRow(radarSummary(plans, radarLiquidity(view), view, data.now().date, 30, await cardsFor(view, data.now().date, plans)))
   } catch { return '' }
 }
 export { slug }
