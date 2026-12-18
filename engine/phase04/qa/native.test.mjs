@@ -66,3 +66,40 @@ test('P04-N1: concurrent allocations from two connections never exceed the capac
     assert.deepEqual(result, { outcome: 'OK+STALE_CONTEXT', resend: 'RESERVE_CAPACITY', total: '90000', restoredSame: true, stale: 'BOOK_CHANGED', unchanged: true })
   } finally { await context.close() }
 })
+
+// D99 · P04-I01 on native IndexedDB: two connections link two reserves to the same 23,10 € expense on the same context.
+// One passes; the other is refused by the context check and, resent, by the cumulative rule. Never 46,20 € of coverage.
+test('P04-N2: concurrent reserve links from two connections never cover more than the expense (D99)', async () => {
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const result = await page.evaluate(async () => {
+      const { qa } = window
+      const name = 'p04-native-d99-' + Date.now()
+      const port = await qa.openPhase03IndexedDB({ name }, qa.PHASE04)
+      const e = qa.p04(port)
+      await qa.seed(e, 'p04-d99', '100000')
+      await qa.scoped(e, { ...qa.goal('a'), value: { ...qa.goal('a').value, kind: 'reserve', target: null } })
+      await qa.scoped(e, { ...qa.goal('b'), value: { ...qa.goal('b').value, kind: 'reserve', target: null } })
+      await qa.scoped(e, { id: 'ma', action: 'plan.reserveMove', op: 'allocate', reserveId: 'a', minor: '5000' })
+      await qa.scoped(e, { id: 'mb', action: 'plan.reserveMove', op: 'allocate', reserveId: 'b', minor: '5000' })
+      await qa.send(e, qa.movement('e1', 'expense', { accountId: 'bank', categoryId: 'expense', minor: '2310', reason: 'Spesa sintetica' }))
+      const other = qa.p04(await qa.openPhase03IndexedDB({ name }, qa.PHASE04))
+      const ctx = await e.context()
+      const link = (id, reserveId) => ({ id, action: 'plan.reserveUse', op: 'link', eventId: 'e1', reserveId, minor: '2310' })
+      const race = await Promise.allSettled([qa.scoped(e, link('l1', 'a'), ctx), qa.scoped(other, link('l2', 'b'), ctx)])
+      const outcome = race.map(s => s.status === 'fulfilled' ? 'OK' : s.reason.code).sort().join('+')
+      const loser = race[0].status === 'fulfilled' ? link('l2', 'b') : link('l1', 'a')
+      let resend
+      try { await qa.scoped(other, loser) } catch (error) { resend = error.code }
+      port.close()
+      const again = await qa.openPhase03IndexedDB({ name }, qa.PHASE04)
+      const rows = await qa.records(again)
+      const linked = rows.filter(r => r.kind === 'reserve-use' && r.state === 'active').reduce((t, r) => t + BigInt(r.value.minor), 0n)
+      await qa.p04(again).verify()
+      return { outcome, resend, linked: linked.toString() }
+    })
+    assert.deepEqual(result, { outcome: 'OK+STALE_CONTEXT', resend: 'RESERVE_USE_EXCEEDS_EXPENSE', linked: '2310' })
+  } finally { await context.close() }
+})

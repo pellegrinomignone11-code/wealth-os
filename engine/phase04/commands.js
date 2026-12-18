@@ -179,7 +179,13 @@ async function reserveUse(meta, command, clock, reader) {
   const fact = (await factsOf(reader, [eventId])).get(eventId)
   requireThat(!fact.reversed, 'RESERVE_USE_REVERSED')
   const amount = positive(command.minor)
-  requireThat(amount <= fact.net, 'RESERVE_USE_EXCEEDS_EXPENSE')
+  // D99 · P04-I01: every reserve together covers at most the current net of the expense. The sum is of the linked
+  // amounts of the other active uses of this expense, read in this write transaction (a concurrent link from another
+  // connection or tab is serialized by it and refused by the context check, never added on top).
+  const all = await reader.listExtra('records')
+  const linked = all.filter(r => r.kind === 'reserve-use' && r.state === 'active' && r.value.eventId === eventId && r.value.reserveId !== id)
+    .reduce((t, r) => t + integer(r.value.minor), 0n)
+  requireThat(linked + amount <= fact.net, 'RESERVE_USE_EXCEEDS_EXPENSE')
   const A = (await ledgerOf(reader)).get(id)?.accumulated ?? 0n
   requireThat(amount <= A, 'RESERVE_INSUFFICIENT')
   const value = { eventId, reserveId: id, minor: amount.toString(), date: clock.today }

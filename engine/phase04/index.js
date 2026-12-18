@@ -6,8 +6,12 @@ import { dateReconstructions } from '../phase03/reconstruction.js'
 import { planPhase04 } from './commands.js'
 import { CAPABILITIES, DATASET_CAPABILITIES, P04_STORE_NAMES, P04_STORES, P04_VERSIONS, canonicalCapabilities, union } from './schema.js'
 
+// D99 · D83: a Phase 04 QA book written before the cumulative coverage rule (two reserves covering together more than an
+// expense) no longer replays under it: such a book is protected, never rewritten. Books with planning are replayed too.
+const guardP04 = (engine, port) => guardBook(engine, port, { verify: ['d77-association', 'p04-planning'] })
+
 export const PHASE04 = /* @__PURE__ */ Object.freeze({
   versions: P04_VERSIONS, stores: P04_STORES, storeNames: P04_STORE_NAMES, capabilities: CAPABILITIES,
   p03Capabilities: DATASET_CAPABILITIES, planner: planPhase04, canonicalCapabilities, union,
-  guard: guardBook, reconstructions: dateReconstructions, phase: 4
+  guard: guardP04, reconstructions: dateReconstructions, phase: 4
 })

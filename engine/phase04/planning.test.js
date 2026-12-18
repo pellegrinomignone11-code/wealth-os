@@ -56,8 +56,9 @@ function model({ today, end, L, items, reserves }) {
   const H = day(end)
   const pos = i => i.date === null || day(i.date) < 0 ? 0 : i.kind === 'card' && day(i.date) > H ? H : day(i.date)
   const inside = items.filter(i => pos(i) <= H)
-  let R = 0n
-  for (const r of reserves) { const it = inside.find(i => i.key === r.dueKey); R += it ? (r.accumulated > it.amount ? r.accumulated - it.amount : 0n) : r.accumulated }
+  // D99 · P04-I02: the reserves destined to one item cover it TOGETHER up to its amount; the rest stays set aside.
+  let R = reserves.reduce((t, r) => t + r.accumulated, 0n)
+  for (const it of inside) { const g = reserves.filter(r => r.dueKey === it.key).reduce((t, r) => t + r.accumulated, 0n); R -= g < it.amount ? g : it.amount }
   const F = t => L - inside.filter(i => pos(i) <= t).reduce((s, i) => s + i.amount, 0n) - R
   const ok = d => { for (let t = 0; t <= H; t++) if (F(t) - d * BigInt(t + 1) < 0n) return false; return true }
   if (!ok(0n)) return { free: F(H), daily: 0n }

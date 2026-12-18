@@ -46,7 +46,9 @@ carte, conti «restricted» e investimenti non entrano; un conto di accesso igno
 **Safe to Spend** (orizzonte H: fine mese, giorno prima del prossimo stipendio confermato, oggi + 29):
 
 ```
-R    = Σ riserve libere o destinate oltre H  +  Σ max(0, A_r − c_s) per le riserve destinate a una scadenza s ≤ H
+V_s  = min(Σ_{r→s} A_r, c_s)   copertura della scadenza s ≤ H (c_s: importo aperto, D77), ripartita fra le riserve con
+       allocate (D99, proporzionale, resti maggiori, parità per id)
+R    = Σ A_r − Σ_s V_s          (riserve libere, destinate oltre H, eccedenze delle destinate: restano accantonate)
 F(t) = L − K(t) − C(t) − R          (C: scadenze aperte fino a t; K: debito carte alla data di addebito, al più tardi H)
 S    = F(H)
 d    = max(0, min_{oggi ≤ t ≤ H} ⌊F(t) / n(t)⌋),  n(t) = giorni da oggi a t inclusi
@@ -63,12 +65,16 @@ d    = max(0, min_{oggi ≤ t ≤ H} ⌊F(t) / n(t)⌋),  n(t) = giorni da oggi 
 
 **Smart Budget.** Speso di una riga = consumo del mese della categoria e delle sottocategorie (proiezione D69/D72);
 speso complessivo = tutte le spese del mese (uguale ad Analisi e al CSV). Atteso al giorno g di G:
-E = D(t) + max(0, B − D(m)) · g / G, con D le scadenze ricorrenti della riga. Ritmo «in linea» entro ±5 % del limite.
+E = D(t) + max(0, B − D(m)) · g / G, con D le scadenze ricorrenti della riga. Ritmo «in linea» entro ±5 % del limite. Ritmo e stima di fine mese richiedono tutti i giorni del mese fino a oggi
+dichiarati (D101; non serve il mese chiuso); differenze da classificare → «Incompleto» con l'importo. Stima di fine
+mese (dal 7° giorno, solo stima): P = S + (D(m) − D(t)) + ⌊max(0, S − D(t)) · (G − g) / g⌋.
 Vicino al limite ≥ 80 %. Proposta = mediana degli ultimi 3–6 mesi completi confermati, arrotondata per eccesso a 5 €.
 Non assegnato = complessivo − Σ righe di primo livello.
 
 **Riserve e obiettivi.** A_r = allocazioni − liberazioni ± trasferimenti − Σ usi efficaci; uso efficace = 0 se la spesa è
-stornata, altrimenti min(coperto, netto attuale). Se A_r risultasse negativo (rimborso stornato dopo una liberazione)
+stornata, altrimenti la sua quota di `allocate(netto attuale, importi collegati degli usi attivi della spesa)` (D99/D100:
+insieme mai oltre il netto; proporzionale agli importi originari; torna intera se il netto risale). Collegamento:
+Σ importi collegati della spesa + nuovo importo ≤ netto attuale, nella transazione di scrittura. Se A_r risultasse negativo (rimborso stornato dopo una liberazione)
 A_r = 0 e gli usi più recenti risultano «non più coperti». Mancante M = max(0, T − A); necessario al mese = ⌈M / mesi
 fino alla data⌉ (almeno 1); ritmo = (A oggi − A tre mesi fa) / 3 se la riserva ha almeno 3 mesi; data stimata =
 oggi + ⌈M / ritmo⌉ mesi; ritardo = data stimata − data obiettivo. Fondo di emergenza: T = mesi × E; mesi coperti (anello) = ⌊10 · A / E⌋ / 10,
@@ -76,7 +82,9 @@ arrotondati per difetto, N/D se E non è disponibile.
 
 **Autonomia.** E = media della spesa essenziale (classificazione confermata) dei mesi completi confermati (3–12).
 W = L − K − Σ riserve; We = W + riserve utilizzabili in emergenza. Da oggi: W / E (libera) e We / E (emergenza, cifra
-principale). Dopo i prossimi 30 giorni: (W − M30) / E e (We − M30) / E con M30 = C30 + max(0, E − C30e). N/D con meno di 3
+principale). Dopo i prossimi 30 giorni (D102): (W − M30 + V30) / E e (We − M30 + V30n) / E con M30 = C30 + max(0, E − C30e), V30 la
+copertura degli impegni dei 30 giorni da parte delle riserve destinate (stessa regola di Safe to Spend) e V30n la sua
+parte da riserve non utilizzabili. Esempio: L 300, riserva 100 sull'impegno essenziale 100, E 100 → 2 mesi. N/D con meno di 3
 mesi, spese non classificate oltre il 10 % (10 % esatto ammesso), E = 0; W ≤ 0 → 0 mesi, detto. Capitale necessario
 = k · E; distanza = max(0, k · E − A fondo di emergenza).
 
@@ -100,6 +108,12 @@ Esempi numerici indipendenti (scritti a mano nei test): `engine/phase04/planning
 | M4 confronto prima/dopo, ricalcolo, riserve libere/impegnate/collegate/insufficienti/obiettivi, nessuna scrittura | `simulate`, D96 | `planning.test.js`, P04-UI-2 (store identici) |
 | Undici schermate, Piano nella barra, riga in Home | `app/src/p04/view.js`, R-01 | P04-UI-1/2/3, `docs/v5/screens/p04/` |
 | Direzione grafica delle tavole (cifra centrale, grafico, barra di composizione, selettore del mese, copertina, anello, prima/dopo) | `view.js` componenti `pathChart`, `stackBar`, `monthNav`, `cover`, `ring`, D98 | P04-UI-1/2/3, tavola `P04-BOARD.png` |
+| D99 · P04-I01 coperture cumulative di una spesa (23,10 € coperta due volte; 20 + 20 su 40 legittime; concorrenza, retry) | `coverage.js` `allocate`, `commands.js` `reserveUse` | `integrity.test.js`, P04-N2, P04-INT-UI-3, probe `p04/integrity-retest.mjs` |
+| D99 · P04-I02 più riserve sulla stessa scadenza (50 + 50 su 60, L 90 → deficit 10, d = 0), grafico, M4 | `dueCoverage` in `safeToSpend`, `simulate` | `integrity.test.js`, `planning.test.js` (modello indipendente aggiornato a D99), P04-INT-UI-2 |
+| D100 rimborso parziale/totale, storno del rimborso, storno e correzione della spesa, pagamenti parziali, capienza | `reserveLedger` + `allocate` | `integrity.test.js`, `commands.test.js` |
+| D101 · P04-I03 ritmo con mese in corso dichiarato, differenze «Incompleto», stima di fine mese | `budgetStatus` `projection`, `source.js` | `integrity.test.js`, P04-INT-UI-1 |
+| D102 autonomia dopo 30 giorni senza doppio conteggio | `autonomy` V30/V30n | `integrity.test.js` (caso di riferimento e modello), P04-INT-UI-2 |
+| Compatibilità: replay, backup/restore, libri QA 21c92f4 (D83) | `guardP04` in `index.js` | `integrity.test.js` (fixture `p04-double-coverage-21c92f4.json`) |
 | Collaudo integrato su iPhone | `P04-IPHONE-TEST.md` (I-01–I-20) | NOT RUN (dispositivo fisico) |
 | Home, Conti, Quick Entry preservati | nessuna modifica a quelle schermate (solo una riga nel blocco collegamenti della build QA) | `visual.test.mjs` (pixel), `conti.test.mjs` |
 
@@ -116,6 +130,9 @@ Esempi numerici indipendenti (scritti a mano nei test): `engine/phase04/planning
 - Sicurezza: PASS (543 file tracciati, 0 eccezioni).
 - Schermate reali: `docs/v5/screens/p04/`; tavola riepilogativa `docs/v5/screens/p04/P04-BOARD.png`.
 - Collaudo su iPhone: istruzioni `P04-IPHONE-TEST.md`.
+
+Targeted Financial Integrity Closure (baseline `21c92f4`): evidenze in `docs/v5/evidence/p04-integrity/` (baseline FAIL /
+candidato PASS) e `P04-INTEGRITY-CLOSURE.md`.
 
 ## 6. NOT RUN e rischi residui
 

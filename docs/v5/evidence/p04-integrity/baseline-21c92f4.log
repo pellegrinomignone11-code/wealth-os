@@ -1,0 +1,14 @@
+# checkout 21c92f4b25a43efb466349d468295f1d9b8ca6b8 · node v24.24.0
+FAIL P04-I01 23,10 € coperta due volte: seconda copertura OK, nessuna scrittura
+PASS P04-I01 due coperture legittime 20 + 20 su 40 €: OK + OK
+FAIL D100 40 € coperti 20 + 20, rimborso 30: disponibile nelle riserve 4000 + 4000 centesimi (atteso 4500 + 4500: copertura totale 10 €)
+PASS D100 storno del rimborso: disponibile 3000 + 3000 (atteso 3000 + 3000: coperture originarie ripristinate)
+FAIL P04-I02 due riserve da 50 € sulla stessa scadenza da 60 €, liquidità 90 €: deficit nessuno (atteso 1000), riserve contate 0 (atteso 4000)
+FAIL P04-I02 disponibilità giornaliera 136 (attesa 0)
+FAIL M4 simulazione dello stesso scenario (acquisto 20 € dalla riserva a): deficit prima nessuno, dopo nessuno (attesi 1000, 1000)
+FAIL P04-I03 ritmo di spesa con mese corrente dichiarato completo fino a oggi: N/D
+FAIL P04-I03 proiezione di fine mese: assente (attesa 92333, stima)
+FAIL D102 L 300, riserva 100 su impegno essenziale 100, E 100: autonomia libera dopo 30 giorni 1 mesi (attesi 2)
+FAIL P04-I01 concorrenza: due conferme sullo stesso contesto, la seconda reinviata → OK
+PASS Compatibilità backup, restore e replay con coperture multiple: verify OK, restore identico
+9 FAIL

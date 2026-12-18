@@ -88,7 +88,14 @@ export async function planningBase() {
   for (const l of base.all) if (l.class === 'expense' && usable.includes(l.month)) { expenses += l.minor; if (!(l.need && l.needConfirmed)) unclassified += l.minor }
   // Budget of the month and its inputs.
   const budgets = new Map(records.filter(r => r.kind === 'budget' && r.state === 'active').map(r => [r.key, r]))
-  const monthConfirmed = base.coverage.range(cur + '-01', today).status === 'confirmed'
+  // D101 · P04-I03: three facts kept apart — every day of the month up to today declared (completeness), the month
+  // closed (ended), reconciliation differences still to classify (incomplete, with their amount, D25). The pace and the
+  // estimate need the days declared; differences make them «Incompleto» with the amount, never N/D. The old reading
+  // asked for «confirmed», which a month in progress can never be, so the pace was always N/D.
+  const monthRange = base.coverage.range(cur + '-01', today)
+  const daysDeclared = monthRange.confirmedDays === monthRange.days
+  const monthConfirmed = monthRange.complete
+  const paceReason = daysDeclared ? null : 'coverage'
   const fromReservesOf = month => {
     const out = new Map()
     for (const r of reserves) for (const u of r.uses) {
@@ -109,9 +116,9 @@ export async function planningBase() {
     return { toDate: list.filter(i => i.due <= today).reduce((t, i) => t + amt(i), 0n), month: list.reduce((t, i) => t + amt(i), 0n) }
   }
   const input = horizon => ({ today, horizon, salaryDate: salary?.date ?? null, L: liquidity.minor, complete: liquidity.complete, items: [...dues, ...cards], reserves,
-    monthConfirmed, budget: { value: budgets.get(cur)?.value ?? null, lines: base.all, parentOf: base.parentOf, recurring: recurringOf(cur), fromReserves: fromReservesOf(cur), paceAvailable: monthConfirmed },
+    monthConfirmed, budget: { value: budgets.get(cur)?.value ?? null, lines: base.all, parentOf: base.parentOf, recurring: recurringOf(cur), fromReserves: fromReservesOf(cur), paceAvailable: daysDeclared, paceReason, incomplete: monthRange.gap },
     autonomy: { months: usable, unclassified, expenses, essential } })
-  cache = { key, scope: base.scope, base, view, today, liquidity, ledger, reserves, records, dues, cards, salary, months: usable, budgets, input, fromReservesOf, recurringOf, monthConfirmed,
+  cache = { key, scope: base.scope, base, view, today, liquidity, ledger, reserves, records, dues, cards, salary, months: usable, budgets, input, fromReservesOf, recurringOf, monthConfirmed, monthRange, paceReason,
     cycles: cyclesOf(records), essentialOf }
   return cache
 }

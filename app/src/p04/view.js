@@ -18,6 +18,7 @@ const REASONS = { account: 'un conto con accessibilità non indicata non è cont
   estimate: 'alcuni importi sono stimati', 'card-date': 'una carta non ha la data di addebito: contata oggi' }
 const BUDGET_STATE = { ok: 'In linea', near: 'Vicino al limite', over: 'Superato' }
 const PACE = { inline: 'In linea', ahead: 'In anticipo', margin: 'In margine' }
+const PACE_ND = { coverage: 'giorni del mese non ancora dichiarati completi' }
 const GOAL_STATE = { reached: 'Raggiunto', late: 'In ritardo', ontrack: 'In linea', stalled: 'Fermo', young: 'Ritmo non ancora calcolabile', open: 'Senza traguardo', nd: 'N/D' }
 const KIND_LABEL = { emergency: 'Fondo di emergenza', reserve: 'Riserva', goal: 'Obiettivo' }
 
@@ -132,7 +133,7 @@ export function freeView(st) {
       ${E.kv('Carte da addebitare', money(-s.cards), 'accounts')}
       ${E.kv('Impegni', money(-s.commitments), 'calendar')}
       ${E.kv('Riserve da preservare', money(-s.reserved), 'shield')}</div>
-    ${s.coveredByItems > 0n ? E.note(`${plain(s.coveredByItems)} di riserve coprono già ${s.reserves.filter(r => r.dueInHorizon && r.counted < r.accumulated).map(r => st.reserveDueLabel(r.id)).filter(Boolean).join(', ') || 'scadenze tra gli impegni'}: non si contano due volte.`) : ''}
+    ${s.coveredByItems > 0n ? E.note(`${plain(s.coveredByItems)} di riserve coprono già ${[...new Set(s.reserves.filter(r => r.dueInHorizon && r.counted < r.accumulated).map(r => st.reserveDueLabel(r.id)).filter(Boolean))].join(', ') || 'scadenze tra gli impegni'}: non si contano due volte; l’eccedenza resta accantonata.`) : ''}
     ${s.deficit ? deficitNote(s) : verdict(true, 'Nessun deficit previsto')}
     ${reliabilityNote(s)}
     ${E.note('Liquidità netta: saldi dei conti accessibili meno movimenti in sospeso e scoperti; fidi, credito delle carte e investimenti non contano. La stima giornaliera è la cifra più alta che si può spendere ogni giorno senza scendere sotto zero' + (s.tightest ? `; il giorno più stretto è il ${shortDate(s.tightest)}` : '') + '. Il budget non si sottrae e le entrate attese non sono contate.')}
@@ -157,7 +158,13 @@ export function budgetView(st) {
     ${month >= cur ? `${E.note(st.suggestTotal?.available ? `Proposta: ${plain(st.suggestTotal.minor)}, mediana delle spese di ${st.suggestTotal.values.map(v => monthName(v.month)).join(', ')} (mesi confermati).` : `Nessuna proposta: servono ${st.suggestTotal?.required ?? 3} mesi completi confermati.`, 'sparkle')}
       ${E.primary('p04-budget-edit', 'Imposta il budget', { glyphName: 'bar' })}${st.previous ? E.secondary('p04-budget-copy', `Usa il piano di ${monthName(st.previous.key)}`) : ''}` : ''}` })
   const total = b.total
-  const pace = b.pace ? `${E.status(PACE[b.pace.state])} al giorno ${b.elapsed} di ${b.days}` : month === cur && !st.paceAvailable ? 'Ritmo N/D: mese non confermato' : ''
+  // D101: N/D only for a stated reason (days not declared), never because the month is running; differences → «Incompleto».
+  const gap = b.incomplete > 0n ? ` · ${E.status('Incompleto')} ${plain(b.incomplete)} di differenze da classificare` : ''
+  const pace = b.pace ? `${E.status(PACE[b.pace.state])} al giorno ${b.elapsed} di ${b.days}${gap}` : month === cur && b.paceReason ? `Ritmo N/D: ${PACE_ND[b.paceReason]}` : ''
+  const pj = b.projection
+  const projection = month !== cur ? '' : pj?.available
+    ? E.note(`Stima di fine mese: ${plain(pj.minor)}${pj.versus === null ? '' : pj.versus > 0n ? `, ${plain(pj.versus)} oltre il budget` : `, ${plain(-pj.versus)} entro il budget`}. Speso ${plain(pj.spent)}${pj.coming > 0n ? ` + scadenze ancora da pagare ${plain(pj.coming)}` : ''} + spese variabili allo stesso ritmo dei ${pj.elapsed} giorni trascorsi (${plain(pj.extension)}). È una stima, non un dato del libro${b.incomplete > 0n ? `; incompleta: ${plain(b.incomplete)} di differenze ancora da classificare non sono incluse` : ''}.`, 'calendar')
+    : pj?.reason === 'days' ? `<p class="caption">Stima di fine mese dal ${pj.required}° giorno del mese.</p>` : ''
   const rowsHtml = b.rows.filter(r => r.topLevel).flatMap(r => [r, ...b.rows.filter(c => !c.topLevel && st.parentOf(c.target) === r.target)]).map(r => `
     <button class="ed-row pl-cat ${r.topLevel ? '' : 'sub'}" data-action="p04-line" data-id="${escape(r.target)}" aria-label="${escape(st.label(r.target))}: ${escape(plain(r.spent))} spesi su ${escape(plain(r.limit))}">${E.icon(st.iconOf(r.target), 24)}
       <span class="pl-cat-main"><span class="pl-cat-name">${escape(st.label(r.target))}${r.state !== 'ok' ? ' ' + E.status(BUDGET_STATE[r.state]) : ''}</span>${bar(r.shareBp, r.state === 'ok' ? '' : 'warn')}</span>
@@ -167,6 +174,7 @@ export function budgetView(st) {
       : centre({ value: money(b.rest < 0n ? -b.rest : b.rest), context: b.rest < 0n ? 'Oltre il budget' : month < cur ? 'Non speso' : 'Ancora da spendere' })}
     ${total !== null ? `${bar(b.shareBp, b.state === 'ok' ? 'big' : 'big warn')}<p class="pl-under"><span>${plain(b.spent)} spesi su ${plain(total)}</span><span>${pct(b.shareBp).replace(' ', '')}</span></p>` : ''}
     ${pace ? `<p class="caption pl-pace">${pace}</p>` : ''}
+    ${projection}
     ${b.fromReserves > 0n ? E.note(`${plain(b.fromReserves)} delle spese del mese sono coperti da riserve: contano per intero nel budget (D-03) e non riducono la disponibilità libera.`, 'coins') : ''}
     ${E.section('Categorie', b.rows.length ? `<div class="ed-rows">${rowsHtml}</div>` : E.empty('Solo il limite complessivo', 'bar'),
       { aside: total !== null && b.unassigned !== 0n ? `<span class="caption">Non assegnato ${plain(b.unassigned)}</span>` : '' })}
@@ -288,9 +296,11 @@ export function useView(st, p) {
   return E.page({ cls: 'planning', title: 'Pagata con una riserva', back: 'p04-back', notice: st.notice ?? '', body: `
     ${E.hero({ label: p.label, value: money(p.net), context: `${shortDate(p.date)} · importo netto della spesa` })}
     <p class="label ed-gap">Riserva</p>${E.chips('p04-use-reserve', st.snap.goals.map(g => [g.id, `${g.def.label} · ${plain(g.accumulated)}`]), id => id === p.reserveId)}
+    ${(() => { const left = p.net - p.linked.reduce((t, u) => t + u.minor, 0n)
+      return p.linked.length ? `<p class="caption">D99: le riserve insieme coprono al massimo il netto della spesa · ancora da coprire ${plain(left > 0n ? left : 0n)}</p>` : '' })()}
     ${E.field('Importo coperto €', 'p04-use-amount', p.text, 'inputmode="decimal"')}
     ${E.note('La spesa conta per intero nel budget e nelle analisi (D-03); la parte coperta riduce la riserva, non la disponibilità libera.', 'coins')}
-    ${p.linked.length ? E.section('Già collegata', E.rows(p.linked.map(u => E.row({ icon: 'coins', label: u.label, detail: 'Tocca per scollegare', trailing: money(u.effective), action: 'p04-unlink', id: u.reserveId })))) : ''}
+    ${p.linked.length ? E.section('Già collegata', E.rows(p.linked.map(u => E.row({ icon: 'coins', label: u.label, detail: u.effective < u.minor ? `Collegati ${plain(u.minor)}, coperti ora ${plain(u.effective)}${u.status === 'short' ? ' (riserva insufficiente)' : ' (netto ridotto)'} · tocca per scollegare` : 'Tocca per scollegare', trailing: money(u.effective), action: 'p04-unlink', id: u.reserveId })))) : ''}
     ${E.formError(p.error)}${E.primary('p04-use-save', 'Collega', { disabled: p.busy || !p.reserveId || !p.minor })}` })
 }
 
@@ -309,6 +319,7 @@ export function autonomyView(st) {
     ${a.status === 'negative' ? E.note('La liquidità, tolti debiti delle carte e riserve, è già negativa: nessun mese coperto.', 'alert') : ''}
     <div class="ed-rows pl-comp">
       ${E.kv('Dopo gli impegni dei prossimi 30 giorni', `${months(a.emergencyAfter30)} mesi · libera ${months(a.freeAfter30)}`, 'calendar')}
+      ${a.V30 > 0n ? E.kv('Impegni già coperti da riserve', money(a.V30), 'coins') : ''}
       ${E.kv('Spesa essenziale media', money(a.E), 'shield')}
       ${E.kv('Obiettivo di autonomia', goal ? `${goal.def.months} mesi` : 'non impostato', 'check')}
       ${E.kv('Capitale necessario', m(a.capital), 'coins')}

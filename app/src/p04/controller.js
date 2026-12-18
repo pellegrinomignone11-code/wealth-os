@@ -178,7 +178,7 @@ const MESSAGES = {
   RESERVE_LIQUIDITY_UNKNOWN: 'Non accantonato: la liquidità ammissibile non è nota (accessibilità dei conti da indicare).',
   RESERVE_INSUFFICIENT: 'Importo superiore a quanto c’è nella riserva.', RESERVE_NOT_EMPTY: 'Prima libera o trasferisci quanto accumulato.',
   RESERVE_EMERGENCY_EXISTS: 'Esiste già un fondo di emergenza.', RESERVE_USE_EXISTS: 'Questa spesa è già collegata a questa riserva.',
-  RESERVE_USE_EXCEEDS_EXPENSE: 'L’importo supera il netto della spesa.', RESERVE_USE_REVERSED: 'La spesa è annullata.',
+  RESERVE_USE_EXCEEDS_EXPENSE: 'L’importo, sommato alle riserve già collegate, supera il netto della spesa.', RESERVE_USE_REVERSED: 'La spesa è annullata.',
   BUDGET_PERIOD_CLOSED: 'Il periodo è chiuso: il suo piano resta com’era.', PLAN_VERSION_CONFLICT: 'Il piano è cambiato nel frattempo: riapri e riprova. Nulla è stato salvato.',
   BUDGET_INVALID: 'Controlla gli importi del budget.', RESERVE_INVALID: 'Controlla i dati della riserva.', CARD_CYCLE_INVALID: 'I giorni vanno da 1 a 28.',
   BOOK_PROTECTED: 'Questo libro è protetto: si consulta in sola lettura.'

@@ -2,6 +2,7 @@
 // verified against an independent model (planning.test.js). No function here reads or writes the book.
 import { addDays, addMonths, addMonthsToDate, daysInMonth, daysIncl, monthEndDate, monthIndex, monthOfIndex } from './dates.js'
 import { accumulatedAt } from './reserves.js'
+import { dueCoverage } from './coverage.js'
 
 export const P04_THRESHOLDS = /* @__PURE__ */ Object.freeze({   // R-02 (D75 register): central, never repeated in the screens
   budgetNearBp: 8000,        // a budget line is «near the limit» from 80 % spent
@@ -13,7 +14,8 @@ export const P04_THRESHOLDS = /* @__PURE__ */ Object.freeze({   // R-02 (D75 reg
   autonomyMinMonths: 3,      // autonomy: at least 3 complete confirmed months
   autonomyMaxMonths: 12,
   rhythmMonths: 3,           // effective rhythm of a reserve: the last 3 months, if it is that old
-  horizonDays: 30            // «next 30 days»: today + 29
+  horizonDays: 30,           // «next 30 days»: today + 29
+  projectionMinDays: 7       // D101: end-of-month estimate only from the 7th day of a month complete up to today
 })
 const T = P04_THRESHOLDS
 const max0 = v => v > 0n ? v : 0n
@@ -35,8 +37,9 @@ export function horizons(today, salaryDate = null) {
 //   open (or the open rest of partial ones, D77), recurrences paid by card on their date, card debits (cards.js). A date
 //   before today or unknown counts today (prudent). Card debts (K) always count, at the latest at the end of the horizon:
 //   F(t) = L − K(t) − C(t) − R. Future incomes are never items: no money is counted before it exists.
-// reserves: [{ id, accumulated, dueKey|null }] active reserves; a reserve destined to an item within the horizon counts
-//   only for what exceeds that item (the item is already subtracted): never subtracted twice.
+// reserves: [{ id, accumulated, dueKey|null }] active reserves; the reserves destined to an item within the horizon cover
+//   it together up to its amount (D99 · P04-I02, coverage.js dueCoverage): only what exceeds the item stays set aside
+//   (the item is already subtracted), so a coverage is never subtracted twice and never counted twice as free.
 // The budget is a plan, not a debt: it is never subtracted.
 export function safeToSpend({ today, end, L, complete = true, items = [], reserves = [], monthConfirmed = true }) {
   if (L === null || L === undefined) return { status: 'unknown', reliability: 'unknown', end, today }
@@ -46,12 +49,14 @@ export function safeToSpend({ today, end, L, complete = true, items = [], reserv
   const at = i => (i.date === null || i.date < today) ? today : i.kind === 'card' && i.date > H ? H : i.date
   const within = items.filter(i => at(i) <= H)
   const byKey = new Map(within.map(i => [i.key, i]))
+  const cover = dueCoverage(reserves, within)
   let reserved = 0n, reservedGross = 0n, coveredByItems = 0n
   const reserveRows = reserves.map(r => {
     const a = r.accumulated, item = r.dueKey ? byKey.get(r.dueKey) : null
-    const counted = item ? max0(a - item.amount) : a
-    reserved += counted; reservedGross += a; coveredByItems += a - counted
-    return { id: r.id, accumulated: a, counted, dueKey: r.dueKey ?? null, dueInHorizon: Boolean(item) }
+    const covering = cover.byReserve.get(r.id) ?? 0n
+    const counted = a - covering
+    reserved += counted; reservedGross += a; coveredByItems += covering
+    return { id: r.id, accumulated: a, counted, covering, dueKey: r.dueKey ?? null, dueInHorizon: Boolean(item) }
   })
   const n = daysIncl(today, H)
   // F(t) = L − C(t) − R, for every day t of the horizon; d = the largest daily amount with F(t) − d·n(t) ≥ 0 for all t.
@@ -105,8 +110,15 @@ export function budgetSuggestion(lines, confirmedMonths, target = null, parentOf
   return { available: true, minor: roundUp(med, T.suggestionStepMinor), median: med, values }
 }
 // recurring: (categoryId|null) → { toDate, month } dues of the month falling in that line, already due by today / in total.
+// D101 · P04-I03: the pace needs every day of the month up to today DECLARED (D76), not the month closed: a month in
+// progress fully declared has a pace. paceAvailable false → pace null and `paceReason` says why ('coverage': days not
+// declared · 'month': not the current month). Reconciliation differences still to classify do not hide the pace: they
+// are returned as `incomplete` (their amount), and pace and projection are read as «Incompleto» (D25).
+// projection (total only, an estimate, never a figure of the book): spent + dues still to come this month + the
+// variable spending so far (spent − dues already due) extended over the days left at the same daily rate:
+//   P = S + (D_month − D_toDate) + floor(max0(S − D_toDate) · (G − g) / g)      from day projectionMinDays on.
 export function budgetStatus({ month, today, value, lines, parentOf = () => undefined, recurring = () => ({ toDate: 0n, month: 0n }),
-  fromReserves = new Map(), paceAvailable = true }) {
+  fromReserves = new Map(), paceAvailable = true, paceReason = null, incomplete = 0n }) {
   const G = daysInMonth(month)
   const cur = today.slice(0, 7)
   const g = month < cur ? G : month > cur ? 0 : Number(today.slice(8, 10))
@@ -131,9 +143,23 @@ export function budgetStatus({ month, today, value, lines, parentOf = () => unde
   const assigned = rows.filter(r => r.topLevel).reduce((t, r) => t + r.limit, 0n)
   const unbudgeted = spentTotal - rows.filter(r => r.topLevel).reduce((t, r) => t + r.spent, 0n)
   const coveredTotal = [...fromReserves.values()].reduce((t, v) => t + v, 0n)
-  return { month, days: G, elapsed: g, total, spent: spentTotal, rest: total === null ? null : total - spentTotal, shareBp: total === null ? null : bp(spentTotal, total),
+  const projection = projectionOf({ month, cur, g, G, total, spent: spentTotal, dues: recurring(null), paceAvailable, paceReason })
+  return { month, days: G, elapsed: g, total, spent: spentTotal, projection, incomplete: month === cur ? BigInt(incomplete) : 0n,
+    paceReason: month !== cur ? 'month' : paceAvailable ? null : (paceReason ?? 'coverage'), rest: total === null ? null : total - spentTotal, shareBp: total === null ? null : bp(spentTotal, total),
     state: state(total, spentTotal), pace: pace(total, spentTotal, recurring(null)), unassigned: total === null ? null : total - assigned,
     unbudgetedSpent: unbudgeted, fromReserves: coveredTotal, rows }
+}
+
+function projectionOf({ month, cur, g, G, total, spent, dues, paceAvailable, paceReason }) {
+  if (month !== cur) return { available: false, reason: 'month' }
+  if (!paceAvailable) return { available: false, reason: paceReason ?? 'coverage' }
+  if (g < T.projectionMinDays) return { available: false, reason: 'days', elapsed: g, required: T.projectionMinDays }
+  const variable = max0(spent - dues.toDate)
+  const coming = max0(dues.month - dues.toDate)
+  const extension = variable * BigInt(G - g) / BigInt(g)
+  const minor = spent + coming + extension
+  return { available: true, quality: 'estimate', minor, spent, coming, variable, extension, elapsed: g, days: G,
+    versus: total === null ? null : minor - total, state: total === null ? null : minor > total ? 'over' : 'within' }
 }
 
 // ---------------------------------------------------------------- Goals & reserves (M2)
@@ -165,13 +191,16 @@ export function goalProgress(entry, today, E = null) {
 //   W  = L − card debt − reserves set aside                 (free: reserves untouched)
 //   We = W + usable reserves                                (emergency: the reserves usable in an emergency)
 //   from today:   W / E   and   We / E  months
-//   after the next 30 days: (W − M30) / E, with M30 = C30 + max(0, E − C30e) — every commitment of the next 30 days plus
-//   the essential spending of that month NOT already among them (C30e: commitments in essential categories), so an
-//   essential expense is never subtracted twice.
+//   after the next 30 days: (W − M30 + V30) / E, with M30 = C30 + max(0, E − C30e) — every commitment of the next 30
+//   days plus the essential spending of that month NOT already among them (C30e: commitments in essential categories),
+//   so an essential expense is never subtracted twice; V30 (D102): the part of those commitments covered by reserves
+//   destined to them (coverage.js dueCoverage) — already outside W as a reserve, it is not subtracted a second time.
+//   Emergency: (We − M30 + V30n) / E, V30n the coverage by reserves NOT usable (the usable ones are already back in We).
+//   D102 reference: L 300, reserve 100 destined to an essential commitment of 100, E 100 → free 2 months after 30 days.
 // N/D: fewer than 3 confirmed months, unclassified spending above 10 %, E = 0 (nothing essential recorded).
 // W ≤ 0: zero months, said as such (liquidity already committed or negative).
 export const monthsTenths = (W, E) => W <= 0n ? 0 : Number(W * 10n / E)
-export function autonomy({ L, cardDebt = 0n, reservesTotal = 0n, usableReserves = 0n, months = [], unclassified = 0n, expenses = 0n, essential = [], C30 = 0n, C30e = 0n, goalMonths = null, emergencyAccumulated = 0n }) {
+export function autonomy({ L, cardDebt = 0n, reservesTotal = 0n, usableReserves = 0n, months = [], unclassified = 0n, expenses = 0n, essential = [], C30 = 0n, C30e = 0n, V30 = 0n, V30n = 0n, goalMonths = null, emergencyAccumulated = 0n }) {
   if (L === null || L === undefined) return { status: 'nd', reason: 'liquidity' }
   if (months.length < T.autonomyMinMonths) return { status: 'nd', reason: 'months', months: months.length, required: T.autonomyMinMonths }
   if (expenses > 0n && unclassified * 10000n > expenses * BigInt(T.unclassifiedMaxBp)) return { status: 'nd', reason: 'classification', unclassifiedBp: bp(unclassified, expenses) }
@@ -180,8 +209,8 @@ export function autonomy({ L, cardDebt = 0n, reservesTotal = 0n, usableReserves 
   const W = L - cardDebt - reservesTotal, We = W + usableReserves
   const M30 = C30 + max0(E - C30e)
   const capital = goalMonths ? BigInt(goalMonths) * E : null
-  return { status: W < 0n && We < 0n ? 'negative' : 'ok', E, months, unclassifiedBp: bp(unclassified, expenses), W, We, M30,
-    free: monthsTenths(W, E), emergency: monthsTenths(We, E), freeAfter30: monthsTenths(W - M30, E), emergencyAfter30: monthsTenths(We - M30, E),
+  return { status: W < 0n && We < 0n ? 'negative' : 'ok', E, months, unclassifiedBp: bp(unclassified, expenses), W, We, M30, V30, V30n,
+    free: monthsTenths(W, E), emergency: monthsTenths(We, E), freeAfter30: monthsTenths(W - M30 + V30, E), emergencyAfter30: monthsTenths(We - M30 + V30n, E),
     capital, distance: capital === null ? null : max0(capital - emergencyAccumulated) }
 }
 
@@ -212,10 +241,15 @@ export function planningSnapshot(input) {
   const end30 = addDays(today, T.horizonDays - 1)
   const at = i => (i.date === null || i.date < today) ? today : i.date
   const in30 = items.filter(i => at(i) <= end30)
+  // D102: the commitments of the next 30 days covered by reserves destined to them (the same rule as Safe to Spend).
+  const cov30 = dueCoverage(reserveArgs, in30.filter(i => i.kind !== 'card'))
+  const usableIds = new Set(active.filter(r => r.def.kind === 'emergency' || r.def.usable).map(r => r.id))
+  const V30n = [...cov30.byReserve].filter(([id]) => !usableIds.has(id)).reduce((t, [, v]) => t + v, 0n)
   const a = input.autonomy ?? null
   const auto = a ? autonomy({ L: input.L, cardDebt: items.filter(i => i.kind === 'card').reduce((t, i) => t + i.amount, 0n), reservesTotal, usableReserves: usable,
     months: a.months, unclassified: a.unclassified, expenses: a.expenses, essential: a.essential,
     C30: in30.filter(i => i.kind !== 'card').reduce((t, i) => t + i.amount, 0n), C30e: in30.filter(i => i.kind !== 'card' && i.essential).reduce((t, i) => t + i.amount, 0n),
+    V30: cov30.total, V30n,
     goalMonths: emergency?.def.months ?? a.goalMonths ?? null, emergencyAccumulated: emergency?.accumulated ?? 0n }) : null
   const E = auto?.E ?? null
   const goals = active.map(r => ({ id: r.id, def: r.def, ...goalProgress(r, today, E) }))
