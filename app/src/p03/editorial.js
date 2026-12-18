@@ -58,7 +58,8 @@ export const section = (title, body, { count = null, aside = '' } = {}) => `<sec
   ${count !== null && count !== undefined ? `<span class="ed-count">${count}</span>` : aside}</div>${body}</section>`
 const STATUS_CLS = { Registrato: 'ok', Associato: 'ok', Pagato: 'ok', Attivo: 'ok', Previsto: 'plain', Oggi: 'gold', 'Da verificare': 'gold', 'Scaduto, da confermare': 'warn',
   Saltato: 'off', 'Pagato in parte': 'gold', Sospeso: 'off', Terminato: 'off', Stimato: 'plain', Annullata: 'off', Attiva: 'ok', Archiviata: 'off', Suggerita: 'plain', Nuovo: 'plain',
-  'Duplicato certo': 'off', 'Possibile duplicato': 'gold', 'Già registrato': 'ok', 'Ricorrenza prevista': 'ok', Giroconto: 'plain', Errore: 'warn' }
+  'Duplicato certo': 'off', 'In linea': 'ok', 'Vicino al limite': 'gold', Superato: 'warn', 'In ritardo': 'warn', Raggiunto: 'ok', Confermata: 'ok', Stimata: 'plain',
+  'In anticipo': 'gold', 'In margine': 'ok', Sostenibile: 'ok', 'Deficit previsto': 'warn', 'Da ricollegare': 'gold', 'Ridotta da rimborso': 'plain', 'Non più coperta': 'warn', Fermo: 'warn', 'Possibile duplicato': 'gold', 'Già registrato': 'ok', 'Ricorrenza prevista': 'ok', Giroconto: 'plain', Errore: 'warn' }
 export const status = text => `<span class="ed-status ${STATUS_CLS[text] ?? 'plain'}">${escape(text)}</span>`
 // Row: icon · two-level text (with optional status label) · trailing figure · chevron when it opens something.
 export const row = ({ icon: name = null, label, detail = '', statusText = '', trailing = '', action = '', id = '', aria = '', selected = null }) =>

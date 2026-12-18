@@ -97,7 +97,7 @@ export function resultsView(h, st) {
 }
 
 // Detail: figures as rows (label · value), linked movements, the change history, then the actions.
-export function detailView(m, h) {
+export function detailView(m, h, planning = '') {
   const n = h.names
   const linked = [
     ...(m.originalId && h.byId.get(m.originalId) ? [h.byId.get(m.originalId)] : []),
@@ -127,6 +127,7 @@ export function detailView(m, h) {
     <div class="history-lines">${lines.map(([k, v]) => `<p class="line"><span class="label">${escape(k)}</span><span>${escape(v)}</span></p>`).join('')}
       ${m.spent > 0n ? `<p class="line"><span class="label">Rimborsato</span>${money(m.refunded)}</p><p class="line"><span class="label">Residuo rimborsabile</span>${money(m.refundable)}</p>` : ''}</div>
     ${linked.length ? `<h2 class="history-section">Movimenti collegati</h2><div class="rows">${linked.map(x => listRow({ icon: iconOf(x), label: title(x), detail: `${KIND_LABEL[x.kind]} · ${dayLabel(x.date, h.today)}`, trailing: amountOf(x), action: 'history-open', id: x.id })).join('')}</div>` : ''}
+    ${planning}
     <h2 class="history-section">Storico</h2>
     <div class="history-lines">${history.map(([k, v]) => `<p class="line"><span>${escape(k)}</span><span class="caption">${escape(v)}</span></p>`).join('')}</div>
     <p class="caption">Ogni modifica resta nello storico del libro: nulla viene cancellato. Il riferimento tecnico è nell’esportazione CSV.</p>

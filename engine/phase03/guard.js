@@ -15,7 +15,8 @@ import { classifyReplay, protectionKind, protectionReason } from './reconstructi
 const TRANSIENT = new Set(['STALE_CONTEXT', 'PURGE_PENDING', 'BOOK_NOT_AVAILABLE', 'QUOTA_EXCEEDED'])
 
 // → { state: 'none' } (no active book), { state: 'compatible', verified }, { state: 'protected', reason, since }.
-export async function guardBook(engine, port) {
+// verify: the capabilities whose books are replayed (Phase 03: d77-association; Phase 04 adds p04-planning, D99).
+export async function guardBook(engine, port, { verify = ['d77-association'] } = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const context = await engine.context()
     if (!context.activeBookId) return { state: 'none' }
@@ -28,7 +29,7 @@ export async function guardBook(engine, port) {
       try { await lift() } catch (error) { if (error.code === 'STALE_CONTEXT') continue; throw error }
       return { state: 'protected', reason: protection.value.reason, kind: protectionKind(protection.value.reason), since: protection.value.since, bookId }
     }
-    if (!(book?.capabilities ?? []).includes('d77-association')) {
+    if (!(book?.capabilities ?? []).some(c => verify.includes(c))) {
       try { await lift() } catch (error) { if (error.code === 'STALE_CONTEXT') continue; throw error }
       return { state: 'compatible', verified: false, bookId }
     }

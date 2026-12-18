@@ -1,0 +1,13 @@
+✔ P04-N1: concurrent allocations from two connections never exceed the capacity; durable, replayable, restorable (353.434211ms)
+✖ P04-N2: concurrent reserve links from two connections never cover more than the expense (D99) (237.151652ms)
+ℹ pass 1
+ℹ fail 1
+✖ failing tests:
+✖ P04-N2: concurrent reserve links from two connections never cover more than the expense (D99) (237.151652ms)
+  +   linked: '4620',
+  -   linked: '2310',
+      outcome: 'OK+STALE_CONTEXT',
+  +   resend: undefined
+  -   resend: 'RESERVE_USE_EXCEEDS_EXPENSE'
+    actual: { outcome: 'OK+STALE_CONTEXT', resend: undefined, linked: '4620' },
+    expected: { outcome: 'OK+STALE_CONTEXT', resend: 'RESERVE_USE_EXCEEDS_EXPENSE', linked: '2310' },

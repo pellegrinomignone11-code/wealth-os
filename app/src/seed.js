@@ -38,10 +38,10 @@ const romeInstant = (date, hour, minute) => {
   const local = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', hourCycle: 'h23' }).format(new Date(guess)))
   return new Date(guess - (((local - hour) % 24 + 24) % 24) * 3600000).toISOString()
 }
-export async function seedBook(ctx, today, progress = () => {}, recordedAt = () => {}) {
+export async function seedBook(ctx, today, progress = () => {}, recordedAt = () => {}, { days = 75 } = {}) {
   const { engine } = ctx
   const rnd = random(20261212)
-  const start = addDays(new Date(today + 'T00:00:00Z'), -75)
+  const start = addDays(new Date(today + 'T00:00:00Z'), -days) // Phase 04 QA: a longer history (confirmed months)
   const opening = iso(start)
   const index = []
   let n = 0
@@ -119,5 +119,5 @@ export async function seedBook(ctx, today, progress = () => {}, recordedAt = () 
   const shown = await explainDifference(ctx, { ...base, minor: String(BigInt(atDate) - 1240n) })
   await resolveDifference(ctx, { key: 'demo-reconciliation', preview: shown, choice: 'unexplained' })
   progress(n)
-  return { index, holds: { 'hold-hotel': { label: 'Hotel Bellavista', createdOn: today }, 'hold-fuel': { label: 'Q8', createdOn: today } } }
+  return { index, start: opening, holds: { 'hold-hotel': { label: 'Hotel Bellavista', createdOn: today }, 'hold-fuel': { label: 'Q8', createdOn: today } } }
 }
