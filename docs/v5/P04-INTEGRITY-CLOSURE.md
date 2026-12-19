@@ -122,10 +122,11 @@ senza ridurre la base variabile»). Il valore 1.595,54 € del mandato presuppon
 | Pagamento tardivo a dicembre di una scadenza di novembre | +100 | +100,00 | +172,22 |
 | Rata di prestito insoluta (quota capitale) | 0 | 0 | −72,22 |
 | Giroconto | 0 | 0 | 0 |
+| Regolamento della carta di credito (dopo una spesa con carta) | 0 | 0 | 0 |
 | Spesa variabile 100 € senza scadenza | +100 | +172,22 | +172,22 |
 
-Baseline 9 FAIL / 3 PASS (`evidence/p04-integrity/d101-baseline-a058928.log`); candidato 12 PASS (`d101-candidate.log`,
-con `p04.test.mjs` e `p04.integrity.test.mjs`: 19 PASS). Regressioni pertinenti: motore Phase 04 e probe 44 PASS,
+Baseline 9 FAIL / 4 PASS (`evidence/p04-integrity/d101-baseline-a058928.log`); candidato 13 PASS (`d101-candidate.log`,
+con `p04.test.mjs` e `p04.integrity.test.mjs`: 20 PASS). Regressioni pertinenti: motore Phase 04 e probe 44 PASS,
 bundle e IndexedDB nativo Phase 04 3 PASS, sicurezza PASS (`d101-regressions.log`). Test unitari delle due componenti in
 `engine/phase04/integrity.test.js`.
 

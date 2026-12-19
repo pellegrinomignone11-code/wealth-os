@@ -117,3 +117,16 @@ test('D101-11 · a variable expense of 100 € (no due) is extended: + 100 € +
   assert.equal(r.spent, 10000n)
   assert.ok(r.delta === 17222n || r.delta === 17223n, String(r.delta))
 })
+// The spending on the card is the expense; settling the card from the bank only moves money: it adds nothing to the
+// spent nor to the estimate, whatever the estimate was after the card expense.
+test('D101-12 · settling the credit card (not spending) changes neither the spent nor the estimate', { timeout: 600000 }, async () => {
+  const { ctx, page, errors } = await open(h, DAY)
+  try {
+    await change(page, [{ op: 'record', id: 'card-9', movement: { type: 'expense', date: '2026-12-10', minor: '5000', cardId: 'credit-card', categoryId: 'home', reason: 'Spesa sintetica con carta' } }])
+    const before = await estimate(page)
+    await change(page, [{ op: 'record', id: 'settle-9', movement: { type: 'settlement', date: '2026-12-18', minor: '5000', contractId: 'credit' } }])
+    const after = await estimate(page)
+    assert.deepEqual(errors, [])
+    assert.deepEqual([after.spent - before.spent, after.minor - before.minor], [0n, 0n])
+  } finally { await ctx.close() }
+})

@@ -1,23 +1,28 @@
-# candidate (working tree on a058928) · node v24.24.0 · Chromium
-✔ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (4295.343379ms)
-✔ D101-1 impegno scaduto insoluto (caso Codex) (2697.88508ms)
-✔ D101-2 impegno futuro del mese (2684.155047ms)
-✔ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (2702.458832ms)
-✔ D101-4 pagamento parziale 40 € su 100 € (2746.859776ms)
-✔ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (2730.564238ms)
-✔ D101-6 storno del pagamento (impegno di nuovo da pagare) (2702.706721ms)
-✔ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (2714.215524ms)
-✔ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (2699.104511ms)
-✔ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (2672.411911ms)
-✔ D101-10 giroconto (non spesa) (2710.991806ms)
-✔ D101-11 · a variable expense of 100 € (no due) is extended: + 100 € + 72,22 € (2684.538614ms)
-✔ P04-INT-UI-1 (D101): the month in progress fully declared has its pace and an end-of-month estimate (1566.731406ms)
-✔ P04-INT-UI-2 (D99 · D102): two reserves on one due are counted once in Disponibilità libera and in Autonomia (8146.043359ms)
-✔ P04-INT-UI-3 (D99): «Pagata con una riserva» — a second reserve above the net is refused, nothing written (11915.114017ms)
-✔ P04-UI-1: Piano from Home, the eleven screens, one dominant figure, coherence with Home and Analisi (6364.718701ms)
-✔ P04-UI-2: budget from the suggestions, reserve allocation within capacity, funding a movement, simulation without writes (25446.448837ms)
-✔ P04-UI-3: card cycle (F-6), new goal, emergency target, closing with the balance transferred (13638.882943ms)
-✔ D64/D89: Phase 04 isolated — no planning code in the Foundation and Phase 03 builds, own database (358.144175ms)
-ℹ tests 19
-ℹ pass 19
+✔ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (4509.14333ms)
+✔ D101-1 impegno scaduto insoluto (caso Codex) (2780.011062ms)
+✔ D101-2 impegno futuro del mese (2748.982163ms)
+✔ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (2734.29104ms)
+✔ D101-4 pagamento parziale 40 € su 100 € (2697.589944ms)
+✔ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (2699.727382ms)
+✔ D101-6 storno del pagamento (impegno di nuovo da pagare) (2665.936743ms)
+✔ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (2699.010028ms)
+✔ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (2666.942653ms)
+✔ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (2684.289397ms)
+✔ D101-10 giroconto (non spesa) (2651.893227ms)
+✔ D101-11 · a variable expense of 100 € (no due) is extended: + 100 € + 72,22 € (2751.621007ms)
+✔ D101-12 · settling the credit card (not spending) changes neither the spent nor the estimate (3610.74003ms)
+✔ P04-INT-UI-1 (D101): the month in progress fully declared has its pace and an end-of-month estimate (1749.877798ms)
+✔ P04-INT-UI-2 (D99 · D102): two reserves on one due are counted once in Disponibilità libera and in Autonomia (8348.61559ms)
+✔ P04-INT-UI-3 (D99): «Pagata con una riserva» — a second reserve above the net is refused, nothing written (11943.212991ms)
+✔ P04-UI-1: Piano from Home, the eleven screens, one dominant figure, coherence with Home and Analisi (6714.297564ms)
+✔ P04-UI-2: budget from the suggestions, reserve allocation within capacity, funding a movement, simulation without writes (25549.230182ms)
+✔ P04-UI-3: card cycle (F-6), new goal, emergency target, closing with the balance transferred (13664.092137ms)
+✔ D64/D89: Phase 04 isolated — no planning code in the Foundation and Phase 03 builds, own database (346.127671ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
 ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 46774.155583
