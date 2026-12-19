@@ -8,7 +8,7 @@ import { QA_BUILD, protectedBook } from '../app/data.js'
 export function nav(tab) {
   const item = (id, icon, label, extra = '') => `<button class="${extra} ${id === tab ? 'on' : ''}" ${id === 'new' ? 'data-action="quick" aria-label="Nuovo movimento"' : `data-tab="${id}"`} ${id === tab ? 'aria-current="page"' : ''}>
     <span class="nav-icon">${glyph(icon, ICON_LARGE)}</span><span class="nav-label visually-hidden">${label}</span></button>`
-  return `<nav class="signature-nav">${item('home', 'home', 'Home')}${item('accounts', 'accounts', 'Conti')}${item('new', 'plus', 'Nuovo', 'new')}${item('wealth', 'wealth', 'Patrimonio')}${item('more', 'more', 'Altro')}</nav>`
+  return `<nav class="signature-nav">${item('home', 'home', 'Home')}${item('accounts', 'accounts', 'Conti')}${item('new', 'plus', 'Nuovo', 'new')}${item('wealth', 'wealth', typeof __PHASE04__ !== 'undefined' && __PHASE04__ ? 'Piano' : 'Patrimonio')}${item('more', 'more', 'Altro')}</nav>`
 }
 
 const shortDate = date => new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', timeZone: 'UTC' })

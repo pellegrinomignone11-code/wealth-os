@@ -1,0 +1,16 @@
+# checkout 21c92f4 · app/p04.integrity.test.mjs of the candidate · node v24.24.0
+✖ P04-INT-UI-1 (D101): the month in progress fully declared has its pace and an end-of-month estimate (1579.827959ms)
+✖ P04-INT-UI-2 (D99 · D102): two reserves on one due are counted once in Disponibilità libera and in Autonomia (7749.498708ms)
+✖ P04-INT-UI-3 (D99): «Pagata con una riserva» — a second reserve above the net is refused, nothing written (8446.746528ms)
+ℹ pass 0
+ℹ fail 3
+✖ failing tests:
+✖ P04-INT-UI-1 (D101): the month in progress fully declared has its pace and an end-of-month estimate (1579.827959ms)
+  AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /Ritmo N\/D/. Input:
+    actual: 'Budget Modifica Dicembre 827,01 € Ancora da spendere 872,99 € spesi su 1.700,00 € 51% Ritmo N/D: mese non confermato Categorie Non assegnato 220,00 € Spesa 434,90 € 66% Ristoranti 0,00 € 0% Carburante Vicino al limite 185,70 € 84% Bar e caffè 18,60 € 31% Casa e bollette 78,40 € 65% Abbonamenti 13,99 € 34% Tempo libero 39,00 € 65% Salute 23,10 € 38% Acquisti 74
+✖ P04-INT-UI-2 (D99 · D102): two reserves on one due are counted once in Disponibilità libera and in Autonomia (7749.498708ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Riserve da preservare −1\.491,39 €/. Input:
+    actual: 'Disponibilità libera Fine mese Stipendio 30 giorni 3.994,61 € Fino al 16 gennaio · 30 giorni · 133,15 € al giorno · Stimata Liquidità netta 5.636,99 € Carte da addebitare 0,00 € Impegni −250,99 € Riserve da preservare −1.391,39 € 208,61 € di riserve coprono già Assicurazione auto, Assicurazione auto: non si contano due volte. Nessun deficit previsto Stima: il m
+✖ P04-INT-UI-3 (D99): «Pagata con una riserva» — a second reserve above the net is refused, nothing written (8446.746528ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Collegata alla riserva\..*D99: le riserve insieme coprono al massimo il netto della spesa · ancora da coprire 0,00 €.*Già collegata Spese annuali.*23,10 €/. Input:
+    actual: 'Pagata con una riserva Collegata alla riserva. Farmacia San Marco 23,10 € 1 dic · importo netto della spesa Riserva Spese annuali · 126,90 € Fondo di emergenza · 900,00 € Vacanze 2027 · 450,00 € Importo coperto € La spesa conta per intero nel budget e nelle analisi (D-03); la parte coperta riduce la riserva, non la disponibilità libera. Già collegata Spese annuali Tocc

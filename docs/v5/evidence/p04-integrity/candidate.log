@@ -1,0 +1,14 @@
+# candidate (working tree on 21c92f4) · node v24.24.0
+PASS P04-I01 23,10 € coperta due volte: seconda copertura RESERVE_USE_EXCEEDS_EXPENSE, nessuna scrittura
+PASS P04-I01 due coperture legittime 20 + 20 su 40 €: OK + OK
+PASS D100 40 € coperti 20 + 20, rimborso 30: disponibile nelle riserve 4500 + 4500 centesimi (atteso 4500 + 4500: copertura totale 10 €)
+PASS D100 storno del rimborso: disponibile 3000 + 3000 (atteso 3000 + 3000: coperture originarie ripristinate)
+PASS P04-I02 due riserve da 50 € sulla stessa scadenza da 60 €, liquidità 90 €: deficit 1000 (atteso 1000), riserve contate 4000 (atteso 4000)
+PASS P04-I02 disponibilità giornaliera 0 (attesa 0)
+PASS M4 simulazione dello stesso scenario (acquisto 20 € dalla riserva a): deficit prima 1000, dopo 1000 (attesi 1000, 1000)
+PASS P04-I03 ritmo di spesa con mese corrente dichiarato completo fino a oggi: margin
+PASS P04-I03 proiezione di fine mese: 92333 (attesa 92333, stima)
+PASS D102 L 300, riserva 100 su impegno essenziale 100, E 100: autonomia libera dopo 30 giorni 2 mesi (attesi 2)
+PASS P04-I01 concorrenza: due conferme sullo stesso contesto, la seconda reinviata → RESERVE_USE_EXCEEDS_EXPENSE
+PASS Compatibilità backup, restore e replay con coperture multiple: verify OK, restore identico
+ALL PASS

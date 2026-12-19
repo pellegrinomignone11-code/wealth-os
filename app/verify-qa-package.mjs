@@ -31,7 +31,7 @@ execFileSync('git', ['worktree', 'add', '--detach', '-q', tree, build.commit], {
 try {
   if (existsSync(join(repo, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'))
   const again = join(mkdtempSync(join(tmpdir(), 'verify-out-')), 'again.zip')
-  execFileSync(process.execPath, [join(tree, 'app/qa-package.mjs'), again, '--release', ...(build.phase03 ? ['--phase03'] : [])], { cwd: tree, stdio: 'ignore' })
+  execFileSync(process.execPath, [join(tree, 'app/qa-package.mjs'), again, '--release', ...(build.phase04 ? ['--phase04'] : build.phase03 ? ['--phase03'] : [])], { cwd: tree, stdio: 'ignore' })
   const rebuilt = unpack(again)
   assert.deepEqual(files(rebuilt), files(got), 'same files when rebuilt from the commit')
   for (const name of files(got)) assert.equal(sha(join(rebuilt, name)), sha(join(got, name)), 'rebuilt ' + name)

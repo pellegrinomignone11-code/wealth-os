@@ -1,0 +1,178 @@
+✖ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (1583.386476ms)
+✖ D101-1 impegno scaduto insoluto (caso Codex) (2753.246779ms)
+✔ D101-2 impegno futuro del mese (2714.583397ms)
+✖ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (2750.912046ms)
+✖ D101-4 pagamento parziale 40 € su 100 € (2730.556494ms)
+✖ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (2733.617954ms)
+✖ D101-6 storno del pagamento (impegno di nuovo da pagare) (2732.935455ms)
+✖ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (2745.381706ms)
+✖ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (2721.664491ms)
+✖ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (2710.8621ms)
+✔ D101-10 giroconto (non spesa) (2688.060104ms)
+✔ D101-11 · a variable expense of 100 € (no due) is extended: + 100 € + 72,22 € (2736.441398ms)
+✔ D101-12 · settling the credit card (not spending) changes neither the spent nor the estimate (3612.659597ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 4
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 35645.065318
+
+✖ failing tests:
+
+test at app/p04.d101.test.mjs:78:1
+✖ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (1583.386476ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 149554n
+  - 151447n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:80:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 149554n,
+    expected: 151447n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-1 impegno scaduto insoluto (caso Codex) (2753.246779ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 142332
+  
+  -7222n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: -7222n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (2750.912046ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 166776
+  
+  17222n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 17222n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-4 pagamento parziale 40 € su 100 € (2730.556494ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 149221
+  
+  -333n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: -333n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (2733.617954ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 154387
+  
+  4833n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 4833n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-6 storno del pagamento (impegno di nuovo da pagare) (2732.935455ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 142332
+  
+  -7222n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: -7222n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (2745.381706ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 166776
+  
+  17222n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 17222n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (2721.664491ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 166776
+  
+  17222n !== 10000n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 17222n,
+    expected: 10000n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at app/p04.d101.test.mjs:108:3
+✖ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (2710.8621ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 142332
+  
+  -7222n !== 0n
+  
+      at TestContext.<anonymous> (file:///tmp/claude-0/s/763003716109/scratchpad/p04base/app/p04.d101.test.mjs:111:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: -7222n,
+    expected: 0n,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

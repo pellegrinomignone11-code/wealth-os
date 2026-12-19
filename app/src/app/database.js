@@ -6,9 +6,11 @@
 import { openAccountsIndexedDB, openPhase03IndexedDB } from '../../../engine/persistence/indexed-db.js'
 import { ACCOUNT_VERSIONS } from '../../../engine/accounts/schema.js'
 import { PHASE03 } from '../../../engine/phase03/index.js'
+import { PHASE04 } from '../../../engine/phase04/index.js'
 
-export const DATABASE = typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-p03-qa' : 'wealth-os-v5'
-export const ENGINE_EXTENSION = typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? PHASE03 : null
+// D89: a Phase 04 QA build has a database of its own (never the Phase 03 QA one) and the Phase 04 extension.
+export const DATABASE = typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 'wealth-os-p04-qa' : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-p03-qa' : 'wealth-os-v5'
+export const ENGINE_EXTENSION = typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? PHASE04 : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? PHASE03 : null
 export const DATABASE_VERSION = typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? PHASE03.versions.database : ACCOUNT_VERSIONS.database
 export const openBookDatabase = options => typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true
-  ? openPhase03IndexedDB(options, PHASE03) : openAccountsIndexedDB(options)
+  ? openPhase03IndexedDB(options, typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? PHASE04 : PHASE03) : openAccountsIndexedDB(options)
