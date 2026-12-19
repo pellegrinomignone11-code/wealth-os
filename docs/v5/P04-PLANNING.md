@@ -67,7 +67,12 @@ d    = max(0, min_{oggi ≤ t ≤ H} ⌊F(t) / n(t)⌋),  n(t) = giorni da oggi 
 speso complessivo = tutte le spese del mese (uguale ad Analisi e al CSV). Atteso al giorno g di G:
 E = D(t) + max(0, B − D(m)) · g / G, con D le scadenze ricorrenti della riga. Ritmo «in linea» entro ±5 % del limite. Ritmo e stima di fine mese richiedono tutti i giorni del mese fino a oggi
 dichiarati (D101; non serve il mese chiuso); differenze da classificare → «Incompleto» con l'importo. Stima di fine
-mese (dal 7° giorno, solo stima): P = S + (D(m) − D(t)) + ⌊max(0, S − D(t)) · (G − g) / g⌋.
+mese (dal 7° giorno, solo stima; D101 Final Targeted Fix): P = S + O + ⌊max(0, S − Rc) · (G − g) / g⌋, con Rc la spesa
+ricorrente contabilizzata nel mese (righe di spesa del mese dei pagamenti collegati alle scadenze, con rimborsi, storni e
+riclassificazioni; anticipi e ritardi contano nel mese in cui sono registrati; giroconti, regolamenti carta e quote capitale
+non sono righe di spesa) e O ciò che le scadenze devono ancora entro fine mese (residui aperti di scadute di qualsiasi età,
+parziali e riaperte, più le scadenze future del mese; solo scadenze di categoria di spesa, esclusi mutui, prestiti e
+leasing). Si estrapola solo la spesa variabile osservata; un impegno si conta una volta, pagato o no.
 Vicino al limite ≥ 80 %. Proposta = mediana degli ultimi 3–6 mesi completi confermati, arrotondata per eccesso a 5 €.
 Non assegnato = complessivo − Σ righe di primo livello.
 

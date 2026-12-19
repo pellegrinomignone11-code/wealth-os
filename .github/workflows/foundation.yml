@@ -166,7 +166,7 @@ jobs:
         run: >-
           node scripts/ci/run-suite.mjs "Signature (pacchetto esatto)" --serial
           app/bundle.test.mjs app/experience.test.mjs app/qa-package.test.mjs
-          app/qa-center.test.mjs app/conti.test.mjs app/visual.test.mjs app/unified.test.mjs app/design.test.mjs app/history.test.mjs app/history.ui.test.mjs app/history.context.test.mjs app/history.p03.test.mjs app/radar-import.p03.test.mjs app/m5.p03.test.mjs app/fg.p03.test.mjs app/fd.p03.test.mjs app/sh.p03.test.mjs app/fc.p03.test.mjs app/p04.test.mjs app/p04.integrity.test.mjs
+          app/qa-center.test.mjs app/conti.test.mjs app/visual.test.mjs app/unified.test.mjs app/design.test.mjs app/history.test.mjs app/history.ui.test.mjs app/history.context.test.mjs app/history.p03.test.mjs app/radar-import.p03.test.mjs app/m5.p03.test.mjs app/fg.p03.test.mjs app/fd.p03.test.mjs app/sh.p03.test.mjs app/fc.p03.test.mjs app/p04.test.mjs app/p04.integrity.test.mjs app/p04.d101.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - run: >-

@@ -1,0 +1,52 @@
+# checkout a0589284cef70a653302414588a5b219505184b5 (baseline) · app/p04.d101.test.mjs of the candidate · node v24.24.0 · Chromium
+✖ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (1570.197304ms)
+✖ D101-1 impegno scaduto insoluto (caso Codex) (2722.741181ms)
+✔ D101-2 impegno futuro del mese (2695.606065ms)
+✖ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (2706.362223ms)
+✖ D101-4 pagamento parziale 40 € su 100 € (2694.659191ms)
+✖ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (2766.831951ms)
+✖ D101-6 storno del pagamento (impegno di nuovo da pagare) (2731.473784ms)
+✖ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (2721.988275ms)
+✖ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (2745.337255ms)
+✖ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (2681.78763ms)
+✔ D101-10 giroconto (non spesa) (2685.402963ms)
+✔ D101-11 · a variable expense of 100 € (no due) is extended: + 100 € + 72,22 € (2699.894952ms)
+ℹ tests 12
+ℹ pass 3
+ℹ fail 9
+✖ failing tests:
+✖ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (1570.197304ms)
+    actual: 149554n,
+    expected: 151447n,
+✖ D101-1 impegno scaduto insoluto (caso Codex) (2722.741181ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 142332
+    actual: -7222n,
+    expected: 10000n,
+✖ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (2706.362223ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 166776
+    actual: 17222n,
+    expected: 10000n,
+✖ D101-4 pagamento parziale 40 € su 100 € (2694.659191ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 149221
+    actual: -333n,
+    expected: 10000n,
+✖ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (2766.831951ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 154387
+    actual: 4833n,
+    expected: 10000n,
+✖ D101-6 storno del pagamento (impegno di nuovo da pagare) (2731.473784ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 142332
+    actual: -7222n,
+    expected: 10000n,
+✖ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (2721.988275ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 166776
+    actual: 17222n,
+    expected: 10000n,
+✖ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (2745.337255ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 166776
+    actual: 17222n,
+    expected: 10000n,
+✖ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (2681.78763ms)
+  AssertionError [ERR_ASSERTION]: stima 149554 → 142332
+    actual: -7222n,
+    expected: 0n,

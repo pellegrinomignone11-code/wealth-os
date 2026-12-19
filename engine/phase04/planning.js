@@ -114,10 +114,17 @@ export function budgetSuggestion(lines, confirmedMonths, target = null, parentOf
 // progress fully declared has a pace. paceAvailable false → pace null and `paceReason` says why ('coverage': days not
 // declared · 'month': not the current month). Reconciliation differences still to classify do not hide the pace: they
 // are returned as `incomplete` (their amount), and pace and projection are read as «Incompleto» (D25).
-// projection (total only, an estimate, never a figure of the book): spent + dues still to come this month + the
-// variable spending so far (spent − dues already due) extended over the days left at the same daily rate:
-//   P = S + (D_month − D_toDate) + floor(max0(S − D_toDate) · (G − g) / g)      from day projectionMinDays on.
-export function budgetStatus({ month, today, value, lines, parentOf = () => undefined, recurring = () => ({ toDate: 0n, month: 0n }),
+// projection (total only, an estimate, never a figure of the book), D101 final targeted fix: only the variable spending
+// observed is extended; what dues still owe is added once.
+//   P = S + O + floor(max0(S − Rc) · (G − g) / g)      from day projectionMinDays on
+//   S  spent of the month (the same economic perimeter as Analisi: expense lines only);
+//   Rc recurring spending RECORDED in the month: the expense lines of the month of the payments linked to dues (their
+//      refunds and reversals included), whatever month the due is of (an advance or a late payment counts where it is
+//      recorded) — transfers, card settlements and principal are no expense lines, so they never enter;
+//   O  what dues still owe by the end of the month: open residues of matured dues (overdue, partial, reopened by a
+//      reversal or a refund) and the dues still to come this month. An unpaid due is never in S, so never in Rc.
+// recurring(target) gives { recorded: Rc, open: O } (and toDate / month for the pace, unchanged).
+export function budgetStatus({ month, today, value, lines, parentOf = () => undefined, recurring = () => ({ toDate: 0n, month: 0n, recorded: 0n, open: 0n }),
   fromReserves = new Map(), paceAvailable = true, paceReason = null, incomplete = 0n }) {
   const G = daysInMonth(month)
   const cur = today.slice(0, 7)
@@ -150,12 +157,28 @@ export function budgetStatus({ month, today, value, lines, parentOf = () => unde
     unbudgetedSpent: unbudgeted, fromReserves: coveredTotal, rows }
 }
 
+// D101 · the two parts of the dues for the projection (pure; read by app/src/p04/source.js).
+// recordedRecurring: expense lines of `month` (in `target`, as spentOf) of the payments linked to dues — the payment
+//   itself and its refunds, reversals and reclassifications; never a replacement of a corrected payment (the due is
+//   open again, counted in openDues). payments: Set of the event ids linked to dues by their decisions.
+const LINKED_KINDS = new Set(['refund', 'reversal', 'reclassification'])
+export function recordedRecurring(lines, payments, month, target = null, parentOf = () => undefined) {
+  let s = 0n
+  for (const l of lines) if (l.class === 'expense' && l.month === month && (target === null || l.categoryId === target || parentOf(l.categoryId) === target) &&
+    (payments.has(l.id) || (payments.has(l.rootId) && LINKED_KINDS.has(l.kind)))) s += l.minor
+  return s
+}
+// openDues: what outflow dues still owe by `monthEnd` (calendar items, D77 residues): not settled, dated on or before the
+//   end of the month (overdue of any age, partial, reopened, due later this month), in the line (`inLine`).
+export const openDues = (items, monthEnd, inLine = () => true) =>
+  items.filter(i => i.sign < 0n && !i.settled && i.date <= monthEnd && inLine(i)).reduce((t, i) => t + i.amount, 0n)
+
 function projectionOf({ month, cur, g, G, total, spent, dues, paceAvailable, paceReason }) {
   if (month !== cur) return { available: false, reason: 'month' }
   if (!paceAvailable) return { available: false, reason: paceReason ?? 'coverage' }
   if (g < T.projectionMinDays) return { available: false, reason: 'days', elapsed: g, required: T.projectionMinDays }
-  const variable = max0(spent - dues.toDate)
-  const coming = max0(dues.month - dues.toDate)
+  const variable = max0(spent - (dues.recorded ?? 0n))
+  const coming = max0(dues.open ?? 0n)
   const extension = variable * BigInt(G - g) / BigInt(g)
   const minor = spent + coming + extension
   return { available: true, quality: 'estimate', minor, spent, coming, variable, extension, elapsed: g, days: G,

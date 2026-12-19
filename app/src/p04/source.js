@@ -9,8 +9,9 @@ import { setCardHook } from '../m34/source.js'
 import { liquidityOfView } from '../../../engine/phase04/liquidity.js'
 import { reserveLedger } from '../../../engine/phase04/reserves.js'
 import { cardDebits, lastClosing, termsAt } from '../../../engine/phase04/cards.js'
-import { budgetSuggestion, planningSnapshot, simulate, P04_THRESHOLDS } from '../../../engine/phase04/planning.js'
-import { addDays, addMonths, daysIncl } from '../../../engine/phase04/dates.js'
+import { budgetSuggestion, openDues, planningSnapshot, recordedRecurring, simulate, P04_THRESHOLDS } from '../../../engine/phase04/planning.js'
+import { paymentsOf } from '../../../engine/phase03/settlement.js'
+import { addDays, addMonths, daysIncl, monthEndDate } from '../../../engine/phase04/dates.js'
 
 const nextId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 let cache = null
@@ -50,6 +51,7 @@ export const installCards = () => setCardHook(async (view, today, plans) => (awa
 
 // ---------- The planning base ----------
 const CONFIRMED_MONTHS = 12
+const FINANCING = new Set(['mortgage', 'loan', 'leasing'])
 export async function planningBase() {
   const base = await analysisBase()
   const key = base.key
@@ -109,11 +111,19 @@ export async function planningBase() {
     return out
   }
   const monthDues = month => cal.filter(i => i.sign < 0n && i.due?.startsWith?.(month))
+  // D101: the payments linked to dues by their decisions (every recurrence, every due), for the recorded recurring part.
+  const payments = new Set()
+  for (const byDue of Object.values(base.plans.decisions ?? {})) for (const d of Object.values(byDue ?? {})) if (d) for (const p of paymentsOf(d)) payments.add(p.eventId)
   const recurringOf = month => target => {
     const inLine = i => { const c = recs.get(i.recurrenceId)?.categoryId; return target === null || c === target || base.parentOf(c) === target }
     const list = monthDues(month).filter(inLine)
     const amt = i => i.expected ?? i.amount
-    return { toDate: list.filter(i => i.due <= today).reduce((t, i) => t + amt(i), 0n), month: list.reduce((t, i) => t + amt(i), 0n) }
+    // Projection (D101), the perimeter of the spent: a due of an expense category (or of no category, in the total) is
+    // spending; financing plans (mortgage, loan, leasing: principal is no spending) and dues of other classes are not.
+    const spending = i => { const c = recs.get(i.recurrenceId)?.categoryId ?? null
+      return !FINANCING.has(i.kind) && (c === null ? target === null : base.classes.get(c) === 'expense' && inLine(i)) }
+    return { toDate: list.filter(i => i.due <= today).reduce((t, i) => t + amt(i), 0n), month: list.reduce((t, i) => t + amt(i), 0n),
+      recorded: recordedRecurring(base.all, payments, month, target, base.parentOf), open: month === cur ? openDues(cal, monthEndDate(month), spending) : 0n }
   }
   const input = horizon => ({ today, horizon, salaryDate: salary?.date ?? null, L: liquidity.minor, complete: liquidity.complete, items: [...dues, ...cards], reserves,
     monthConfirmed, budget: { value: budgets.get(cur)?.value ?? null, lines: base.all, parentOf: base.parentOf, recurring: recurringOf(cur), fromReserves: fromReservesOf(cur), paceAvailable: daysDeclared, paceReason, incomplete: monthRange.gap },

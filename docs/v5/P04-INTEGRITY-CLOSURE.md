@@ -94,3 +94,41 @@ Schermate: `docs/v5/screens/p04-integrity/`.
   copertura minore, mai fittizia).
 - NOT RUN: certificato e ZIP di Codex (assenti nell'ambiente); Safari, iPhone fisico, VoiceOver; campagne generali
   Phase 01–03 (fuori perimetro per mandato; eseguite solo le suite di regressione esistenti).
+
+## 7. D101 · Final Targeted Fix (baseline `a0589284cef70a653302414588a5b219505184b5`)
+
+P2 di Codex: con un impegno da 100 € scaduto il 5 dicembre e non pagato la stima scendeva da 1.495,54 € a 1.423,32 €.
+Causa: `source.js` metteva l'intero preventivo delle scadenze maturate in `toDate`, e `projectionOf` lo sottraeva sia dagli
+impegni futuri sia dallo speso variabile. Ora (formula approvata) la stima estrapola solo la spesa variabile osservata
+S − Rc e aggiunge una volta ciò che le scadenze devono ancora (O). Ritmo, speso consuntivo, grafica e altre formule
+invariati.
+
+**Cifra di partenza.** Sul libro demo la stima corretta al 18 dicembre è **1.514,47 €**, non 1.495,54 €: Spotify
+(10,99 €, scadenza del 18 dicembre) non è ancora pagato, e la baseline lo trattava come già nello speso, cioè lo stesso
+difetto del caso Codex. Prova: sulla baseline, pagare Spotify fa salire la stima di 18,93 € (1.495,54 → 1.514,47); sul
+candidato la lascia invariata. Il caso Codex dà quindi **1.614,47 €** (+100 € esatti, come richiesto: «aggiunto per intero
+senza ridurre la base variabile»). Il valore 1.595,54 € del mandato presupponeva corretta la cifra di partenza.
+
+| Caso (demo, 18 dicembre, `app/p04.d101.test.mjs`) | Speso | Stima candidato | Baseline |
+| --- | --- | --- | --- |
+| Partenza; pagamento di Spotify oggi | +10,99 | 1.514,47, invariata | 1.495,54 |
+| Scaduto insoluto 100 € (caso Codex) | 0 | +100,00 (1.614,47) | −72,22 (1.423,32) |
+| Impegno futuro del mese 100 € | 0 | +100,00 | +100,00 |
+| Impegno pagato 100 € | +100 | +100,00 | +172,22 |
+| Pagamento parziale 40 su 100 | +40 | +100,00 | −3,33 |
+| Rimborso di 30 € del pagamento | +70 | +100,00 | +48,33 |
+| Storno del pagamento | 0 | +100,00 | −72,22 |
+| Anticipo a dicembre di una scadenza di gennaio | +100 | +100,00 | +172,22 |
+| Pagamento tardivo a dicembre di una scadenza di novembre | +100 | +100,00 | +172,22 |
+| Rata di prestito insoluta (quota capitale) | 0 | 0 | −72,22 |
+| Giroconto | 0 | 0 | 0 |
+| Spesa variabile 100 € senza scadenza | +100 | +172,22 | +172,22 |
+
+Baseline 9 FAIL / 3 PASS (`evidence/p04-integrity/d101-baseline-a058928.log`); candidato 12 PASS (`d101-candidate.log`,
+con `p04.test.mjs` e `p04.integrity.test.mjs`: 19 PASS). Regressioni pertinenti: motore Phase 04 e probe 44 PASS,
+bundle e IndexedDB nativo Phase 04 3 PASS, sicurezza PASS (`d101-regressions.log`). Test unitari delle due componenti in
+`engine/phase04/integrity.test.js`.
+
+Limiti: una rata di finanziamento (mutuo, prestito, leasing) non pagata non entra nella stima (la quota interessi non è
+nota prima del pagamento; pagata, la parte di spesa entra nello speso). Le scadenze insolute di mesi precedenti entrano
+in O (sono dovute entro fine mese). Il ritmo resta quello approvato (non fa parte del mandato).

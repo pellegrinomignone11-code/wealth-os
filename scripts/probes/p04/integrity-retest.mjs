@@ -92,7 +92,7 @@ const expense = (id, minor) => command(id, 'money.record', { movement: { type: '
   const src = readFileSync(root + '/app/src/p04/source.js', 'utf8')
   const available = /paceAvailable: daysDeclared/.test(src) ? r.confirmedDays === r.days : r.status === 'confirmed'
   const b = budgetStatus({ month: '2026-12', today: '2026-12-18', value: { total: '170000', lines: [] }, lines: [{ class: 'expense', month: '2026-12', categoryId: 'food', minor: 54000n }],
-    paceAvailable: available, recurring: () => ({ toDate: 12000n, month: 20000n }) })
+    paceAvailable: available, recurring: () => ({ toDate: 12000n, month: 20000n, recorded: 12000n, open: 8000n }) })
   report(Boolean(b.pace), `P04-I03 ritmo di spesa con mese corrente dichiarato completo fino a oggi: ${b.pace ? b.pace.state : 'N/D'}`)
   report(b.projection?.available === true && b.projection.minor === 92333n, `P04-I03 proiezione di fine mese: ${b.projection?.available ? b.projection.minor : 'assente'} (attesa 92333, stima)`)
 }
