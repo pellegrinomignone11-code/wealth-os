@@ -30,6 +30,13 @@ dello staging (test `Q · capabilities`).
 Non modificati: `engine/persistence/*`, `engine/accounts/{commands,domain,schema}.js`, `engine/versions.js`, schema
 IndexedDB, formato del backup (nuove righe solo nei store esistenti), corpus di compatibilità.
 
+## Manifest dei moduli candidati
+
+`engine/integration/candidate-manifest.json` fissa lo SHA-256 dei moduli dello strato applicativo Signature. Sono stati
+aggiornati due pin, perché i file sono cambiati per il libro QA con aggregato storico (C5): `app/src/app/data.js` (passa
+`legacy` a `seedBook` solo nelle build Phase 05) e `app/src/seed.js` (opzione `legacy`). Nessun altro modulo del
+manifest è cambiato. Regressioni: `engine/integration/*.test.js` 9 PASS (CAND00 gate, CAND01, CAND02, BASELINE INT01–06).
+
 ## Matrice dei requisiti
 
 | Requisito della direttiva | Implementazione | Test |
