@@ -108,9 +108,26 @@ test('P05-U01b: a sale and a valuation through the screens, confirmation only af
   const after = await text(page)
   assert.match(after, /Vendita registrata\. .* 45 quote .* Costo residuo 4\.293,00 € .* Realizzato lordo \+29,00 €/)
   await shot(page, 'p05-06b-dopo-vendita')
-  // Installment of the mortgage: paid once; the same due cannot be paid twice from the screen.
+  // D114: the next installment of the mortgage is one commitment in the Piano and one item in the Radar; from the Radar
+  // it opens the financing in Patrimonio.
   await tap(page, '[data-action=p5-back]'); await tap(page, '[data-action=p5-back]')
-  await tap(page, '[data-action=p5-go][data-id=debts]'); await tap(page, '[data-action=p5-loan][data-id=mutuo]')
+  await tap(page, '[data-action=p5-mode][data-id=piano]')
+  await tap(page, '[data-action=p04-go][data-id=free]')
+  await tap(page, '[data-action=p04-horizon][data-id=days]') // the next installment (10 January) is beyond the end of the month
+  const free = await text(page)
+  assert.equal((free.match(/Rata · Mutuo casa/g) ?? []).length, 1, 'once in the commitments of the Piano')
+  await page.locator('nav [data-tab=home]').click(); await page.waitForSelector('.home-links')
+  await tap(page, '[data-action=radar]')
+  const radar = await text(page)
+  // The Radar's summary lists its first dues: today's leasing fee is there, once; the installments are in its 11 items.
+  assert.equal((radar.match(/Canone · Leasing city car/g) ?? []).length, 1, 'once in the Radar')
+  assert.match(radar, /Prossime scadenze 11 /)
+  await shot(page, 'p05-26-radar-rata')
+  await tap(page, '[data-action=m34-open][data-id^="occurrence|p5:leasing"]')
+  assert.match(await text(page), /^Leasing city car .* Canone/)
+  await tap(page, '[data-action=p5-back]')
+  await tap(page, '[data-action=p5-loan][data-id=mutuo]')
+  // Installment of the mortgage: paid once; the residual falls by the principal only.
   const owed0 = amount(await text(page), 'Mutuo')
   await tap(page, '[data-action=p5-pay]')
   const pay = await text(page)

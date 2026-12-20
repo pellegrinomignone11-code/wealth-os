@@ -208,16 +208,30 @@ test('P05-D01 · D03 · D06 · erogazione blocked by the core, zero-rate model, 
   await scoped(engine, { id: 'x1', action: 'wealth.prepay', financingId: 'p', expectedVersion: 3, date: '2026-04-01', amount: '20000', settlementId: 'bank' })
   m = await model(port)
   assert.equal(m.financings[0].owed, 30000n, 'extra 200 € → 300 €')
+  // D04: new terms only from their effective date, after the previous ones; the effective balance never moves.
+  assert.equal(await code(() => scoped(engine, { id: 't0', action: 'wealth.terms', financingId: 'p', expectedVersion: 4,
+    terms: { from: '2026-01-01', rate: '0.01', rateType: 'variable', cap: '0.02', m: 12, n: 2, firstDue: '2026-04-15', payment: '15000' } })), 'FINANCING_TERMS_ORDER')
+  await scoped(engine, { id: 't1', action: 'wealth.terms', financingId: 'p', expectedVersion: 4,
+    terms: { from: '2026-04-02', rate: '0.03', rateType: 'variable', cap: '0.02', m: 12, n: 2, firstDue: '2026-04-15', payment: '15000' } })
+  m = await model(port)
+  assert.equal(m.financings[0].owed, 30000n, 'terms never change the effective balance')
+  assert.equal(m.financings[0].plan.rows[0].rate, 2000000n, 'the cap bounds the rate of the model')
+  // D05: a partial payment of a due leaves its residual owed, counted once in the commitments.
+  await scoped(engine, { id: 'pp', action: 'wealth.installment', financingId: 'p', expectedVersion: 5, dueKey: '2026-05-15', date: '2026-05-16',
+    principal: '5000', interest: '0', cost: '0', settlementId: 'bank' })
+  m = await model(port)
+  const d5 = m.financings[0].dues.find(d => d.key === '2026-05-15')
+  assert.equal(d5.state, 'partial'); assert.equal(d5.expected - d5.paid, 10000n)
   // D06: a payment already recorded as a generic expense, principal share unknown → «in verifica», no split invented.
   await send(engine, command('e1', 'money.record', { movement: { type: 'expense', date: '2026-04-15', accountId: 'bank', categoryId: 'food', minor: '25000', reason: 'Addebito banca' } }))
-  await scoped(engine, { id: 'v1', action: 'wealth.verify', financingId: 'p', expectedVersion: 4, eventId: 'e1', dueKey: '2026-04-15' })
+  await scoped(engine, { id: 'v1', action: 'wealth.verify', financingId: 'p', expectedVersion: 6, eventId: 'e1', dueKey: '2026-04-15' })
   m = await model(port)
-  assert.equal(m.financings[0].owed, 30000n, 'debt not reduced by an unknown split')
+  assert.equal(m.financings[0].owed, 25000n, 'debt not reduced by an unknown split')
   assert.equal(m.financings[0].dues[2].state, 'verify')
-  assert.equal(await code(() => scoped(engine, { id: 'v2', action: 'wealth.verify', financingId: 'p', expectedVersion: 5, eventId: 'e1', dueKey: null })), 'INSTALLMENT_EVENT_LINKED')
+  assert.equal(await code(() => scoped(engine, { id: 'v2', action: 'wealth.verify', financingId: 'p', expectedVersion: 7, eventId: 'e1', dueKey: null })), 'INSTALLMENT_EVENT_LINKED')
   // Alignment of an imported expense into a split installment needs the core (mandate C2): refused explicitly, no mutation.
   await send(engine, command('e2', 'money.record', { movement: { type: 'expense', date: '2026-05-15', accountId: 'bank', categoryId: 'food', minor: '25000', reason: 'Rata importata' } }))
-  assert.equal(await code(() => scoped(engine, { id: 'al1', action: 'wealth.align', financingId: 'p', expectedVersion: 5, eventId: 'e2', dueKey: '2026-05-15', principal: '25000', interest: '0', cost: '0' })), 'ALIGN_REQUIRES_CORE_MANDATE')
+  assert.equal(await code(() => scoped(engine, { id: 'al1', action: 'wealth.align', financingId: 'p', expectedVersion: 7, eventId: 'e2', dueKey: '2026-05-15', principal: '25000', interest: '0', cost: '0' })), 'ALIGN_REQUIRES_CORE_MANDATE')
 })
 
 test('P05-A02/A05 · perimeter: overdraft, card, reserve, credit limit, hold excluded; bridge reconciles exactly', async () => {
@@ -225,19 +239,23 @@ test('P05-A02/A05 · perimeter: overdraft, card, reserve, credit limit, hold exc
   await setupAll(engine)
   await send(engine, { ...openAccount('od', 'current', '0', { access: 'available', overdraftMinor: '100000' }), account: { id: 'od', label: 'od', class: 'asset', monetary: true, currency: 'EUR', openingDate: '2026-01-01' } })
   await send(engine, command('ex-od', 'money.record', { movement: { type: 'expense', date: '2026-02-01', accountId: 'od', categoryId: 'food', minor: '10000', reason: 'Scoperto' } }))
-  const cardLiab = { id: 'visa', label: 'Visa', class: 'liability', monetary: false, currency: 'EUR', openingDate: '2026-01-01' }
-  await send(engine, command('acc-visa', 'account', { account: cardLiab }))
-  await send(engine, command('cp', 'money.record', { movement: { type: 'expense', date: '2026-02-02', accountId: 'bank', categoryId: 'food', minor: '1', reason: 'x' } }))
-  void cardLiab
+  // A credit card (limit 2.000 €) with a 40 € purchase and an open 30 € hold: the debt is a liability, the limit and the
+  // hold are not wealth (the hold weighs on the availability, never on what is owned).
+  await send(engine, command('contract-visa', 'card.contract', { contract: { id: 'visa', type: 'credit', label: 'Visa', funding: 'bank',
+    liability: { id: 'visa-debt', openingDate: '2026-01-01' }, limitMinor: '200000' }, openingMinor: '0', equityId: 'equity' }))
+  await send(engine, command('visa-card', 'card.add', { instrument: { id: 'visa-card', contractId: 'visa', medium: 'virtual', label: 'Visa', expiresMonth: '2028-03', lastFour: '1234' } }))
+  await send(engine, command('cp', 'money.record', { movement: { type: 'expense', date: '2026-02-02', cardId: 'visa-card', categoryId: 'food', minor: '4000', reason: 'Spesa' } }))
+  await send(engine, command('hold-1', 'hold.create', { cardId: 'visa-card', minor: '3000', expiresAt: '2026-06-20T10:00:00.000Z' }))
   // A reserve of 200 € is a plan: it never enters the net worth.
   await scoped(engine, { id: 'r1', action: 'plan.reserve', key: 'r', op: 'put', expectedVersion: 0, value: { kind: 'reserve', label: 'R', target: null, months: null, date: null, recurrenceId: null, usable: false } })
   const m = await model(port)
-  assert.equal(m.now.netWorth, 50000n - 10000n - 1n)
-  assert.equal(m.now.groups.overdraft, 10000n)
+  // Account 500 €, overdraft 100 €, card debt 40 €: PN 360 €; reserve, limit and hold excluded.
+  assert.equal(m.now.netWorth, 36000n); assert.equal(m.now.assets, 50000n); assert.equal(m.now.liabilities, 14000n)
+  assert.equal(m.now.groups.overdraft, 10000n); assert.equal(m.now.groups.cardDebt, 4000n)
   assert.equal(m.now.netWorth, BigInt((await core(engine)).netWorth))
   const rows = await readRows(port)
   const b = periodBridge(rows, m, '2026-01-31', '2026-06-10')
-  assert.equal(b.unattributed, 0n); assert.equal(b.delta, -10001n); assert.equal(b.buckets.consumption, -10001n)
+  assert.equal(b.unattributed, 0n); assert.equal(b.delta, -14000n); assert.equal(b.buckets.consumption, -14000n)
   const h = history(rows, m, ['2025-12-31', '2026-01-31', '2026-06-10'])
   assert.equal(h[0].state, 'nd'); assert.equal(h[2].netWorth, m.now.netWorth)
 })
@@ -330,4 +348,62 @@ test('P05-B02/B03 · one mortgage on two assets, share sale, disposal, links; P0
   // A valuation dated before the last operation of the position is refused (never retrodated into the chain).
   assert.equal(await code(() => scoped(engine, { id: 'v3', action: 'wealth.value', positionId: 'bond', expectedVersion: 2, equityId: 'equity',
     op: { date: '2026-05-10', price: '99', currency: 'EUR', amount: '99000' }, confirmed: { delta: '-2000' } })), 'POSITION_OUT_OF_ORDER')
+})
+
+test('P05-Q01 · a Phase 04 book restores into Phase 05 unchanged: same balances and net worth, no double balance', async () => {
+  const { engine, port } = await book({ extension: PHASE04 })
+  await scoped(engine, { id: 'r1', action: 'plan.reserve', key: 'r', op: 'put', expectedVersion: 0, value: { kind: 'reserve', label: 'R', target: null, months: null, date: null, recurrenceId: null, usable: false } })
+  await send(engine, command('ex1', 'money.record', { movement: { type: 'expense', date: '2026-02-01', accountId: 'bank', categoryId: 'food', minor: '1234', reason: 'Spesa' } }))
+  const backup = await engine.exportBackup((await engine.context()).activeBookId)
+  const fresh = memoryStore({ extraStores: PHASE05.stores })
+  const p5 = createEngine(fresh, { accountsEnabled: true, clock: day('2026-06-10'), phase03: PHASE05 })
+  const preview = await p5.previewRestore(backup)
+  const staged = await p5.stageRestore({ bookId: 'from-p04', raw: backup, expected: await p5.context(), confirmation: preview.confirmation })
+  await p5.activate(staged.bookId, await p5.context(), staged.checksum)
+  await p5.verify(staged.bookId)
+  const a = wealthModel(await readRows(port), '2026-06-10'), b = wealthModel(await readRows(fresh), '2026-06-10')
+  assert.equal(b.now.netWorth, a.now.netWorth); assert.equal(b.now.netWorth, BigInt((await p5.query()).totals.netWorth))
+  assert.deepEqual([...(await readRows(fresh)).balances], [...(await readRows(port)).balances])
+  // The restored book takes Phase 05 commands; once it does, a Phase 04 build refuses it.
+  await setupAll(p5)
+  await scoped(p5, buy('t1', 'etf', { quantity: '1', price: '10', amount: '1000' }))
+  const newer = await p5.exportBackup((await p5.context()).activeBookId)
+  const p4 = createEngine(memoryStore({ extraStores: PHASE04.stores }), { accountsEnabled: true, clock: day('2026-06-10'), phase03: PHASE04 })
+  assert.equal(await code(() => p4.previewRestore(newer)), 'BACKUP_FROM_NEWER_RELEASE')
+})
+
+test('P05-Q03 · every wealth command needs the D87 scope live, none writes on a D83-protected book, closed period refused', async () => {
+  const { engine, port } = await book()
+  await setupAll(engine)
+  await scoped(engine, buy('t1', 'etf', { quantity: '1', price: '10', amount: '1000', date: '2026-02-10' }))
+  const { P05_ACTIONS } = await import('./commands.js')
+  for (const action of P05_ACTIONS) assert.equal(await code(async () => engine.dispatch({ id: 'ns-' + action, action }, await engine.context())), 'CONFIRMATION_SCOPE_REQUIRED', action)
+  // Closed period (core guard): an operation dated in a closed month is refused, the records untouched.
+  for (const month of ['2026-01', '2026-02']) await engine.dispatch({ id: 'close-' + month, action: 'close', month, reason: '', anomalies: [] }, await engine.context())
+  assert.deepEqual((await engine.query()).closed, ['2026-01', '2026-02'])
+  const records0 = (await readRows(port)).records.length
+  const refused = await code(() => scoped(engine, buy('t2', 'etf', { quantity: '1', price: '10', amount: '1000', date: '2026-02-20', create: false, version: 1 })))
+  assert.notEqual(refused, 'OK', 'an operation in a closed month is refused by the core')
+  assert.equal((await readRows(port)).records.length, records0, 'no record written on refusal')
+  await scoped(engine, { id: 'prot', action: 'book.protect', rule: 'D83', reason: 'Prova' })
+  const before = await readRows(port)
+  for (const action of P05_ACTIONS) assert.equal(await code(() => scoped(engine, { id: 'p-' + action, action })), 'BOOK_PROTECTED', action)
+  const after = await readRows(port)
+  assert.equal(after.events.length, before.events.length); assert.equal(after.records.length, before.records.length)
+})
+
+test('P05-B01 · whole 112.000 €, 50% owned: personal 56.000 €; 45.000 € imputed → equity 11.000 €; 60.000 € → −4.000 €', async () => {
+  const { engine, port } = await book()
+  for (const [pid, fid, debt] of [['h45', 'f45', '4500000'], ['h60', 'f60', '6000000']]) {
+    await scoped(engine, { id: 'a-' + pid, action: 'wealth.asset', positionId: pid, mode: 'open', create: { type: 'property', label: pid },
+      date: '2026-06-01', share: '0.5', wholeValue: '11200000', amount: '5600000', equityId: 'equity' })
+    await scoped(engine, { id: 'f-' + fid, action: 'wealth.financing', financingId: fid, expectedVersion: 0,
+      value: { nature: 'mortgage', label: fid, contractTotal: '9000000', responsibility: null, assets: [{ positionId: pid, portion: '1' }] },
+      open: { date: '2026-06-01', balance: debt, equityId: 'equity' } })
+  }
+  const m = await model(port)
+  assert.equal(m.assets.find(a => a.id === 'h45').carrying, 5600000n)
+  assert.equal(m.assets.find(a => a.id === 'h45').equity, 1100000n)
+  assert.equal(m.assets.find(a => a.id === 'h60').equity, -400000n)
+  assert.equal(m.now.netWorth, BigInt((await core(engine)).netWorth))
 })
