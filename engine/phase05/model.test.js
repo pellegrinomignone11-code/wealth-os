@@ -42,6 +42,16 @@ test('P05-D04 · fixed, variable with cap, balloon, impossible model', () => {
 })
 
 const loan = (balance = 100000n, rate = 0n, n = 4) => ({ input: { balance, firstDue: '2026-07-15', m: 12, n, versions: [{ from: '2026-01-01', rate }] }, mode: 'term' })
+test('P05-S01 · extra repayment: «riduci la durata» keeps the installment and ends earlier; «riduci la rata» keeps the dues', () => {
+  const input = { balance: 10000000n, firstDue: '2026-01-31', m: 12, n: 240, versions: [{ from: '2025-01-01', rate: decimal('0.03') }], payment: 55460n }
+  const term = simulatePrepayment({ loan: { input }, extra: 1000000n, mode: 'term', available: null })
+  assert.equal(term.before.dues, 240); assert.ok(term.after.dues >= 200 && term.after.dues <= 215, String(term.after.dues)) // about 31 dues fewer at 3%
+  assert.equal(term.after.payment, 55460n)
+  const pay = simulatePrepayment({ loan: { input }, extra: 1000000n, mode: 'payment', available: null })
+  assert.equal(pay.after.dues, 240); assert.equal(pay.after.payment, installment(9000000n, decimal('0.03'), 12, 240))
+  assert.ok(term.interestSaved > pay.interestSaved && pay.interestSaved > 0n)
+})
+
 test('P05-S01 · same capital, horizon and budget; repaying or investing at cost leaves PN unchanged; fee once', () => {
   // Immediate horizon: 1.000 € free, debt 1.000 € at zero rate.
   const r0 = compareStrategies({ capital: 100000n, horizon: 0, loan: loan(), invest: { rate: 0n, upfront: 0n, annualFee: 0n },

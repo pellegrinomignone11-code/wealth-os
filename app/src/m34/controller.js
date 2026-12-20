@@ -266,6 +266,7 @@ export const m34Actions = {
   },
   'm34-open': async (s, el) => {
     const [kind, a, b] = el.dataset.id.split('|')
+    if (kind === 'occurrence' && a.startsWith('p5:')) return hooks.actions?.['p5-due']?.(s, { dataset: { id: a.slice(3) } }) // Phase 05: the installment of a financing opens in Patrimonio
     if (kind === 'occurrence') return openOccurrence(a, b)
     if (kind === 'recurrence') return push({ name: 'recurrence', id: a, scope: shown() })
     if (kind === 'aggregate') return push({ name: 'aggregate', id: a, offset: 0, scope: shown() })

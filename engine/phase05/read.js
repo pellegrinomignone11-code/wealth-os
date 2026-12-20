@@ -1,7 +1,7 @@
 // Phase 05 · the read model of Patrimonio (P05-WEALTH.md § 3–7, § 9). One pure function of the book's rows: the UI never
 // rebuilds a formula. Every figure states its date, perimeter and state (effective / estimated / stale / N/D).
 import { addMonthsToDate } from '../phase04/dates.js'
-import { bp, decimal, divRound, ONE } from './decimal.js'
+import { bp, decimal, divRound, ONE, shareOf } from './decimal.js'
 import { replayPosition, results, step, emptyPosition } from './positions.js'
 import { schedule, FREQUENCIES } from './amortization.js'
 import { balancesAt, bridge, classify, quality, ratio, roles } from './wealth.js'
@@ -81,7 +81,7 @@ export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
       plan = next && left > 0 ? schedule({ balance: owed, firstDue: next.date, m: current.m, n: left, versions: versions.map(v => ({ from: v.from, rate: decimal(v.rate), cap: v.cap === null ? null : decimal(v.cap), floor: v.floor === null ? null : decimal(v.floor) })),
         balloon: BigInt(current.balloon ?? '0'), cost: BigInt(current.cost ?? '0'), payment: current.payment !== null ? BigInt(current.payment) : null }) : { nd: 'NO_DUES_LEFT' }
     }
-    const linked = (f.value.assets ?? []).map(a => ({ ...a, exposure: a.exposure === null ? null : BigInt(a.exposure) }))
+    const linked = (f.value.assets ?? []).map(a => ({ ...a, exposure: a.portion === null || owed === null ? null : shareOf(owed > 0n ? owed : 0n, decimal(a.portion)) }))
     return { id: f.key, version: f.version, ...f.value, versions, current, installments, owed, dues, open, plan, linked,
       paidPrincipal: installments.filter(i => !i.reversed && i.principal !== null).reduce((t, i) => t + BigInt(i.principal), 0n),
       paidInterest: installments.filter(i => !i.reversed && i.interest !== null).reduce((t, i) => t + BigInt(i.interest), 0n),

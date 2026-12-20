@@ -48,6 +48,11 @@ export const installCards = () => setCardHook(async (view, today, plans) => (awa
   recurrenceId: d.key, label: (d.part === 'current' ? 'Addebito prossimo · ' : 'Addebito · ') + d.label, date: d.date ?? addDays(today, 0), due: d.scheduled ?? today,
   status: !d.known ? 'verify' : d.overdue ? 'overdue' : 'due', confirmed: false, estimated: !d.known, amount: d.amount, sign: -1n, kind: 'card', accountId: d.accountId })))
 
+// Phase 05 (D114): the open installments of the financings, one item per financing and due key, added to the
+// commitments by a Phase 05 build (never in a Phase 04 one). The same residual is counted once, here and in the Radar.
+let dueHook = null
+export const setDueHook = f => { dueHook = f }
+
 // ---------- The planning base ----------
 const CONFIRMED_MONTHS = 12
 export async function planningBase() {
@@ -115,7 +120,8 @@ export async function planningBase() {
     const amt = i => i.expected ?? i.amount
     return { toDate: list.filter(i => i.due <= today).reduce((t, i) => t + amt(i), 0n), month: list.reduce((t, i) => t + amt(i), 0n) }
   }
-  const input = horizon => ({ today, horizon, salaryDate: salary?.date ?? null, L: liquidity.minor, complete: liquidity.complete, items: [...dues, ...cards], reserves,
+  const loans = dueHook ? await dueHook(today, addDays(today, 44)) : []
+  const input = horizon => ({ today, horizon, salaryDate: salary?.date ?? null, L: liquidity.minor, complete: liquidity.complete, items: [...dues, ...cards, ...loans], reserves,
     monthConfirmed, budget: { value: budgets.get(cur)?.value ?? null, lines: base.all, parentOf: base.parentOf, recurring: recurringOf(cur), fromReserves: fromReservesOf(cur), paceAvailable: daysDeclared, paceReason, incomplete: monthRange.gap },
     autonomy: { months: usable, unclassified, expenses, essential } })
   cache = { key, scope: base.scope, base, view, today, liquidity, ledger, reserves, records, dues, cards, salary, months: usable, budgets, input, fromReservesOf, recurringOf, monthConfirmed, monthRange, paceReason,

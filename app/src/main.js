@@ -13,6 +13,8 @@ import { drawHistory, drawHistorySheet, historyActions, historyIdle, installHist
 import { drawImport, drawRadar, installM34, m34Actions, m34Idle, m34Reset, homeRadar } from './m34/controller.js'
 import { drawAnalysis, drawCatalog, homeAnalysis, installM5, invalidateM5, m5Actions, m5Idle, m5Reset } from './m5/controller.js'
 import { drawPlanning, homePlanning, installP04, invalidateP04, p04Actions, p04Idle, p04Reset } from './p04/controller.js'
+import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, wealthMode } from './p05/controller.js'
+import { switcher } from './p05/view.js'
 // Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
 const P03_TABS = ['movements', 'radar', 'import', 'analysis', 'catalog']
 
@@ -21,7 +23,7 @@ const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, 
 // F002-3 / F004-1: the QA package's update script applies a new build only when nothing is in progress: no sheet of the
 // app open (Quick Entry, its confirmation, a Home sheet) and nothing in progress in Conti e Carte (form being filled,
 // confirmation, restore). Both announce wealth:idle when they become idle again.
-globalThis.wealthIdle = () => !ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle() && m5Idle())) && (!__PHASE04__ || p04Idle())
+globalThis.wealthIdle = () => !ui.sheet && accountsIdle() && (!__PHASE03__ || (historyIdle() && m34Idle() && m5Idle())) && (!__PHASE04__ || p04Idle()) && (!__PHASE05__ || p05Idle())
 // Methods and categories come from the book (UF2): the cards and accounts of Conti e Carte, the ledger's categories.
 // Income: only accounts can receive it (no cards); its own categories.
 const book = () => data.choices()
@@ -105,8 +107,17 @@ async function draw() {
     return
   }
   // Phase 04 (R-01): the fourth place of the navigation is «Piano», the planning pages.
+  // Phase 05 (D103): the same place holds Piano and Patrimonio, with a persistent selector at the top of each.
+  if (__PHASE05__ && ui.tab === 'wealth' && wealthMode() === 'patrimonio') {
+    const view = await drawWealth()
+    if (id !== renders) return
+    app.innerHTML = view + nav('wealth')
+    dispatchEvent(new Event('wealth:idle'))
+    return
+  }
   if (__PHASE04__ && ui.tab === 'wealth') {
-    const view = await drawPlanning()
+    let view = await drawPlanning()
+    if (__PHASE05__ && view.includes('data-action="p04-home"')) view = view.replace('</header>', '</header>' + switcher('piano'))
     if (id !== renders) return
     app.innerHTML = view + nav('wealth')
     dispatchEvent(new Event('wealth:idle'))
@@ -209,7 +220,7 @@ app.addEventListener('click', async event => {
     if (ui.sheet) ui.sheet.busy = false
     // D87: the sheet belonged to another book or activation: it closes, the screens are read again from the active book,
     // and the operation needs a new, explicit confirmation there.
-    if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) { invalidateP04(); p04Reset() } }
+    if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) { invalidateP04(); p04Reset() } if (__PHASE05__) { invalidateP05(); p05Reset() } }
     toast(error.code ?? error.message)
     await render()
   }
@@ -249,16 +260,21 @@ const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 1
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
 // Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
-data.subscribe(() => { if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) invalidateP04(); if (globalThis.wealthIdle()) void render() })
+data.subscribe(() => { if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) invalidateP04(); if (__PHASE05__) invalidateP05(); if (globalThis.wealthIdle()) void render() })
 if (__PHASE03__) {
   Object.assign(actions, historyActions, m34Actions, m5Actions)
-  installHistory({ app, ui, render, openQuick, apply, methodsFor }); installM34({ app, ui, render }); installM5({ app, ui, render })
+  installHistory({ app, ui, render, openQuick, apply, methodsFor }); installM34({ app, ui, render, actions }); installM5({ app, ui, render })
   // A tab change from the navigation leaves the Phase 03 pages: their stacks start again next time.
-  app.addEventListener('click', event => { if (event.target.closest?.('[data-tab]')) { m34Reset(); m5Reset(); if (__PHASE04__) p04Reset() } }, true)
+  app.addEventListener('click', event => { if (event.target.closest?.('[data-tab]')) { m34Reset(); m5Reset(); if (__PHASE04__) p04Reset(); if (__PHASE05__) p05Reset() } }, true)
 }
 if (__PHASE04__) {
   Object.assign(actions, p04Actions)
   installP04({ app, ui, render, actions })
+}
+if (__PHASE05__) {
+  Object.assign(actions, p05Actions)
+  installP05({ app, ui, render, actions })
+  globalThis.wealthModeLabel = () => wealthMode() === 'patrimonio' ? 'Patrimonio' : 'Piano'
 }
 
 app.innerHTML = bootScreen()

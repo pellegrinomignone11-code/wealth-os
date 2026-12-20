@@ -430,14 +430,18 @@ async function financing(meta, command, clock, reader) {
   }
   if (v.contractTotal != null) cents(v.contractTotal, { nonnegative: true })
   requireThat(Array.isArray(v.assets ?? []) && (v.assets ?? []).length <= 10, 'FINANCING_INVALID')
+  // Assets guaranteed by the financing (D106, P05-B02): each with the explicit portion (0–1) of the financing's imputable
+  // balance attributed to it, or null (unknown → equity N/D). The known portions never exceed the whole: one debt, once.
   const seen = new Set()
+  let portions = 0n
   for (const a of v.assets ?? []) {
-    record(a, ['positionId', 'exposure'])
+    record(a, ['positionId', 'portion'])
     const p = await rec(reader, 'p5-position', identifier(a.positionId))
     requireThat(p && p.value.class === 'asset' && !seen.has(a.positionId), 'FINANCING_INVALID')
     seen.add(a.positionId)
-    if (a.exposure !== null) cents(a.exposure, { nonnegative: true }) // only explicitly attributed exposure (D106)
+    if (a.portion !== null) { const x = decimal(a.portion, { positive: true, code: 'FINANCING_INVALID' }); requireThat(x <= ONE, 'FINANCING_INVALID'); portions += x }
   }
+  requireThat(portions <= ONE, 'FINANCING_PORTIONS_EXCEED')
   for (const k of ['interestAccountId', 'costAccountId']) if (v[k]) await ofClass(reader, v[k], 'expense')
   let aggregate = null, liabilityId = v.liabilityId ?? null
   const changes = []

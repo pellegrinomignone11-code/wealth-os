@@ -136,7 +136,7 @@ test('P05-A01 · B01 · D02 · D07 · net worth 30k, shares, equity, installment
     date: '2026-06-02', share: '0.5', wholeValue: '22400000', amount: '11200000', equityId: 'equity' })
   // Mortgage that existed before: imputable 90.000 €; personal loan 22.000 €.
   await scoped(engine, { id: 'f1', action: 'wealth.financing', financingId: 'mutuo', expectedVersion: 0,
-    value: { nature: 'mortgage', label: 'Mutuo', contractTotal: '18000000', responsibility: '0.5', assets: [{ positionId: 'casa', exposure: '9000000' }] },
+    value: { nature: 'mortgage', label: 'Mutuo', contractTotal: '18000000', responsibility: '0.5', assets: [{ positionId: 'casa', portion: '1' }] },
     open: { date: '2026-06-02', balance: '9000000', equityId: 'equity' },
     terms: { from: '2026-06-02', rate: '0.0227', rateType: 'fixed', m: 12, n: 300, firstDue: '2026-06-05', payment: '42000', cost: '0' } })
   await scoped(engine, { id: 'f2', action: 'wealth.financing', financingId: 'prestito', expectedVersion: 0,
@@ -173,11 +173,18 @@ test('P05-A01 · B01 · D02 · D07 · net worth 30k, shares, equity, installment
     principal: '25000', interest: '17000', cost: '0', settlementId: 'bank' })), 'OK')
   // Principal beyond the balance is refused.
   assert.equal(await code(() => scoped(engine, { id: 'r4', action: 'wealth.prepay', financingId: 'prestito', expectedVersion: 1, date: '2026-06-08', amount: '2200001', settlementId: 'bank' })), 'PREPAYMENT_EXCEEDS_BALANCE')
-  // B01: equity with 60.000 € explicitly attributed → −4.000 € (never 50% of the debt deduced from 50% of the house).
-  await scoped(engine, { id: 'f5', action: 'wealth.financing', financingId: 'mutuo', expectedVersion: 3,
-    value: { nature: 'mortgage', label: 'Mutuo', contractTotal: '18000000', responsibility: '0.5', liabilityId: 'p5.mutuo', assets: [{ positionId: 'casa', exposure: '11600000' }] } })
+  // B01: another house, 50% of 112.000 €, with 60.000 € of debt imputed by contract → equity −4.000 € (never 50% of the
+  // debt deduced from 50% of the house).
+  await scoped(engine, { id: 'h2', action: 'wealth.asset', positionId: 'casa2', mode: 'open', create: { type: 'property', label: 'Casa 2' },
+    date: '2026-06-02', share: '0.5', wholeValue: '11200000', amount: '5600000', equityId: 'equity' })
+  await scoped(engine, { id: 'f5', action: 'wealth.financing', financingId: 'mutuo2', expectedVersion: 0,
+    value: { nature: 'mortgage', label: 'Mutuo 2', contractTotal: '9000000', responsibility: null, assets: [{ positionId: 'casa2', portion: '1' }] },
+    open: { date: '2026-06-02', balance: '6000000', equityId: 'equity' } })
   m = await model(port)
-  assert.equal(m.assets.find(a => a.id === 'casa').equity, -400000n)
+  assert.equal(m.assets.find(a => a.id === 'casa2').carrying, 5600000n)
+  assert.equal(m.assets.find(a => a.id === 'casa2').equity, -400000n)
+  assert.equal(await code(() => scoped(engine, { id: 'f6', action: 'wealth.financing', financingId: 'mutuo3', expectedVersion: 0,
+    value: { nature: 'mortgage', label: 'x', assets: [{ positionId: 'casa', portion: '0.6' }, { positionId: 'casa2', portion: '0.5' }] } })), 'FINANCING_PORTIONS_EXCEED')
   // D07: leasing has dues (commitments), no liability and no asset.
   const lease = m.financings.find(f => f.id === 'auto')
   assert.equal(lease.owed, null); assert.equal(lease.dues[0].expected, 35000n)
@@ -268,11 +275,11 @@ test('P05-B02/B03 · one mortgage on two assets, share sale, disposal, links; P0
   assert.equal((await readRows(port)).balances.get('bank'), 5000000n - 10300000n, 'cash −(price share + costs) once')
   // The same mortgage guarantees both: one liability, exposure attributed explicitly to each.
   await scoped(engine, { id: 'f1', action: 'wealth.financing', financingId: 'm', expectedVersion: 0,
-    value: { nature: 'mortgage', label: 'Mutuo', assets: [{ positionId: 'flat', exposure: '6000000' }, { positionId: 'box', exposure: '1000000' }] },
+    value: { nature: 'mortgage', label: 'Mutuo', assets: [{ positionId: 'flat', portion: '0.8' }, { positionId: 'box', portion: '0.2' }] },
     open: { date: '2026-03-01', balance: '7000000', equityId: 'equity' } })
   m = await model(port)
   assert.equal(m.now.groups.loans, 7000000n, 'one liability, never summed twice')
-  assert.equal(m.assets.find(a => a.id === 'flat').equity, 4000000n); assert.equal(m.assets.find(a => a.id === 'box').equity, 1000000n)
+  assert.equal(m.assets.find(a => a.id === 'flat').equity, 10000000n - 5600000n); assert.equal(m.assets.find(a => a.id === 'box').equity, 2000000n - 1400000n)
   // A revaluation is not income: PN up, bridge «assets», no cash.
   await scoped(engine, { id: 'v1', action: 'wealth.value', positionId: 'flat', expectedVersion: 1, equityId: 'equity',
     op: { date: '2026-05-01', price: '210000', currency: 'EUR', amount: '10500000' }, confirmed: { delta: '500000' } })

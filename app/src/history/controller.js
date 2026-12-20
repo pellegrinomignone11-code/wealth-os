@@ -178,7 +178,8 @@ export async function drawHistorySheet(s) {
   const h = await model()
   if (hooks.ui.sheet !== s) return drawHistory() // withdrawn: it belonged to the previous book
   const m = s.id ? h.byId.get(s.id) : null
-  if (s.kind === 'history-movement') return detailView(m, h, typeof __PHASE04__ !== 'undefined' && __PHASE04__ ? await (await import('../p04/controller.js')).movementPlanning(m) : '')
+  if (s.kind === 'history-movement') return detailView(m, h, (typeof __PHASE04__ !== 'undefined' && __PHASE04__ ? await (await import('../p04/controller.js')).movementPlanning(m) : '') +
+    (typeof __PHASE05__ !== 'undefined' && __PHASE05__ ? await (await import('../p05/controller.js')).movementWealth(m) : ''))
   if (s.kind === 'history-refund') return refundView(m, s)
   if (s.kind === 'history-reverse') {
     return reverseView(m, s)

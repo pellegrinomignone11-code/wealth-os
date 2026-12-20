@@ -61,7 +61,14 @@ export const distinctDues = items => [...new Map(items.map(i => [i.recurrenceId 
 // here as `cards`; without them (Phase 03 builds) the debts stay «da verificare» at the end of the month, as before.
 let cardHook = null
 export const setCardHook = f => { cardHook = f }
-export const cardsFor = async (view, today, plans) => cardHook && view ? cardHook(view, today, plans) : null
+// Phase 05 (D114): installments of the financings, appended to the card items by a Phase 05 build only.
+let extraHook = null
+export const setExtraHook = f => { extraHook = f }
+export const cardsFor = async (view, today, plans) => {
+  const cards = cardHook && view ? await cardHook(view, today, plans) : null
+  const extra = extraHook ? await extraHook(today) : []
+  return extra.length ? [...(cards ?? (view ? cardItems(view, today) : [])), ...extra] : cards
+}
 export function radarSummary(plans, prudential, view, today, days = 30, cards = null) {
   const items = [...calendar([...plans.recurrences, ...plans.retired], today, days, plans.decisions, { versions: plans.versions, changedOn: plans.changedOn }),
     ...(view ? cards ?? cardItems(view, today) : [])]

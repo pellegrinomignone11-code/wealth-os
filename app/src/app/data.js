@@ -193,6 +193,7 @@ async function seedDurably(progress) {
   const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at, { days: typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 140 : 75 })
   // D89: the Phase 04 QA book also holds a plan (synthetic): coverage, classification, recurrences, budgets, reserves.
   if (typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true) await (await import('../p04/seed.js')).seedPlanning(seeding, now().date, seeded.start, at)
+  if (typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true) await (await import('../p05/seed.js')).seedWealth(seeding, now().date, seeded.start)
   const raw = await seeding.exportBackup()
   const e = store.engine
   const p = await e.previewRestore(raw)
