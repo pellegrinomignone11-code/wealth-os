@@ -413,7 +413,8 @@ export function metricView(st, k) {
 // ---------- Home row and movement link ----------
 export const homeRow = (nw, privacy) => `<button class="list-row" data-action="p5-open" aria-label="Patrimonio netto${privacy ? '' : ''}">
   <span class="list-label">Patrimonio netto<span class="caption">Patrimonio · storico, portafoglio, beni, debiti</span></span><span class="list-value">${money(nw)}</span></button>`
-export const movementWealth = ({ canLink, canVerify, linked }) => linked ? E.section('Patrimonio', E.note(linked)) : (canLink || canVerify) ? E.section('Patrimonio', `<div class="pl-quiet">${canLink ? E.secondary('p5-link-asset', 'Collega a un bene') : ''}${canVerify ? E.secondary('p5-link-loan', 'È una rata') : ''}</div>`) : ''
+export const movementWealth = ({ assets, canVerify, linked }) => linked ? E.section('Patrimonio', E.note(linked)) : (assets.length || canVerify) ? E.section('Patrimonio',
+  `${assets.length ? E.rows(assets.map(a => E.row({ icon: 'home', label: 'Collega a ' + a.label, detail: 'reddito o costo di questo bene', action: 'p5-link-asset', id: a.id }))) : ''}${canVerify ? `<div class="pl-quiet">${E.secondary('p5-link-loan', 'È una rata già pagata')}</div>` : ''}`) : ''
 
 export const P05_CSS = `
 .wealth5 .w5-switch { margin: var(--s2) 0 var(--s3); }

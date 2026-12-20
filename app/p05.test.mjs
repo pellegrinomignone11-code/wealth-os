@@ -137,6 +137,17 @@ test('P05-U01b: a sale and a valuation through the screens, confirmation only af
   assert.match(loan, /Rata registrata\./)
   assert.equal(amount(loan, 'Mutuo'), principal, 'the effective balance falls by the principal only')
   assert.ok(owed0 > principal)
+  // A movement linked to the asset the person chooses (never an asset picked for them), once.
+  await page.locator('nav [data-tab=home]').click(); await page.waitForSelector('.home-links')
+  await page.click('[data-action=movements]'); await page.waitForSelector('.history')
+  await page.locator('.history [data-action=history-open]').filter({ hasText: 'Bar Centrale' }).first().click()
+  await page.waitForSelector('[data-action=p5-link-asset]')
+  assert.equal(await page.locator('[data-action=p5-link-asset]').count(), 2, 'one choice per asset')
+  await page.locator('[data-action=p5-link-asset][data-id=auto]').click()
+  await page.waitForTimeout(600)
+  const links = await page.evaluate(() => new Promise(resolve => { const r = indexedDB.open('wealth-os-p05-qa'); r.onsuccess = () => {
+    const g = r.result.transaction('records').objectStore('records').getAll(); g.onsuccess = () => { r.result.close(); resolve(g.result.filter(x => x.kind === 'p5-link').map(x => x.value.positionId)) } } }))
+  assert.deepEqual(links, ['auto'], 'linked to the chosen asset only')
   // Privacy: Home's eye hides the amounts in Patrimonio too, accessible labels included.
   await page.locator('nav [data-tab=home]').click(); await page.waitForSelector('.home-links')
   await tap(page, '[data-action=privacy]')

@@ -131,7 +131,8 @@ export async function movementWealth(mv) {
   const inst = st.model.financings.find(f => f.installments.some(i => i.eventId === mv.id))
   const linked = link ? `Collegato a ${st.model.positions.find(p => p.id === link.value.positionId)?.label ?? 'un bene'}.` : inst ? `Rata di ${inst.label}.` : ''
   p05.movement = mv.id
-  return V.movementWealth({ linked, canLink: !mv.reversedBy && ['expense', 'income', 'cardPurchase'].includes(mv.kind) && st.model.assets.length > 0,
+  const canLink = !mv.reversedBy && ['expense', 'income', 'cardPurchase'].includes(mv.kind)
+  return V.movementWealth({ linked, assets: canLink ? st.model.assets.filter(a => a.state === 'active') : [],
     canVerify: !mv.reversedBy && ['expense', 'transfer'].includes(mv.kind) && st.model.financings.some(f => f.nature !== 'leasing') })
 }
 
@@ -300,8 +301,8 @@ export const p05Actions = {
   },
   'p5-unlink': async (s, el) => { const p = top(), wb = await S.wealthBase(), r = wb.rows.records.find(x => x.kind === 'p5-link' && x.key === el.dataset.id)
     if (await write(p, () => S.send({ id: S.nextId('p5-unl'), action: 'wealth.link', positionId: r.value.positionId, eventId: r.key, role: r.value.role, remove: true }, p.bound))) p05.notice = 'Collegamento rimosso.' },
-  'p5-link-asset': async () => { const wb = await S.wealthBase(), mv = wb.rows.events.find(e => e.id === p05.movement)
-    const a = wb.model.assets.find(x => x.state === 'active')
+  'p5-link-asset': async (s, el) => { const wb = await S.wealthBase(), mv = wb.rows.events.find(e => e.id === p05.movement)
+    const a = wb.model.assets.find(x => x.id === el.dataset.id && x.state === 'active') // the asset the person chose
     if (!mv || !a) return
     const role = mv.kind === 'income' ? 'income' : 'cost'
     try { await S.send({ id: S.nextId('p5-lnk'), action: 'wealth.link', positionId: a.id, eventId: mv.id, role }, data.shownScope()); S.invalidateWealth(); hooks.ui.sheet = null; p05.notice = null }
