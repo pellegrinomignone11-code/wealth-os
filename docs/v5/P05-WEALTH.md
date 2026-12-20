@@ -167,7 +167,7 @@ eseguito. Le voci prima BLOCKED dal mandato sul nucleo sono attive (direttiva de
 
 ## 8. Evidenze locali (sul candidato consegnato)
 
-- Motore: tutte le suite Node (Phase 01–05, conti, integrazione, compat, sperimentali, QA, runtime) 322 PASS, 0 FAIL;
+- Motore: suite CI "Motore V5" + "Integrazione V5" (31 file) 267 PASS, compatibilità storica e prototipi 64 PASS, 0 FAIL;
   Phase 05 29 PASS (`commands.test.js` 10, `model.test.js` 8 con oracolo indipendente su 400 sequenze,
   `core.test.js` 11 per C1–C5, incluso il test generativo C3 non vacuo); `npm test` 66 PASS.
 - IndexedDB nativo (Chromium): Foundation, conti, Phase 03, Phase 04, Phase 05 (P05-N1, P05-N2) 27 PASS, 1 SKIP
