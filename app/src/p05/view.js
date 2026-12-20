@@ -101,6 +101,8 @@ export function portfolioView(st) {
     ${E.rows([E.row({ icon: 'coins', label: 'Risultato e proventi', detail: `Latente ${res.unrealized === null ? 'N/D' : plain(res.unrealized)} · proventi netti ${plain(res.income)}`, trailing: ms(res.total), action: 'p5-go', id: 'results' }),
       ...broker.map(a => E.row({ icon: 'accounts', label: a.label, detail: 'Liquidità del broker (non inclusa nel valore strumenti)', trailing: money(st.model.now.lines.find(l => l.accountId === a.id)?.minor ?? 0n) })),
       E.row({ icon: 'percent', label: 'Allocazione e target', action: 'p5-go', id: 'allocation' })])}
+    ${st.model.legacy.length ? E.section('Aggregati da scomporre', E.rows(st.model.legacy.map(a => E.row({ icon: 'layers', label: a.label, detail: 'Saldo storico senza dettaglio: scomponilo nelle posizioni reali',
+      trailing: money(a.balance), action: 'p5-split', id: a.id })))) : ''}
     ${E.primary('p5-trade', 'Nuova operazione', { glyphName: 'plus' })}
     ${E.note('Gli investimenti non sono liquidità disponibile: la Disponibilità libera del Piano non li conta.')}` })
 }
@@ -131,7 +133,8 @@ export function instrumentView(st, p) {
     <div class="pl-quiet">${E.secondary('p5-price', 'Aggiorna prezzo', p.id)}${E.secondary('p5-income', 'Provento', p.id)}${p.s.qty === 0n ? E.secondary('p5-archive', 'Archivia', p.id) : ''}</div>
     ${E.section('Operazioni', E.rows(ops.map(o => E.row({ icon: o.type === 'buy' ? 'plus' : o.type === 'sell' ? 'coins' : o.type === 'value' ? 'trend' : 'calendar',
       label: OPS[o.type], detail: `${day(o.date)}${o.quantity && ['buy', 'sell'].includes(o.type) ? ' · ' + qty(decimalOf(o.quantity)) + ' quote' : ''}${o.fee && o.fee !== '0' ? ' · commissione ' + plain(BigInt(o.fee)) : ''}`,
-      trailing: o.amount ? money(BigInt(o.amount)) : '', action: ['buy', 'sell'].includes(o.type) ? 'p5-correct' : '', id: String(o.n) }))), { count: ops.length })}` })
+      trailing: o.amount ? money(BigInt(o.amount)) : '', action: ['buy', 'sell', 'value', 'income'].includes(o.type) ? 'p5-correct' : '', id: String(o.n) }))), { count: ops.length })}
+    ${ops.some(o => ['buy', 'sell', 'value', 'income'].includes(o.type)) ? E.note('Tocca un’operazione per correggerla: la catena successiva viene ricalcolata e compensata alle sue date, l’originale resta nello storico.') : ''}` })
 }
 const OPS = { buy: 'Acquisto', sell: 'Vendita', value: 'Valutazione', income: 'Provento', adopt: 'Apertura (posizione esistente)', open: 'Apertura (bene posseduto)', dispose: 'Dismissione' }
 const decimalOf = text => { const [w, f = ''] = String(text).split('.'); const neg = w.startsWith('-'); const v = BigInt(neg ? w.slice(1) : w) * 100000000n + BigInt((f + '00000000').slice(0, 8)); return neg ? -v : v }
@@ -259,7 +262,7 @@ export function debtsView(st) {
   const g = st.model.now.groups
   return page(st, { title: 'Debiti e impegni', back: 'p5-back', aside: E.headAction('p5-loan-new', 'Nuovo'), body: `
     ${centre('Passività', money(st.model.now.liabilities), 'Capitale residuo imputabile, scoperti e carte')}
-    ${E.section('Finanziamenti', owned.length ? E.rows(owned.map(f => E.row({ icon: f.nature === 'mortgage' ? 'home' : 'calendar', label: f.label, statusText: f.open.some(d => d.state === 'overdue') ? 'Scaduto, da confermare' : f.verifying ? 'Da verificare' : '',
+    ${E.section('Finanziamenti', owned.length ? E.rows(owned.map(f => E.row({ icon: f.nature === 'mortgage' ? 'home' : 'calendar', label: f.label, statusText: f.state === 'cancelled' ? 'Annullato' : f.open.some(d => d.state === 'overdue') ? 'Scaduto, da confermare' : f.verifying ? 'Da verificare' : '',
       detail: `${NATURE[f.nature]}${f.current?.payment ? ' · rata ' + plain(BigInt(f.current.payment)) : ''}`, trailing: m(f.owed), action: 'p5-loan', id: f.id }))) : E.empty('Nessun finanziamento registrato', 'calendar'))}
     ${(g.overdraft || g.cardDebt || g.otherLiabilities) ? E.section('Altre passività', E.rows([g.overdraft ? E.row({ label: 'Scoperti', trailing: money(g.overdraft) }) : '', g.cardDebt ? E.row({ label: 'Debiti carte', trailing: money(g.cardDebt) }) : '', g.otherLiabilities ? E.row({ label: 'Altre passività', trailing: money(g.otherLiabilities) }) : ''].filter(Boolean))) : ''}
     ${leases.length ? E.section('Leasing (impegni, non patrimonio)', E.rows(leases.map(f => E.row({ icon: 'transport', label: f.label, detail: `canone ${f.current?.payment ? plain(BigInt(f.current.payment)) : 'N/D'} · ${f.open.length} canoni residui`, action: 'p5-loan', id: f.id })))) : ''}` })
@@ -275,6 +278,9 @@ export function loanView(st, f) {
     ${E.note('Il veicolo in leasing non è un bene posseduto e il riscatto facoltativo non è un debito certo. I canoni sono impegni nel Piano e nel Radar.')}
     ${next ? E.primary('p5-pay', 'Registra canone', { glyphName: 'check', id: f.id }) : ''}
     ${E.section('Canoni', E.rows(f.dues.slice(0, 12).map(d => E.row({ label: day(d.date), statusText: DUE[d.state], trailing: m(d.expected) }))))}` })
+  if (f.state === 'cancelled') return page(st, { title: f.label, back: 'p5-back', body: `
+    ${centre(NATURE[f.nature], money(0n), 'Erogazione annullata')}
+    ${E.note(`Erogazione del ${day(f.disbursement?.date)} annullata il ${day(f.cancelled?.date)}: i movimenti restano nello storico, compensati da uno storno.`)}` })
   return page(st, { title: f.label, back: 'p5-back', aside: E.headAction('p5-terms', 'Condizioni', f.id), body: `
     ${centre(NATURE[f.nature], m(f.owed), 'Capitale residuo effettivo')}
     ${f.current?.principal ? `${stack([{ v: f.owed ?? 0n, tone: 'd' }, { v: BigInt(f.current.principal) > (f.owed ?? 0n) ? BigInt(f.current.principal) - (f.owed ?? 0n) : 0n, tone: 'a' }], 'Capitale residuo e rimborsato')}<p class="w5-under"><span>Residuo</span><span>Rimborsato</span></p>` : ''}
@@ -283,11 +289,14 @@ export function loanView(st, f) {
       ${E.kv('Tasso nominale (TAN)', f.current ? `${qty(decimalOf(f.current.rate) * 100n)} %${f.current.rateType === 'variable' ? ' variabile' : ' fisso'}` : 'N/D')}
       ${f.current?.cap ? E.kv('Cap', `${qty(decimalOf(f.current.cap) * 100n)} %`) : ''}${f.current?.taeg ? E.kv('TAEG (informativo)', `${qty(decimalOf(f.current.taeg) * 100n)} %`) : ''}
       ${E.kv('Rimborsato finora', money(repaid))}${E.kv('Interessi pagati', money(f.paidInterest))}
-      ${f.contractTotal ? E.kv('Debito totale del contratto', money(BigInt(f.contractTotal))) : ''}${f.responsibility ? E.kv('Tua responsabilità', sharePct(decimalOf(f.responsibility))) : ''}</div>
+      ${f.contractTotal ? E.kv('Debito totale del contratto', money(BigInt(f.contractTotal))) : ''}${f.responsibility ? E.kv('Tua responsabilità', sharePct(decimalOf(f.responsibility))) : ''}
+      ${f.disbursement ? E.kv('Erogazione', `${money(BigInt(f.disbursement.received))}<span class="caption"> ricevuti il ${day(f.disbursement.date)} · costi ${plain(BigInt(f.disbursement.costs))}</span>`) : ''}
+      ${f.binding ? E.kv('Ricorrenza del Radar', `${escape(f.bindingLabel ?? 'collegata')}<span class="caption"> dal ${day(f.binding.from)}</span>`) : ''}</div>
     ${f.verifying ? E.note(`${f.verifying} ${f.verifying === 1 ? 'pagamento' : 'pagamenti'} con quota capitale da verificare: il residuo non li considera finché non sono ripartiti.`) : ''}
     <div class="w5-actions">${E.primary('p5-pay', 'Registra pagamento', { glyphName: 'check', id: f.id })}</div>
-    <div class="pl-quiet">${E.secondary('p5-sim-prepay', 'Simula rimborso extra', f.id)}${E.secondary('p5-schedule', 'Rate e piano', f.id)}</div>
-    ${E.section('Prossime rate', E.rows(f.open.slice(0, 4).map(d => E.row({ label: day(d.date), statusText: DUE[d.state], detail: d.estimated ? 'importo stimato' : '', trailing: m(d.expected) }))))}
+    <div class="pl-quiet">${E.secondary('p5-sim-prepay', 'Simula rimborso extra', f.id)}${E.secondary('p5-schedule', 'Rate e piano', f.id)}${f.binding ? '' : E.secondary('p5-bind', 'Collega al Radar', f.id)}${f.disbursement && f.paidPrincipal === 0n && !f.installments.some(i => !i.reversed) ? E.secondary('p5-cancel', 'Annulla erogazione', f.id) : ''}</div>
+    ${f.binding ? E.note('Le rate sono le scadenze della ricorrenza collegata: un solo impegno in Radar, Piano, Disponibilità libera, Autonomia e calendario. Una rata copre la scadenza per l’uscita di cassa; il debito scende della quota capitale; la spesa economica è interessi e costi.')
+      : E.section('Prossime rate', E.rows(f.open.slice(0, 4).map(d => E.row({ label: day(d.date), statusText: DUE[d.state], detail: d.estimated ? 'importo stimato' : '', trailing: m(d.expected) }))))}
     ${E.note('Il piano è un modello dichiarato (rata costante sul TAN), non il piano della banca: non modifica mai il capitale effettivo.')}` })
 }
 const DUE = { paid: 'Pagato', partial: 'Pagato in parte', verify: 'Da verificare', overdue: 'Scaduto, da confermare', planned: 'Previsto' }
@@ -295,36 +304,113 @@ export function scheduleView(st, f) {
   const plan = f.plan && !f.plan.nd ? f.plan : null
   const done = f.installments.slice().reverse()
   return page(st, { title: 'Rate e piano', back: 'p5-back', body: `
-    ${E.section('Pagamenti effettivi', done.length ? E.rows(done.map(i => E.row({ label: day(i.date), statusText: i.reversed ? 'Annullata' : i.state === 'verify' ? 'Da verificare' : '',
-      detail: i.principal === null ? 'quota capitale non nota' : `${plain(BigInt(i.principal))} capitale · ${plain(BigInt(i.interest))} interessi${i.cost !== '0' ? ' · ' + plain(BigInt(i.cost)) + ' costi' : ''}`, trailing: money(BigInt(i.total)) }))) : E.empty('Nessun pagamento registrato'), { count: done.length })}
+    ${E.section('Pagamenti effettivi', done.length ? E.rows(done.map(i => E.row({ label: day(i.date), statusText: i.reversed ? (i.state === 'aligned' ? 'Ripartito' : 'Annullata') : i.state === 'verify' ? 'Da verificare' : '',
+      action: i.state === 'verify' && !i.reversed ? 'p5-align' : '', id: i.state === 'verify' && !i.reversed ? i.eventId : '',
+      detail: i.state === 'aligned' ? 'registrato come spesa generica, poi ripartito' : i.principal === null ? 'quota capitale non nota · tocca per ripartire' : `${plain(BigInt(i.principal))} capitale · ${plain(BigInt(i.interest))} interessi${i.cost !== '0' ? ' · ' + plain(BigInt(i.cost)) + ' costi' : ''}${i.aligned ? ' · ripartito da una spesa' : ''}`, trailing: money(BigInt(i.total)) }))) : E.empty('Nessun pagamento registrato'), { count: done.length })}
     ${E.section('Piano stimato (modello)', plan ? `<div class="w5-table" role="table" aria-label="Piano stimato">${plan.rows.slice(0, 24).map(r => `<p role="row"><span>${day(r.date)}</span><span>${money(r.principal)}</span><span>${money(r.interest)}</span><span>${money(r.balance)}</span></p>`).join('')}</div>
       <p class="caption">Data · capitale · interessi · residuo. ${plan.rows.length > 24 ? `Prime 24 di ${plan.rows.length}.` : ''} Interessi stimati totali ${plain(plan.totals.interest)}.</p>` : E.note('Piano N/D: ' + (ND[f.plan?.nd] ?? 'condizioni incomplete')))}` })
 }
 export function payView(st, f, loan) {
   const lease = loan.nature === 'leasing'
   return page(st, { title: lease ? 'Registra canone' : 'Registra pagamento', back: 'p5-back', body: `
-    ${lease ? '' : E.segmented('p5-paymode', [['installment', 'Rata'], ['prepay', 'Rimborso extra'], ['verify', 'Già registrato']], id => id === f.mode, 'Tipo')}
-    ${f.mode !== 'prepay' ? E.chips('p5-duekey', loan.open.slice(0, 6).map(d => [d.key, `${day(d.date)}${d.state === 'overdue' ? ' · scaduta' : ''}`]), id => id === f.dueKey) : ''}
-    ${f.mode === 'installment' ? `${lease ? '' : E.field('Quota capitale €', 'p5-principal', f.principalText, 'inputmode="decimal"')}${E.field(lease ? 'Canone €' : 'Interessi €', 'p5-interest', f.interestText, 'inputmode="decimal"')}${E.field('Costi €', 'p5-cost', f.costText, 'inputmode="decimal"')}` : ''}
+    ${lease ? '' : E.segmented('p5-paymode', [['installment', 'Rata'], ['prepay', 'Rimborso extra'], ['verify', 'Già registrato'], ['align', 'Ripartisci']], id => id === f.mode, 'Tipo')}
+    ${f.bound4 && f.mode === 'installment' ? `${E.note(`Scadenze della ricorrenza «${f.bound4.label ?? ''}» del Radar.`)}${E.chips('p5-duekey', f.bound4.dues.slice(0, 6).map(d => [d.due, `${day(d.due)} · ${plain(d.amount)}${d.status === 'overdue' ? ' · scaduta' : d.status === 'partial' ? ' · residuo' : ''}`]), id => id === f.dueKey)}`
+      : ['installment', 'verify', 'align'].includes(f.mode) && !(f.mode === 'align' && f.bound4) ? E.chips('p5-duekey', loan.open.slice(0, 6).map(d => [d.key, `${day(d.date)}${d.state === 'overdue' ? ' · scaduta' : ''}`]), id => id === f.dueKey) : ''}
+    ${f.mode === 'installment' || f.mode === 'align' ? `${lease ? '' : E.field('Quota capitale €', 'p5-principal', f.principalText, 'inputmode="decimal"')}${E.field(lease ? 'Canone €' : 'Interessi €', 'p5-interest', f.interestText, 'inputmode="decimal"')}${E.field('Costi €', 'p5-cost', f.costText, 'inputmode="decimal"')}` : ''}
     ${f.mode === 'prepay' ? `${E.field('Capitale rimborsato €', 'p5-principal', f.principalText, 'inputmode="decimal"')}${E.field('Costo di estinzione €', 'p5-cost', f.costText, 'inputmode="decimal"')}` : ''}
-    ${f.mode === 'verify' ? E.rows(f.candidates.map(c => E.row({ label: c.label, detail: day(c.date), trailing: money(c.minor), selected: f.eventId === c.id, action: 'p5-pick', id: c.id }))) : ''}
-    ${f.mode !== 'verify' ? `${E.field('Data (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}${E.chips('p5-account', st.cash.map(a => [a.id, a.label]), id => id === f.accountId)}` : ''}
-    ${f.total !== null ? `<div class="ed-rows w5-kv">${E.kv('Uscita dal conto', money(-f.total))}${lease ? '' : E.kv('Capitale residuo dopo', m(loan.owed === null ? null : loan.owed - f.principal))}${E.kv('Patrimonio netto', ms(-(f.total - f.principal)))}</div>` : ''}
+    ${['verify', 'align'].includes(f.mode) ? (f.candidates.length ? E.rows(f.candidates.map(c => E.row({ label: c.label, detail: `${day(c.date)}${c.verify ? ' · da verificare' : ''}`, trailing: money(c.minor), selected: f.eventId === c.id, action: 'p5-pick', id: c.id }))) : E.empty('Nessun movimento disponibile')) : ''}
+    ${diffChoice(f)}
+    ${!['verify', 'align'].includes(f.mode) ? `${E.field('Data (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}${E.chips('p5-account', st.cash.map(a => [a.id, a.label]), id => id === f.accountId)}` : ''}
+    ${f.mode === 'align' && f.total !== null ? `<div class="ed-rows w5-kv">${E.kv('Nuova uscita dal conto', money(0n))}${E.kv('Debito', ms(-f.principal))}${E.kv('Spesa economica', money(f.total - f.principal))}</div>` : ''}
+    ${f.total !== null && f.mode !== 'align' ? `<div class="ed-rows w5-kv">${E.kv('Uscita dal conto', money(-f.total))}${lease ? '' : E.kv('Capitale residuo dopo', m(loan.owed === null ? null : loan.owed - f.principal))}${E.kv('Patrimonio netto', ms(-(f.total - f.principal)))}</div>` : ''}
     ${E.formError(f.error)}${E.primary('p5-pay-confirm', 'Conferma', { disabled: f.busy })}
-    ${E.note(f.mode === 'verify' ? 'Il movimento è già nel libro: la rata risulta pagata senza una seconda uscita. La quota capitale resta da verificare: nessuna ripartizione inventata.'
+    ${E.note(f.mode === 'align' ? 'La spesa già registrata diventa la rata che era: stessa data e stessa uscita, ripartita in capitale (riduce il debito), interessi e costi (spesa economica). L’originale resta nello storico, compensato.'
+      : f.mode === 'verify' ? 'Il movimento è già nel libro: la rata risulta pagata senza una seconda uscita. La quota capitale resta da verificare: nessuna ripartizione inventata.'
       : 'Capitale: riduce il debito, non è un consumo. Interessi e costi sono costi economici. La scadenza risulta pagata una sola volta.')}` })
 }
 export function termsView(st, f) {
   return page(st, { title: f.financingId ? 'Condizioni' : 'Nuovo finanziamento', back: 'p5-back', body: `
     ${f.financingId ? E.note('Le nuove condizioni valgono dalla loro data: rate già maturate e capitale effettivo non cambiano.') : `${E.chips('p5-nature', Object.entries(NATURE), id => id === f.nature)}${E.field('Nome', 'p5-label', f.label)}
-      ${f.nature !== 'leasing' ? E.field('Capitale residuo oggi €', 'p5-balance', f.balanceText, 'inputmode="decimal"') : ''}`}
+      ${f.nature !== 'leasing' ? `${E.segmented('p5-origin', [['existing', 'Debito esistente'], ['new', 'Nuova erogazione']], id => id === f.origin, 'Origine')}
+        ${E.field(f.origin === 'new' ? 'Capitale finanziato €' : 'Capitale residuo oggi €', 'p5-balance', f.balanceText, 'inputmode="decimal"')}
+        ${f.origin === 'new' ? `${E.field('Costi iniziali € (istruttoria, imposte)', 'p5-upfront', f.upfrontText, 'inputmode="decimal"')}${E.chips('p5-account', st.cash.map(a => [a.id, a.label]), id => id === f.accountId)}${disbursePreview(f)}` : ''}` : ''}`}
     ${E.field(f.nature === 'leasing' ? 'Canone €' : 'Rata contrattuale €', 'p5-payment', f.paymentText, 'inputmode="decimal"')}
     ${f.nature !== 'leasing' ? `${E.field('TAN % annuo', 'p5-rate', f.rateText, 'inputmode="decimal"')}${E.segmented('p5-ratetype', [['fixed', 'Fisso'], ['variable', 'Variabile']], id => id === f.rateType, 'Tasso')}
       ${f.rateType === 'variable' ? E.field('Cap % (facoltativo)', 'p5-cap', f.capText, 'inputmode="decimal"') : ''}${E.field('TAEG % (informativo)', 'p5-taeg', f.taegText, 'inputmode="decimal"')}` : E.field('Riscatto facoltativo €', 'p5-buyout', f.buyoutText, 'inputmode="decimal"')}
     ${E.field('Rate residue', 'p5-n', f.nText, 'inputmode="numeric"')}${E.field('Prossima scadenza (gg/mm/aaaa)', 'p5-first', f.firstText, 'inputmode="numeric"')}
-    ${E.field('Valida dal (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}
+    ${E.field(!f.financingId && f.origin === 'new' && f.nature !== 'leasing' ? 'Data dell’erogazione (gg/mm/aaaa)' : 'Valida dal (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}
     ${E.formError(f.error)}${E.primary('p5-terms-save', 'Salva', { disabled: f.busy })}
-    ${!f.financingId && f.nature !== 'leasing' ? E.note('Un debito che esisteva già entra con la sua apertura, per la parte a tuo carico. Una nuova erogazione richiede un intervento sul motore (mandato C1) e per ora non è disponibile.') : ''}` })
+    ${!f.financingId && f.nature !== 'leasing' ? E.note(f.origin === 'new' ? 'Erogazione: il conto riceve il netto, il debito è il capitale finanziato, i costi iniziali sono una spesa. Il capitale ricevuto non è un reddito: il patrimonio cambia solo dei costi.'
+      : 'Un debito che esisteva già entra con la sua apertura, per la parte a tuo carico: non è un’entrata né una spesa.') : ''}` })
+}
+
+// C1: received = financed capital − initial costs, shown before saving; the engine checks the same rule.
+function disbursePreview(f) {
+  const debt = euroText(f.balanceText), costs = String(f.upfrontText ?? '').trim() === '' ? 0n : euroText(f.upfrontText)
+  if (!debt || costs === null || costs >= debt) return ''
+  return `<div class="ed-rows w5-kv">${E.kv('Accredito sul conto', money(debt - costs))}${E.kv('Debito', money(debt))}${E.kv('Costi iniziali (spesa)', money(costs))}${E.kv('Patrimonio netto', ms(-costs))}</div>`
+}
+const euroText = t => { const x = String(t ?? '').trim().replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'); if (!/^\d{1,13}(\.\d{1,2})?$/.test(x)) return null; const [w, d = ''] = x.split('.'); return BigInt(w) * 100n + BigInt((d + '00').slice(0, 2)) }
+// C4: the amount paid differs from the due's: the person says whether it is partial or the due's real amount (D77).
+function diffChoice(f) {
+  const due = f.bound4 && f.mode === 'installment' ? f.bound4.dues.find(d => d.due === f.dueKey) : null
+  if (!due || f.total === null || f.total === due.amount) return ''
+  return `${E.note(`Importo diverso dalla scadenza (${plain(due.amount)}).`)}${E.chips('p5-diff', [...(f.total < due.amount ? [['partial', 'Pagamento parziale']] : []), ['final', 'Importo reale della scadenza']], id => id === f.difference)}`
+}
+
+// ---------- C3 · Correction of an operation ----------
+export function correctView(st, f, pos) {
+  const r = f.preview, trade = ['buy', 'sell'].includes(f.type)
+  return page(st, { title: 'Correggi ' + (OPS[f.type] ?? '').toLowerCase(), back: 'p5-back', body: `
+    ${centre(pos.label, money(pos.carrying), `${qty(pos.s.qty)} quote oggi`)}
+    ${trade ? `${E.field('Quantità', 'p5-qty', f.qtyText, 'inputmode="decimal"')}${E.field('Prezzo unitario', 'p5-price', f.priceText, 'inputmode="decimal"')}${E.field('Commissione €', 'p5-fee', f.feeText, 'inputmode="decimal"')}
+      ${f.type === 'sell' ? E.field('Imposta trattenuta €', 'p5-tax', f.taxText, 'inputmode="decimal"') : ''}` : ''}
+    ${f.type === 'value' ? E.field('Prezzo unitario', 'p5-price', f.priceText, 'inputmode="decimal"') : ''}
+    ${f.type === 'income' ? `${E.field('Importo lordo €', 'p5-gross', f.grossText, 'inputmode="decimal"')}${E.field('Ritenuta €', 'p5-tax', f.taxText, 'inputmode="decimal"')}` : ''}
+    ${E.field('Data (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}
+    ${E.field('Motivo (obbligatorio)', 'p5-reason', f.reason)}
+    ${r ? E.section('Catena ricalcolata', `<div class="ed-rows w5-kv">${E.kv('Quantità', `${qty(r.quantity)}<span class="caption"> prima ${qty(r.before.quantity)}</span>`)}
+      ${E.kv('Valore di carico', `${money(r.carrying)}<span class="caption"> prima ${plain(r.before.carrying ?? pos.carrying)}</span>`)}${E.kv('Costo residuo', m(r.cost))}
+      ${E.kv('Realizzato lordo', ms(r.realized))}${E.kv('Patrimonio netto', ms(r.carrying - pos.carrying))}</div>`) : ''}
+    ${E.formError(f.error)}
+    ${r ? E.primary('p5-fix-confirm', 'Applica correzione', { disabled: f.busy }) : E.primary('p5-fix-preview', 'Anteprima', { glyphName: 'scale', disabled: f.busy })}
+    ${E.note('Le operazioni successive vengono ricalcolate con le regole del contratto: quelle che cambiano sono stornate alle loro date e registrate di nuovo, le altre restano. Nessuna quantità può diventare negativa a nessuna data; i periodi chiusi non si toccano.')}` })
+}
+
+// ---------- C1 · Cancel a disbursement ----------
+export function cancelView(st, f, loan) {
+  return page(st, { title: 'Annulla erogazione', back: 'p5-back', body: `
+    ${centre(loan.label, money(BigInt(loan.disbursement.debt)), `erogato il ${day(loan.disbursement.date)}`)}
+    <div class="ed-rows w5-kv">${E.kv('Uscita dal conto', money(-BigInt(loan.disbursement.received)))}${E.kv('Debito', ms(-BigInt(loan.disbursement.debt)))}${E.kv('Patrimonio netto', ms(BigInt(loan.disbursement.costs)))}</div>
+    ${E.field('Motivo (obbligatorio)', 'p5-reason', f.reason)}
+    ${E.formError(f.error)}${E.primary('p5-cancel-confirm', 'Annulla erogazione', { disabled: f.busy })}
+    ${E.note('Solo un’erogazione senza rate: l’evento viene stornato, non cancellato. Per un errore negli importi annulla e registra di nuovo.')}` })
+}
+
+// ---------- C4 · Link a financing to a Radar recurrence ----------
+export function bindView(st, f, loan) {
+  return page(st, { title: 'Collega al Radar', back: 'p5-back', body: `
+    ${centre(loan.label, m(loan.current?.payment ? BigInt(loan.current.payment) : null), 'Rata contrattuale')}
+    ${f.options.length ? E.section('Ricorrenza del Radar', E.rows(f.options.map(o => E.row({ icon: 'calendar', label: o.label, detail: o.anchor ? 'dal ' + day(o.anchor) : '', trailing: money(o.minor), selected: f.recurrenceId === o.id, action: 'p5-bind-pick', id: o.id }))))
+      : E.empty('Nessuna ricorrenza in uscita da collegare', 'calendar')}
+    ${E.field('Dalla scadenza del (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}
+    ${E.formError(f.error)}${E.primary('p5-bind-confirm', 'Collega', { disabled: f.busy || !f.options.length })}
+    ${E.note('Scegli tu la ricorrenza: importo o descrizione uguali non bastano a dire che è la stessa rata. Da quella data le rate del finanziamento sono le scadenze della ricorrenza: un solo impegno. Le decisioni già registrate non cambiano.')}` })
+}
+
+// ---------- C5 · Split a legacy aggregate ----------
+export function splitView(st, f) {
+  const a = st.model.legacy.find(x => x.id === f.sourceId)
+  const r = f.preview
+  return page(st, { title: 'Scomponi aggregato', back: 'p5-back', body: `
+    ${centre(a?.label ?? 'Aggregato', a ? money(a.balance) : 'N/D', 'Saldo da scomporre')}
+    ${f.parts.map((x, i) => E.section(`Parte ${i + 1}`, `${E.field('Strumento', `p5-sp-${i}-label`, x.label)}${E.chips('p5-split-type', Object.entries(TYPE).map(([k, l]) => [`${i}:${k}`, l]), id => id === `${i}:${x.type}`)}
+      ${E.field('Valore €', `p5-sp-${i}-amount`, x.amount, 'inputmode="decimal"')}${E.field('Quantità posseduta', `p5-sp-${i}-qty`, x.qty, 'inputmode="decimal"')}${E.field('Costo di carico € (facoltativo)', `p5-sp-${i}-cost`, x.cost, 'inputmode="decimal"')}`)).join('')}
+    ${f.parts.length < 10 ? `<div class="pl-quiet">${E.secondary('p5-split-add', 'Aggiungi parte')}</div>` : ''}
+    ${r ? E.section('Anteprima', `<div class="ed-rows w5-kv">${E.kv('Totale delle parti', money(r.total))}${E.kv('Resta sull’aggregato', money(r.rest))}${E.kv('Patrimonio netto', 'invariato')}${E.kv('Liquidità', 'invariata')}</div>`) : ''}
+    ${E.formError(f.error)}
+    ${r ? E.primary('p5-split-confirm', 'Conferma scomposizione', { disabled: f.busy }) : E.primary('p5-split-preview', 'Anteprima', { glyphName: 'scale', disabled: f.busy })}
+    ${E.note('Una riclassificazione: nessuna entrata, nessuna spesa, nessun duplicato. Il costo storico resta N/D se non lo indichi: nessun prezzo d’acquisto inventato. La provenienza resta nello storico di ogni posizione.')}` })
 }
 
 // ---------- 21–23 · Simulations ----------

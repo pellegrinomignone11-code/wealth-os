@@ -38,7 +38,9 @@ const romeInstant = (date, hour, minute) => {
   const local = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', hourCycle: 'h23' }).format(new Date(guess)))
   return new Date(guess - (((local - hour) % 24 + 24) % 24) * 3600000).toISOString()
 }
-export async function seedBook(ctx, today, progress = () => {}, recordedAt = () => {}, { days = 75 } = {}) {
+// `legacy` (Phase 05 QA only): creates and activates the book itself — a Foundation book promoted to accounts, holding
+// an aggregate as a V4 book would — instead of an empty accounts book; its equity account is already there.
+export async function seedBook(ctx, today, progress = () => {}, recordedAt = () => {}, { days = 75, legacy = null } = {}) {
   const { engine } = ctx
   const rnd = random(20261212)
   const start = addDays(new Date(today + 'T00:00:00Z'), -days) // Phase 04 QA: a longer history (confirmed months)
@@ -46,10 +48,13 @@ export async function seedBook(ctx, today, progress = () => {}, recordedAt = () 
   const index = []
   let n = 0
   const send = async command => { n++; if (n % 20 === 0) progress(n); return engine.dispatch(command, await engine.context()) }
-  const expected = await engine.context()
-  const book = await engine.stageEmpty('demo-book', 'Europe/Rome', expected)
-  await engine.activate(book.bookId, expected, book.checksum)
-  const technical = [['equity', 'equity', 'Patrimonio iniziale'],
+  if (legacy) await legacy(opening)
+  else {
+    const expected = await engine.context()
+    const book = await engine.stageEmpty('demo-book', 'Europe/Rome', expected)
+    await engine.activate(book.bookId, expected, book.checksum)
+  }
+  const technical = [...(legacy ? [] : [['equity', 'equity', 'Patrimonio iniziale']]),
     ...Object.entries(CATEGORIES).map(([id, label]) => [id, 'expense', label])]
   for (const [id, cls, label] of technical) await send({ id: 'setup-' + id, action: 'account',
     account: { id, class: cls, label, currency: 'EUR', openingDate: '2000-01-01', monetary: false } })

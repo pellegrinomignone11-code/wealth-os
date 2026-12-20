@@ -70,6 +70,7 @@ export async function compileSnapshot(snapshot, phase03 = null) {
     audit.push(plan ? { ...change.audit, plan } : change.audit)
     claims.set(key, { type: 'command', key: command.id, value: change.audit.sequence })
     if (change.account) accounts.set(change.account.id, change.account)
+    for (const account of change.accounts ?? []) accounts.set(account.id, account) // C5: the positions of one split
     for (const row of change.events) {
       byId.set(row.id, row)
       if (accountsEnabled) for (const { accountId, minor } of row.postings) {

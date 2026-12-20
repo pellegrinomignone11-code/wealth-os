@@ -4,7 +4,10 @@ import { civilDate, timestamp } from './calendar.js'
 export const ACCOUNT_CLASSES = Object.freeze(['asset', 'liability', 'equity', 'income', 'expense'])
 export const EVENT_KINDS = Object.freeze(['opening', 'transfer', 'expense', 'income', 'cardPurchase', 'cardSettlement',
   'debtPayment', 'investmentPurchase', 'refund', 'adjustment', 'valuation', 'dividend', 'sale'])
-const NEEDS_REASON = new Set(['adjustment', 'valuation', 'reversal'])
+// Phase 05 core mandate (C1, C5): kinds accepted only from the Phase 05 planner (`p05`); every other caller keeps the
+// legacy kinds, so a book without them replays exactly as before and an earlier build never meets them.
+export const P05_EVENT_KINDS = Object.freeze(['loanDisbursement', 'assetReclassification'])
+const NEEDS_REASON = new Set(['adjustment', 'valuation', 'reversal', 'assetReclassification'])
 
 export function identifier(value) {
   requireThat(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/.test(value), 'INVALID_ID')
@@ -32,14 +35,15 @@ export function accountRecord(input) {
   return { ...input }
 }
 
-// `p03` (Phase 03 planner only): the D72 kind `reclassification` exists. Every other caller keeps the legacy kinds.
-export function eventInput(input, lookup, endDate, allowReversal = false, p03 = false) {
+// `p03` (Phase 03 planner only): the D72 kind `reclassification` exists. `p05` (Phase 05 planner only): the C1 and C5
+// kinds exist. Every other caller keeps the legacy kinds.
+export function eventInput(input, lookup, endDate, allowReversal = false, p03 = false, p05 = false) {
   record(input, ['id', 'kind', 'date', 'postings', 'reason', 'originalId'])
   identifier(input.id)
   civilDate(input.date)
   requireThat(input.date <= endDate, 'FUTURE_EVENT')
   requireThat(EVENT_KINDS.includes(input.kind) || (allowReversal && input.kind === 'reversal') ||
-    (p03 && input.kind === 'reclassification'), 'INVALID_EVENT_KIND')
+    (p03 && input.kind === 'reclassification') || (p05 && P05_EVENT_KINDS.includes(input.kind)), 'INVALID_EVENT_KIND')
   note(input.reason, NEEDS_REASON.has(input.kind) || input.kind === 'reclassification')
   if (['reversal', 'refund', 'reclassification'].includes(input.kind)) identifier(input.originalId)
   else requireThat(input.originalId === undefined, 'INVALID_ORIGINAL')
@@ -122,6 +126,17 @@ function validateShape(kind, accounts, amounts) {
     case 'reclassification':
       // D72: between expense categories only, at least one up and one down; the sum is zero like every event.
       requireThat(all(a => a.class === 'expense') && has('expense', true) && has('expense', false), 'RECLASSIFICATION_INVALID')
+      break
+    case 'loanDisbursement':
+      // C1: money received, debt contracted, the loan's own costs as expenses; never income. Net worth changes only by
+      // the costs (cash + 990, debt − 1.000, costs + 10 → PN − 10). At least one cash line in and one liability line up.
+      requireThat(all((_, i) => cash(i, true) || matching(i, 'liability', false) || matching(i, 'expense', true)) &&
+        accounts.some((_, i) => cash(i, true)) && has('liability', false), 'INVALID_LOAN_DISBURSEMENT')
+      break
+    case 'assetReclassification':
+      // C5: value moved between non-monetary assets only (a legacy aggregate split into positions): sum zero, so net
+      // worth, liquidity, income and expenses are unchanged by construction.
+      requireThat(all(a => a.class === 'asset' && !a.monetary) && has('asset', true) && has('asset', false), 'INVALID_ASSET_RECLASSIFICATION')
       break
     case 'sale':
       requireThat(all((a, i) => cash(i, true) || (!a.monetary && matching(i, 'asset', false)) ||

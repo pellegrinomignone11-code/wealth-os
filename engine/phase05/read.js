@@ -57,32 +57,39 @@ export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
   const termsRows = byKind(records, 'p5-terms'), instRows = byKind(records, 'p5-installment')
   const financings = financingRows.map(f => {
     const versions = termsRows.filter(t => t.key.startsWith(f.key + ':')).sort((a, b) => Number(a.key.split(':').pop()) - Number(b.key.split(':').pop())).map(t => t.value)
+    // C2: a payment «in verifica» later aligned is superseded by its aligned installment (counted once, as that one).
     const installments = instRows.filter(r => r.key.startsWith(f.key + ':')).map(r => ({ n: Number(r.key.split(':').pop()), state: r.state, ...r.value,
-      reversed: reversed.has(r.value.eventId) })).sort((a, b) => a.n - b.n)
+      reversed: reversed.has(r.value.eventId) || r.state === 'aligned' })).sort((a, b) => a.n - b.n)
+    // C4: from the binding's date on, the dues are those of the Radar recurrence (one commitment, in the Radar and the
+    // Piano through it); here they keep the financing's schedule for the model, paid by the installments of their period.
+    const binding = f.value.binding ?? null
     const owed = f.value.liabilityId ? -(balances.get(f.value.liabilityId) ?? 0n) : null
     const first = versions[0] ?? null, current = versions.at(-1) ?? null
     const months = first ? FREQUENCIES[first.m] : null
     const dues = []
-    if (first) for (let k = 0; k < first.n; k++) {
+    if (first && f.state !== 'cancelled') for (let k = 0; k < first.n; k++) {
       const date = addMonthsToDate(first.firstDue, k * months)
-      const paid = installments.filter(i => i.dueKey === date && !i.reversed)
+      const bound = Boolean(binding && date >= binding.from)
+      const end = addMonthsToDate(first.firstDue, (k + 1) * months)
+      const paid = installments.filter(i => !i.reversed && (bound ? i.dueKey !== null && i.dueKey >= date && i.dueKey < end : i.dueKey === date))
       const terms = versions.filter(v => v.from <= date).at(-1) ?? first
       const expected = terms.payment !== null ? BigInt(terms.payment) + BigInt(terms.cost ?? '0') : null
       const paidTotal = paid.reduce((t, i) => t + BigInt(i.total), 0n)
       dues.push({ key: date, date, expected, paid: paidTotal, state: paid.length ? (paid.some(i => i.state === 'verify') ? 'verify' : expected !== null && paidTotal < expected ? 'partial' : 'paid')
-        : date < today ? 'overdue' : 'planned', estimated: terms.payment === null })
+        : date < today ? 'overdue' : 'planned', estimated: terms.payment === null, bound })
     }
-    const open = dues.filter(d => !['paid', 'verify'].includes(d.state))
+    const pending = dues.filter(d => !['paid', 'verify'].includes(d.state))
+    const open = pending.filter(d => !d.bound) // commitments of the financing's own calendar (D114); bound ones are the Radar's
     // Declared plan (§ 8.2) from the effective balance today on the dues left: an estimate, never the effective balance.
     let plan = null
     if (current && (owed ?? 0n) > 0n && f.value.nature !== 'leasing') {
-      const next = open[0] ?? null
+      const next = pending[0] ?? null
       const left = next ? dues.filter(d => d.date >= next.date).length : 0
       plan = next && left > 0 ? schedule({ balance: owed, firstDue: next.date, m: current.m, n: left, versions: versions.map(v => ({ from: v.from, rate: decimal(v.rate), cap: v.cap === null ? null : decimal(v.cap), floor: v.floor === null ? null : decimal(v.floor) })),
         balloon: BigInt(current.balloon ?? '0'), cost: BigInt(current.cost ?? '0'), payment: current.payment !== null ? BigInt(current.payment) : null }) : { nd: 'NO_DUES_LEFT' }
     }
     const linked = (f.value.assets ?? []).map(a => ({ ...a, exposure: a.portion === null || owed === null ? null : shareOf(owed > 0n ? owed : 0n, decimal(a.portion)) }))
-    return { id: f.key, version: f.version, ...f.value, versions, current, installments, owed, dues, open, plan, linked,
+    return { id: f.key, version: f.version, state: f.state, ...f.value, versions, current, installments, owed, dues, open, pending, plan, linked,
       paidPrincipal: installments.filter(i => !i.reversed && i.principal !== null).reduce((t, i) => t + BigInt(i.principal), 0n),
       paidInterest: installments.filter(i => !i.reversed && i.interest !== null).reduce((t, i) => t + BigInt(i.interest), 0n),
       verifying: installments.filter(i => i.state === 'verify' && !i.reversed).length }
@@ -123,7 +130,7 @@ export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
   const missingValues = positions.filter(p => p.state === 'active' && p.quality.state === 'nd').map(p => p.id)
   const flows = monthlyFlows(events, accounts, today, thresholds.coverageMonths, new Set([setup.gains, setup.income].filter(Boolean)),
     new Set([setup.losses].filter(Boolean)), reversed)
-  const serviceMonthly = financings.filter(f => f.nature !== 'leasing' && f.current).reduce((t, f) => {
+  const serviceMonthly = financings.filter(f => f.nature !== 'leasing' && f.state !== 'cancelled' && f.current).reduce((t, f) => {
     const pay = f.current.payment !== null ? BigInt(f.current.payment) : null
     return pay === null || t === null ? null : t + divRound(pay * BigInt(f.current.m), 12n)
   }, 0n)
@@ -137,7 +144,11 @@ export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
     savings: flows.complete && flows.income > 0n ? ratio(flows.income - flows.consumption, flows.income) : null,
     concentration: largest ? { key: largest.key, bp: largest.bp } : null, missingValues
   }
-  return { today, now, positions, instruments, assets, financings, allocation, totalInvestments: totalInv, drift, target, incomplete, indicators, setup, roleOf }
+  // C5: legacy aggregates — non-monetary asset accounts that are no position (a V4 or Foundation balance), which the
+  // person may split into positions (wealth.split). Listed only, never split or valued by the read model.
+  const legacy = accounts.filter(a => a.class === 'asset' && !a.monetary && !roleOf.has(a.id) && (balances.get(a.id) ?? 0n) > 0n)
+    .map(a => ({ id: a.id, label: a.label, balance: balances.get(a.id) }))
+  return { today, now, positions, instruments, assets, financings, allocation, totalInvestments: totalInv, drift, target, incomplete, indicators, setup, roleOf, legacy }
 }
 
 // Average monthly net income and consumption over the last complete months (shared with Analisi: income and expense
@@ -211,7 +222,7 @@ void ONE
 // The input of the declared model for a financing (§ 8.2): its effective balance today, the first open due, the dues left.
 export function loanInput(f) {
   if (!f?.current || f.nature === 'leasing' || !(f.owed > 0n)) return null
-  const next = f.open[0]
+  const next = f.pending[0]
   if (!next) return null
   const left = f.dues.filter(d => d.date >= next.date).length
   return { balance: f.owed, firstDue: next.date, m: f.current.m, n: left,

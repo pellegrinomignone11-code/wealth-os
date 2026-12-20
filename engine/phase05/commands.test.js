@@ -191,10 +191,10 @@ test('P05-A01 · B01 · D02 · D07 · net worth 30k, shares, equity, installment
   assert.ok(!m.now.lines.some(l => l.label === 'Leasing auto'))
 })
 
-test('P05-D01 · D03 · D06 · erogazione blocked by the core, zero-rate model, unknown split in verification, alignment', async () => {
+test('P05-D01 · D03 · D06 · zero-rate model, unknown split in verification, alignment refused on a paid due', async () => {
   const { engine, port } = await book({ bank: '100000' })
   await setupAll(engine)
-  // D01: no canonical event kind for a new disbursement (cash +, debt +): not available, never a fictitious income.
+  // D01: a new disbursement is a `wealth.financing` with `disburse` (core mandate C1, core.test.js); no separate action.
   assert.equal(await code(() => scoped(engine, { id: 'x', action: 'wealth.disburse' })), 'INVALID_COMMAND')
   await scoped(engine, { id: 'f1', action: 'wealth.financing', financingId: 'p', expectedVersion: 0, value: { nature: 'loan', label: 'Prestito zero', assets: [] },
     open: { date: '2026-01-15', balance: '100000', equityId: 'equity' },
@@ -229,9 +229,10 @@ test('P05-D01 · D03 · D06 · erogazione blocked by the core, zero-rate model, 
   assert.equal(m.financings[0].owed, 25000n, 'debt not reduced by an unknown split')
   assert.equal(m.financings[0].dues[2].state, 'verify')
   assert.equal(await code(() => scoped(engine, { id: 'v2', action: 'wealth.verify', financingId: 'p', expectedVersion: 7, eventId: 'e1', dueKey: null })), 'INSTALLMENT_EVENT_LINKED')
-  // Alignment of an imported expense into a split installment needs the core (mandate C2): refused explicitly, no mutation.
+  // Core mandate C2 (PO directive of 20/12/2026, replaces the earlier explicit refusal): an imported expense can be aligned
+  // into a split installment, but never onto a due that already has a payment (here the partial of 15 May).
   await send(engine, command('e2', 'money.record', { movement: { type: 'expense', date: '2026-05-15', accountId: 'bank', categoryId: 'food', minor: '25000', reason: 'Rata importata' } }))
-  assert.equal(await code(() => scoped(engine, { id: 'al1', action: 'wealth.align', financingId: 'p', expectedVersion: 7, eventId: 'e2', dueKey: '2026-05-15', principal: '25000', interest: '0', cost: '0' })), 'ALIGN_REQUIRES_CORE_MANDATE')
+  assert.equal(await code(() => scoped(engine, { id: 'al1', action: 'wealth.align', financingId: 'p', expectedVersion: 7, eventId: 'e2', dueKey: '2026-05-15', principal: '25000', interest: '0', cost: '0' })), 'INSTALLMENT_DUE_PAID')
 })
 
 test('P05-A02/A05 · perimeter: overdraft, card, reserve, credit limit, hold excluded; bridge reconciles exactly', async () => {

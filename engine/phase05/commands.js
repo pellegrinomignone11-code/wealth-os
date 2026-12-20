@@ -14,14 +14,17 @@ import { clockIn, civilDate } from '../domain/calendar.js'
 import { identifier, record } from '../domain/ledger.js'
 import { integer, requireThat } from '../domain/money.js'
 import { planPhase04 } from '../phase04/commands.js'
+import { decideOccurrence } from '../phase03/commands.js'
+import { canonical } from '../application/canonical.js'
+import { INCOME_DUE_KINDS } from '../phase03/settlement.js'
 import { decimal, decimalText, ONE, shareOf, valueCents } from './decimal.js'
-import { emptyPosition, step } from './positions.js'
+import { emptyPosition, results, step } from './positions.js'
 import { ASSET_CLASSES, INSTRUMENT_TYPES } from './wealth.js'
 import { FREQUENCIES } from './amortization.js'
 
 export const P05_ACTIONS = /* @__PURE__ */ new Set(['wealth.setup', 'wealth.trade', 'wealth.adopt', 'wealth.value', 'wealth.income',
   'wealth.position', 'wealth.target', 'wealth.asset', 'wealth.dispose', 'wealth.archive', 'wealth.link', 'wealth.financing',
-  'wealth.terms', 'wealth.installment', 'wealth.prepay', 'wealth.verify', 'wealth.align', 'wealth.correct'])
+  'wealth.terms', 'wealth.installment', 'wealth.prepay', 'wealth.verify', 'wealth.align', 'wealth.correct', 'wealth.cancel', 'wealth.bind', 'wealth.split'])
 export const SETUP_ROLES = /* @__PURE__ */ Object.freeze({ gains: 'income', losses: 'expense', income: 'income', taxes: 'expense',
   interest: 'expense', costs: 'expense', revaluation: 'equity' })
 export const NATURES = ['mortgage', 'loan', 'leasing', 'other']
@@ -68,17 +71,19 @@ async function structural(reader, role) {
   requireThat(setup?.value?.accountId, 'WEALTH_SETUP_REQUIRED')
   return setup.value.accountId
 }
-function finish(meta, command, clock, aggregate, changes, result) {
+// `extra`: the capability of a core-mandate operation (C1–C5), declared by the command that needs it (D66).
+function finish(meta, command, clock, aggregate, changes, result, extra = []) {
   const next = aggregate?.next ?? { ...meta, entries: meta.entries + 1 }
   requireThat(next.entries <= MAX_COMMANDS, 'JOURNAL_LIMIT')
-  return { next, events: aggregate?.events ?? [], account: aggregate?.account ?? null, balances: aggregate?.balances ?? new Map(),
-    claims: aggregate?.claims ?? [], changes, capabilities: ['p05-wealth'],
+  return { next, events: aggregate?.events ?? [], account: aggregate?.account ?? null, accounts: aggregate?.accounts ?? [], balances: aggregate?.balances ?? new Map(),
+    claims: aggregate?.claims ?? [], changes, capabilities: ['p05-wealth', ...extra],
     audit: { sequence: next.entries, command, clock, result: { ...aggregate?.audit?.result, id: command.id, ...result } } }
 }
 // The canonical event, optionally on an account created by the same command (the core checks kind, balance, dates and
 // closed periods; the account exists only if the event is accepted: one transaction).
-async function post(meta, command, clock, reader, event, created = null) {
+async function post(meta, command, clock, reader0, event, created = null) {
   const id = identifier(command.id)
+  const reader = { ...reader0, p05: true } // the Phase 05 planner: the C1/C5 kinds exist (ledger.js P05_EVENT_KINDS)
   if (!created) return planCommand(meta, { id, action: 'post', event: { id, ...event } }, clock, reader)
   const creation = await planCommand(meta, { id, action: 'account', account: created }, clock, reader)
   const posted = await planCommand({ ...creation.next, entries: meta.entries }, { id, action: 'post', event: { id, ...event } }, clock, {
@@ -417,7 +422,7 @@ function termsValue(t, today) {
     balloon: t.balloon ?? '0', buyout: t.buyout ?? null, principal: t.principal ?? null, start: t.start ?? null }
 }
 async function financing(meta, command, clock, reader) {
-  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'value', 'terms', 'open'])
+  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'value', 'terms', 'open', 'disburse'])
   const fid = identifier(command.financingId)
   const old = await rec(reader, 'p5-financing', fid)
   conflict(old, command.expectedVersion)
@@ -443,10 +448,28 @@ async function financing(meta, command, clock, reader) {
   }
   requireThat(portions <= ONE, 'FINANCING_PORTIONS_EXCEED')
   for (const k of ['interestAccountId', 'costAccountId']) if (v[k]) await ofClass(reader, v[k], 'expense')
-  let aggregate = null, liabilityId = v.liabilityId ?? null
+  let aggregate = null, liabilityId = v.liabilityId ?? null, disbursement = old?.value.disbursement ?? null
   const changes = []
-  if (v.nature === 'leasing') requireThat(!liabilityId && !command.open, 'FINANCING_LEASING_NOT_OWNED') // D106/D107 · § 8.3
-  else if (command.open) {
+  requireThat(!(command.open && command.disburse), 'FINANCING_INVALID')
+  if (v.nature === 'leasing') requireThat(!liabilityId && !command.open && !command.disburse, 'FINANCING_LEASING_NOT_OWNED') // D106/D107 · § 8.3
+  else if (command.disburse) {
+    // C1 (core mandate): a NEW financing. One loanDisbursement event: cash + received, debt − contracted, the loan's own
+    // costs + as expenses (received + costs = debt). Net worth changes only by the costs; the principal is never income.
+    requireThat(!old && !liabilityId, 'FINANCING_INVALID')
+    const d = command.disburse
+    record(d, ['date', 'debt', 'costs', 'received', 'settlementId', 'costAccountId', 'reason'])
+    civilDate(d.date)
+    const debt = cents(d.debt, { positive: true }), costs = cents(d.costs ?? '0', { nonnegative: true }), received = cents(d.received, { positive: true })
+    requireThat(received + costs === debt, 'DISBURSEMENT_INVALID')
+    const settle = await cash(reader, d.settlementId)
+    const costId = costs > 0n ? (d.costAccountId ? (await ofClass(reader, d.costAccountId, 'expense')).id : v.costAccountId ?? await structural(reader, 'costs')) : null
+    const created = { id: `p5.${fid}`, class: 'liability', monetary: false, currency: 'EUR', openingDate: d.date, label: safeText(v.label, true) }
+    requireThat(!await account(reader, created.id), 'DUPLICATE_ACCOUNT')
+    aggregate = await post(meta, command, clock, reader, { kind: 'loanDisbursement', date: d.date, reason: safeText(d.reason ?? '') || `Erogazione ${v.label}`,
+      postings: [entry(settle.id, received), entry(created.id, -debt), ...(costs > 0n ? [entry(costId, costs)] : [])] }, created)
+    liabilityId = created.id
+    disbursement = { eventId: identifier(command.id), date: d.date, debt: debt.toString(), received: received.toString(), costs: costs.toString(), settlementId: settle.id, costAccountId: costId }
+  } else if (command.open) {
     // A debt that already existed before the book: opening of its imputable balance against equity (never an erogazione).
     requireThat(!old && !liabilityId, 'FINANCING_INVALID')
     record(command.open, ['date', 'balance', 'equityId'])
@@ -472,8 +495,9 @@ async function financing(meta, command, clock, reader) {
     changes.push(put(command, clock, 'p5-terms', `${fid}:1`, 1, 'active', termsValue(command.terms, clock.today)))
   }
   changes.unshift(put(command, clock, 'p5-financing', fid, (old?.version ?? 0) + 1, 'active', { ...v, assets: v.assets ?? [], liabilityId,
-    terms: termsVersion, installments: old?.value.installments ?? 0 }))
-  return finish(meta, command, clock, aggregate, changes, { financingId: fid, liabilityId })
+    terms: termsVersion, installments: old?.value.installments ?? 0, ...(disbursement ? { disbursement } : {}),
+    ...(old?.value.binding ? { binding: old.value.binding } : {}) }))
+  return finish(meta, command, clock, aggregate, changes, { financingId: fid, liabilityId }, command.disburse ? ['p05-disbursement'] : [])
 }
 async function terms(meta, command, clock, reader) {
   record(command, ['id', 'action', 'financingId', 'expectedVersion', 'terms'])
@@ -492,14 +516,18 @@ async function terms(meta, command, clock, reader) {
 }
 // The installment really paid (D113): cash −R, debt −principal, interest and costs as economic costs. One payment per
 // due key (claim): a second payment of the same due is refused, never counted twice. Leasing: the fee is an expense.
-async function installment(meta, command, clock, reader) {
-  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'dueKey', 'date', 'principal', 'interest', 'cost', 'settlementId', 'reason'])
+async function installment(meta, command, clock, reader, live) {
+  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'dueKey', 'date', 'principal', 'interest', 'cost', 'settlementId', 'reason', 'occurrence'])
   const fid = identifier(command.financingId)
   const f = await rec(reader, 'p5-financing', fid)
   requireThat(f && f.state === 'active', 'FINANCING_NOT_FOUND')
   conflict(f, command.expectedVersion)
   civilDate(command.date)
-  if (command.dueKey !== null) await dueFree(reader, fid, f, command.dueKey)
+  // C4: a due of a financing bound to a Radar recurrence (from the binding's date on) is that recurrence's due: it is paid
+  // through the D77 decision (rule C4: the installment's cash outflow), which also allows partial and further payments.
+  const bound = Boolean(f.value.binding && command.dueKey !== null && command.dueKey >= f.value.binding.from)
+  requireThat(bound === (command.occurrence !== undefined), 'INSTALLMENT_INVALID')
+  if (command.dueKey !== null && !bound) await dueFree(reader, fid, f, command.dueKey)
   const principal = cents(command.principal, { nonnegative: true }), interest = cents(command.interest, { nonnegative: true }), cost = cents(command.cost ?? '0', { nonnegative: true })
   const total = principal + interest + cost
   requireThat(total > 0n, 'INSTALLMENT_INVALID')
@@ -520,12 +548,24 @@ async function installment(meta, command, clock, reader) {
   const kind = f.value.nature === 'leasing' ? 'expense' : 'debtPayment'
   const aggregate = await post(meta, command, clock, reader, { kind, date: command.date,
     reason: safeText(command.reason ?? '') || `Rata ${f.value.label}`, postings: merge(lines) })
+  const extra = []
+  if (bound) {
+    record(command.occurrence, ['difference', 'confirmed'])
+    const decided = new Map()
+    const id = identifier(command.id)
+    await decideOccurrence({ recurrenceId: f.value.binding.recurrenceId, due: command.dueKey, decision: 'link', eventId: id,
+      ...(command.occurrence.difference !== undefined ? { difference: command.occurrence.difference } : {}), confirmed: command.occurrence.confirmed },
+    reader, async eventId => aggregate.events.find(e => e.id === eventId), decided, clock.today, true, live && !reader.replaying, true)
+    for (const [k, value] of decided) { const i = k.indexOf('|'); aggregate.claims.push({ type: k.slice(0, i), key: k.slice(i + 1), value }) }
+    extra.push('m3-radar', 'd77-association', 'p05-bind')
+  }
   const n = f.value.installments + 1
   return finish(meta, command, clock, aggregate, [
     put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, installments: n }),
     put(command, clock, 'p5-installment', `${fid}:${n}`, 1, 'active', { type: 'installment', eventId: identifier(command.id), date: command.date,
-      dueKey: command.dueKey, principal: principal.toString(), interest: interest.toString(), cost: cost.toString(), total: total.toString(), settlementId: settle.id })],
-  { financingId: fid, installment: n })
+      dueKey: command.dueKey, principal: principal.toString(), interest: interest.toString(), cost: cost.toString(), total: total.toString(), settlementId: settle.id,
+      ...(bound ? { recurrenceId: f.value.binding.recurrenceId } : {}) })],
+  { financingId: fid, installment: n }, extra)
 }
 // One payment per due (§ 8.4): the stable key financingId + due date of the financing's own schedule. A due whose
 // payment was reversed (or whose verified movement was) can be paid again; otherwise it is already paid.
@@ -576,20 +616,324 @@ async function verify(meta, command, clock, reader) {
     put(command, clock, 'p5-installment', `${fid}:${n}`, 1, 'verify', { type: 'verify', eventId: e.id, date: e.date, dueKey: command.dueKey,
       principal: null, interest: null, cost: null, total: out.toString(), settlementId: null })], { financingId: fid, installment: n })
 }
-// Alignment of a generic expense already recorded (imported) as the split installment it was (§ 8.1, D114) needs the
-// core's atomic correction to replace an `expense` with a `debtPayment`; the core keeps the replacement's kind equal to the
-// original's (INVALID_REPLACEMENT_KIND). Until the single core mandate (P05-CORE-MANDATE.md, item C2) is delivered the
-// command is refused explicitly; meanwhile `wealth.verify` keeps such a payment «in verifica», without a second charge.
-async function align(meta, command) {
-  void meta; void command
-  requireThat(false, 'ALIGN_REQUIRES_CORE_MANDATE')
+// ---- core mandate · several core steps in ONE command ----
+// Each step (account, post, correct) is planned by the core on the reader as the steps before left it (accounts, events,
+// balances, claims); the journal counts one entry (as the Phase 03 import does). One transaction, one audit, all or nothing.
+function chain(meta, reader) {
+  const accounts = new Map(), events = new Map(), balances = new Map(), claims = new Map()
+  let m = meta
+  const view = { ...reader, p05: true,
+    getEvent: async id => events.get(id) ?? await reader.getEvent(id),
+    getAccounts: async ids => { const rows = new Map(await reader.getAccounts(ids.filter(id => !accounts.has(id)))); for (const id of ids) if (accounts.has(id)) rows.set(id, accounts.get(id)); return rows },
+    getBalances: async ids => { const rows = new Map(await reader.getBalances(ids)); for (const id of ids) if (balances.has(id)) rows.set(id, balances.get(id)); return rows },
+    getClaim: async (type, key) => claims.has(type + '|' + key) ? claims.get(type + '|' + key).value : reader.getClaim(type, key),
+    listEvents: async () => [...await reader.listEvents(), ...events.values()] }
+  const created = [], posted = []
+  return { view,
+    async step(command, clock) {
+      const c = await planCommand(m, command, clock, view)
+      if (c.account) { accounts.set(c.account.id, c.account); created.push(c.account) }
+      for (const e of c.events) { events.set(e.id, e); posted.push(e) }
+      for (const [k, v] of c.balances) balances.set(k, v)
+      for (const x of c.claims) claims.set(x.type + '|' + x.key, x)
+      m = { ...c.next, entries: meta.entries }
+      return c
+    },
+    claim(row) { claims.set(row.type + '|' + row.key, row) },
+    aggregate() { return { next: { ...m, entries: meta.entries + 1 }, events: posted, account: null, accounts: created, balances, claims: [...claims.values()], audit: { result: { eventIds: posted.map(e => e.id) } } } }
+  }
+}
+const classesOf = async (reader, postings) => { const rows = await reader.getAccounts([...new Set(postings.map(l => l.accountId))]); return id => rows.get(id) }
+
+// ---- C1 · reversal of a disbursement (domain workflow) ----
+// Allowed only while the debt has had no repayment at all: every installment of the financing reversed and the debt still
+// exactly the amount disbursed. Otherwise the repayments are reversed first (each a traceable correction of its own).
+async function cancel(meta, command, clock, reader) {
+  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'date', 'reason'])
+  const fid = identifier(command.financingId)
+  const f = await rec(reader, 'p5-financing', fid)
+  requireThat(f && f.state === 'active' && f.value.disbursement, 'FINANCING_NOT_FOUND')
+  conflict(f, command.expectedVersion)
+  const d = f.value.disbursement
+  for (let i = 1; i <= f.value.installments; i++) {
+    const row = await rec(reader, 'p5-installment', `${fid}:${i}`)
+    requireThat(!row || row.state === 'aligned' || await reader.getClaim('reversal', row.value.eventId), 'DISBURSEMENT_HAS_REPAYMENTS')
+  }
+  requireThat(-await balance(reader, f.value.liabilityId) === BigInt(d.debt), 'DISBURSEMENT_HAS_REPAYMENTS')
+  civilDate(command.date)
+  const c = chain(meta, reader)
+  await c.step({ id: identifier(command.id), action: 'correct', originalId: d.eventId, reversalId: identifier(command.id), replacement: null,
+    date: command.date, reason: safeText(command.reason, true) }, clock)
+  return finish(meta, command, clock, c.aggregate(), [put(command, clock, 'p5-financing', fid, f.version + 1, 'cancelled', { ...f.value, cancelled: { eventId: command.id, date: command.date } })],
+    { financingId: fid }, ['p05-disbursement'])
 }
 
-// Correction of an investment operation (D10, P05-P06): previewed by positions.correctionPreview; applying it needs the
-// core's typed reversal of investment events (P05-CORE-MANDATE.md C3). Refused explicitly, without mutation.
-async function correct() { requireThat(false, 'CORRECTION_REQUIRES_CORE_MANDATE') }
+// ---- C2 · alignment: a generic expense already recorded becomes the split installment it was ----
+// Core typed correction (journal.js): the expense is reversed on its own date and replaced, same date and same cash, by a
+// debtPayment (principal → debt, interest and costs → their accounts). No new outflow; the debt falls by the principal;
+// the effective spending is the interest and costs. Never on a movement another contract holds: card, hold,
+// reconciliation, refund, reclassification, D77 due, asset link (or a closed period: CLOSED_ORIGINAL in the core).
+async function align(meta, command, clock, reader) {
+  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'eventId', 'dueKey', 'principal', 'interest', 'cost', 'reason'])
+  const fid = identifier(command.financingId)
+  const f = await rec(reader, 'p5-financing', fid)
+  requireThat(f && f.state === 'active' && f.value.nature !== 'leasing' && f.value.liabilityId, 'FINANCING_NOT_FOUND')
+  conflict(f, command.expectedVersion)
+  const e = await reader.getEvent(identifier(command.eventId))
+  requireThat(e && e.kind === 'expense' && !await reader.getClaim('reversal', e.id), 'ALIGN_INVALID')
+  const refunds = await reader.getClaim('refund-total', e.id)
+  requireThat(!await reader.getClaim('card-event', e.id) && !(refunds && Object.keys(refunds).length) && !await reader.getClaim('reclassification', e.id) &&
+    !await reader.getClaim('occurrence-event', e.id) && (await rec(reader, 'p5-link', e.id))?.state !== 'active' &&
+    !(await reader.listExtra?.('reconciliations') ?? []).some(r => r.eventId === e.id), 'ALIGN_NOT_ALLOWED')
+  // The payment «in verifica» of this financing (D128) is the one being aligned: it keeps its due, now split.
+  const linked = await reader.getClaim('p5-event', e.id)
+  requireThat(!linked || linked === fid, 'INSTALLMENT_EVENT_LINKED')
+  let verifyRow = null
+  if (linked) for (let i = 1; i <= f.value.installments; i++) {
+    const row = await rec(reader, 'p5-installment', `${fid}:${i}`)
+    if (row?.state === 'verify' && row.value.eventId === e.id) verifyRow = row
+  }
+  const dueKey = verifyRow ? verifyRow.value.dueKey : command.dueKey
+  requireThat(!(f.value.binding && dueKey !== null && dueKey >= f.value.binding.from), 'ALIGN_BOUND_DUE') // a bound due is paid through D77 (C4)
+  if (!verifyRow && dueKey !== null) await dueFree(reader, fid, f, dueKey)
+  const principal = cents(command.principal, { positive: true }), interest = cents(command.interest, { nonnegative: true }), cost = cents(command.cost ?? '0', { nonnegative: true })
+  const of = await classesOf(reader, e.postings)
+  const money = e.postings.filter(l => of(l.accountId)?.monetary)
+  const out = -money.reduce((t, l) => t + BigInt(l.minor), 0n)
+  requireThat(principal + interest + cost === out, 'ALIGN_TOTAL_MISMATCH') // one installment, the whole outflow, nothing more
+  requireThat(principal <= -await balance(reader, f.value.liabilityId), 'INSTALLMENT_EXCEEDS_BALANCE')
+  const lines = [...money.map(l => ({ ...l })), entry(f.value.liabilityId, principal)]
+  if (interest > 0n) lines.push(entry(f.value.interestAccountId ?? await structural(reader, 'interest'), interest))
+  if (cost > 0n) lines.push(entry(f.value.costAccountId ?? await structural(reader, 'costs'), cost))
+  const id = identifier(command.id)
+  const reason = safeText(command.reason ?? '') || `Allineamento rata ${f.value.label}`
+  const c = chain(meta, reader)
+  await c.step({ id, action: 'correct', originalId: e.id, reversalId: identifier(id + '.r'), date: e.date, reason,
+    replacement: { id, kind: 'debtPayment', date: e.date, reason, postings: merge(lines) } }, clock)
+  c.claim({ type: 'p5-event', key: id, value: fid })
+  const n = f.value.installments + 1
+  const changes = [put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, installments: n }),
+    put(command, clock, 'p5-installment', `${fid}:${n}`, 1, 'active', { type: 'installment', eventId: id, date: e.date, dueKey,
+      principal: principal.toString(), interest: interest.toString(), cost: cost.toString(), total: out.toString(), settlementId: money[0]?.accountId ?? null, aligned: e.id })]
+  if (verifyRow) changes.push({ store: 'records', row: { ...verifyRow, version: verifyRow.version + 1, state: 'aligned', commandId: id, updatedAt: clock.timestamp,
+    value: { ...verifyRow.value, alignedBy: id } } })
+  return finish(meta, command, clock, c.aggregate(), changes, { financingId: fid, installment: n }, ['p05-align'])
+}
+
+// ---- C3 · correction of an investment operation (D10, P05-P06) ----
+// The chain of the position from the corrected operation on is recomputed in order (positions.step: a negative quantity
+// at any date, an operation out of order or that no longer fits blocks it). Each operation whose ledger event changes is
+// compensated on its own date (core reversal, domain workflow) and posted again corrected; an unchanged one keeps its
+// event. The replaced operation records stay, marked void, with the new ones appended: nothing is rewritten in place,
+// the replay of the command gives the same rows. Closed periods: refused by the core (PERIOD_CLOSED) until reopened.
+const CORRECTABLE = ['buy', 'sell', 'value', 'income']
+async function correct(meta, command, clock, reader) {
+  record(command, ['id', 'action', 'positionId', 'expectedVersion', 'op', 'replacement', 'confirmed', 'reason', 'equityId', 'feeAccountId'])
+  const pid = identifier(command.positionId)
+  const pos = await rec(reader, 'p5-position', pid)
+  requireThat(pos && pos.state === 'active', 'POSITION_NOT_FOUND')
+  conflict(pos, command.expectedVersion)
+  const reason = safeText(command.reason, true)
+  const list = []
+  for (let i = 1; i <= pos.value.ops; i++) {
+    const row = await rec(reader, 'p5-op', `${pid}:${i}`)
+    requireThat(row, 'WEALTH_RECORD_MISSING')
+    if (row.state !== 'void') list.push({ n: i, row })
+  }
+  const at = list.findIndex(x => x.n === command.op)
+  requireThat(at >= 0 && CORRECTABLE.includes(list[at].row.value.type), 'CORRECTION_INVALID')
+  const target = correctedOp(list[at].row.value, command.replacement)
+  let s = emptyPosition()
+  for (const x of list.slice(0, at)) s = step(s, x.row.value).state
+  const c = chain(meta, reader)
+  const id = identifier(command.id)
+  const changes = [], plan = []
+  let n = pos.value.ops
+  for (let k = at; k < list.length; k++) {
+    const x = list[k], old = x.row.value
+    const v = k === at ? target : { ...old }
+    if (v.type === 'value') { requireThat(s.qty > 0n, 'POSITION_OP_INVALID'); v.quantity = decimalText(s.qty); v.amount = valueCents(s.qty, decimal(v.price), v.fx ? decimal(v.fx) : ONE).toString() }
+    const original = old.eventId ? await reader.getEvent(old.eventId) : null
+    const of = original ? await classesOf(reader, original.postings) : () => null
+    const pick = (cls, filter = () => true) => original?.postings.find(l => of(l.accountId)?.class === cls && filter(l))?.accountId ?? null
+    const before = s
+    const r = step(s, v)
+    let lines = null
+    if (v.type === 'buy') {
+      const fee = BigInt(v.fee ?? '0')
+      const feeId = fee > 0n ? pick('expense') ?? (await ofClass(reader, command.feeAccountId, 'expense')).id : null
+      lines = [entry(v.settlementId, -(BigInt(v.amount) + fee)), entry(pos.value.accountId, BigInt(v.amount)), ...(fee > 0n ? [entry(feeId, fee)] : [])]
+    } else if (v.type === 'sell') {
+      const amount = BigInt(v.amount), fee = BigInt(v.fee ?? '0'), tax = BigInt(v.tax ?? '0')
+      requireThat(amount - fee - tax > 0n, 'WEALTH_SALE_NOT_POSITIVE')
+      const setup = { gains: await structural(reader, 'gains'), taxes: tax > 0n ? await structural(reader, 'taxes') : null, losses: (await rec(reader, 'p5-setup', 'losses'))?.value.accountId ?? null }
+      const result = amount - r.release.cost
+      const lines0 = [entry(v.settlementId, amount - fee - tax), entry(pos.value.accountId, -(r.release.cost + r.release.overlay))]
+      if (r.release.overlay !== 0n) lines0.push(entry(pick('equity') ?? (await ofClass(reader, command.equityId, 'equity')).id, r.release.overlay))
+      if (result > 0n) lines0.push(entry(setup.gains, -result))
+      if (result < 0n) lines0.push(entry(setup.losses ?? await structural(reader, 'losses'), -result))
+      if (fee > 0n) lines0.push(entry(pick('expense', l => ![setup.taxes, setup.losses].includes(l.accountId)) ?? (await ofClass(reader, command.feeAccountId, 'expense')).id, fee))
+      if (tax > 0n) lines0.push(entry(setup.taxes, tax))
+      lines = merge(lines0)
+      v.release = { cost: r.release.cost.toString(), overlay: r.release.overlay.toString() }
+    } else if (v.type === 'value') {
+      lines = r.delta !== 0n ? [entry(pos.value.accountId, r.delta), entry(pick('equity') ?? (await ofClass(reader, command.equityId, 'equity')).id, -r.delta)] : null
+    } else if (v.type === 'income') {
+      const gross = BigInt(v.amount), tax = BigInt(v.tax ?? '0')
+      lines = [entry(v.accountId, gross - tax), entry(await structural(reader, 'income'), -gross), ...(tax > 0n ? [entry(await structural(reader, 'taxes'), tax)] : [])]
+    } else if (v.type === 'dispose') {
+      v.amount = before.carrying.toString()
+      lines = before.carrying !== 0n ? [entry(pos.value.accountId, -before.carrying), entry(pick('equity') ?? (await ofClass(reader, command.equityId, 'equity')).id, before.carrying)] : null
+    } else requireThat(false, 'CORRECTION_INVALID')
+    s = r.state
+    const same = original ? lines !== null && original.date === v.date && canonical(sorted(original.postings)) === canonical(sorted(lines)) : lines === null
+    plan.push({ x, v, original, lines, same })
+  }
+  // Compensation first (each on its own date), then the corrected events in their order.
+  for (const p of plan) if (!p.same && p.original) await c.step({ id, action: 'correct', originalId: p.original.id, reversalId: identifier(`${id}.r${p.x.n}`),
+    replacement: null, date: p.original.date, reason }, clock)
+  for (const p of plan) {
+    if (p.same) { p.v.eventId = p.original?.id ?? null; continue }
+    if (p.lines === null) { p.v.eventId = null; continue }
+    const eid = identifier(`${id}.e${p.x.n}`)
+    const kinds = { buy: 'investmentPurchase', sell: 'sale', value: 'valuation', income: 'dividend', dispose: 'adjustment' }
+    await c.step({ id, action: 'post', event: { id: eid, kind: kinds[p.v.type], date: p.v.date, reason: `${reason} · ${pos.value.label}`, postings: p.lines } }, clock)
+    p.v.eventId = eid
+  }
+  for (const p of plan) {
+    changes.push({ store: 'records', row: { ...p.x.row, version: p.x.row.version + 1, state: 'void', commandId: id, updatedAt: clock.timestamp, value: { ...p.x.row.value, voidedBy: id } } })
+    n += 1
+    changes.push(put(command, clock, 'p5-op', `${pid}:${n}`, 1, 'active', { ...p.v, corrects: p.x.n }))
+  }
+  requireThat(n <= MAX_OPS, 'WEALTH_LIMIT')
+  // The figures the person confirmed (preview) are those of the recomputed chain, checked again here.
+  const res = results(s)
+  record(command.confirmed, ['quantity', 'carrying', 'realized'])
+  requireThat(canonical(command.confirmed) === canonical({ quantity: decimalText(res.quantity), carrying: res.carrying.toString(), realized: res.realizedGross === null ? null : res.realizedGross.toString() }), 'WEALTH_PREVIEW_CHANGED')
+  const aggregate = c.aggregate()
+  requireThat((await c.view.getBalances([pos.value.accountId])).get(pos.value.accountId) === s.carrying, 'POSITION_LEDGER_MISMATCH')
+  changes.unshift(put(command, clock, 'p5-position', pid, pos.version + 1, 'active', { ...pos.value, ops: n }))
+  return finish(meta, command, clock, aggregate, changes, { positionId: pid, corrected: command.op }, ['p05-correct'])
+}
+const sorted = lines => lines.map(l => [l.accountId, String(l.minor)]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+// The corrected operation: the fields the person may change for its type; amounts recomputed from them (never typed).
+export function correctedOp(old, replacement) {
+  const allowed = { buy: ['date', 'quantity', 'price', 'fx', 'fee'], sell: ['date', 'quantity', 'price', 'fx', 'fee', 'tax'], value: ['date', 'price', 'fx'], income: ['date', 'amount', 'tax'] }[old.type]
+  requireThat(allowed && replacement && typeof replacement === 'object' && Object.keys(replacement).length > 0, 'CORRECTION_INVALID')
+  record(replacement, allowed)
+  const v = { ...old, ...replacement }
+  civilDate(v.date)
+  if (v.type === 'buy' || v.type === 'sell') {
+    const p = priceOf(v)
+    v.amount = p.value.toString()
+    cents(v.fee ?? '0', { nonnegative: true }); cents(v.tax ?? '0', { nonnegative: true })
+  } else if (v.type === 'value') {
+    decimal(v.price, { positive: true, code: 'WEALTH_PRICE_INVALID' })
+    if (v.currency !== 'EUR') decimal(v.fx ?? '', { positive: true, code: 'WEALTH_FX_REQUIRED' })
+  } else {
+    const gross = cents(v.amount, { positive: true }), tax = cents(v.tax ?? '0', { nonnegative: true })
+    requireThat(tax < gross, 'POSITION_OP_INVALID')
+  }
+  delete v.eventId; delete v.release; delete v.corrects
+  return v
+}
+
+// C3 · the preview of a correction, with the command's own rules: the corrected operation (correctedOp), every later
+// valuation at the quantity then held, the chain stepped from the start. The UI shows these figures and sends them as
+// `confirmed`; the command recomputes them in its transaction (WEALTH_PREVIEW_CHANGED on any difference).
+export function correctionResult(ops, n, replacement) {
+  const list = ops.filter(o => o.state !== 'void')
+  const at = list.findIndex(o => o.n === n)
+  requireThat(at >= 0 && CORRECTABLE.includes(list[at].type), 'CORRECTION_INVALID')
+  const target = correctedOp(list[at], replacement)
+  let s = emptyPosition()
+  for (const [k, old] of list.entries()) {
+    const v = k === at ? target : { ...old }
+    if (k >= at && v.type === 'value') { requireThat(s.qty > 0n, 'POSITION_OP_INVALID'); v.quantity = decimalText(s.qty); v.amount = valueCents(s.qty, decimal(v.price), v.fx ? decimal(v.fx) : ONE).toString() }
+    s = step(s, v).state
+  }
+  const res = results(s)
+  return { quantity: res.quantity, carrying: res.carrying, cost: res.cost, realized: res.realizedGross, operation: target,
+    confirmed: { quantity: decimalText(res.quantity), carrying: res.carrying.toString(), realized: res.realizedGross === null ? null : res.realizedGross.toString() } }
+}
+
+// ---- C4 · binding of a financing to an existing Radar recurrence (explicit, never inferred) ----
+// From `from` on, the financing's dues are the recurrence's: one commitment in Radar, Piano, simulations and calendar;
+// its installments pay the recurrence's dues through D77 decisions with rule C4. The person chooses the recurrence: two
+// obligations with the same amount or description are never assumed to be the same installment.
+async function bind(meta, command, clock, reader) {
+  record(command, ['id', 'action', 'financingId', 'expectedVersion', 'recurrenceId', 'from'])
+  const fid = identifier(command.financingId)
+  const f = await rec(reader, 'p5-financing', fid)
+  requireThat(f && f.state === 'active', 'FINANCING_NOT_FOUND')
+  conflict(f, command.expectedVersion)
+  requireThat(!f.value.binding, 'FINANCING_BIND_EXISTS')
+  const rid = identifier(command.recurrenceId)
+  const r = await reader.getExtra('records', 'recurrence:' + rid)
+  requireThat(r && r.state === 'active' && !INCOME_DUE_KINDS.has(r.value.kind), 'FINANCING_BIND_INVALID')
+  requireThat(!await reader.getClaim('p5-bind', rid), 'FINANCING_BIND_EXISTS') // one financing per recurrence
+  civilDate(command.from)
+  // No due of the financing's own calendar from `from` on may be paid already: it would become a second commitment.
+  for (let i = 1; i <= f.value.installments; i++) {
+    const row = await rec(reader, 'p5-installment', `${fid}:${i}`)
+    requireThat(!row || row.value.dueKey === null || row.value.dueKey < command.from || row.state === 'aligned' || await reader.getClaim('reversal', row.value.eventId), 'FINANCING_BIND_PAID_DUES')
+  }
+  return finish(meta, command, clock, { claims: [{ type: 'p5-bind', key: rid, value: fid }] },
+    [put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, binding: { recurrenceId: rid, from: command.from } })], { financingId: fid }, ['p05-bind'])
+}
+
+// ---- C5 · split of a legacy aggregate into new positions ----
+// One assetReclassification event: the aggregate gives the parts, each new position takes its own (new ledger accounts,
+// opened with the command). Net worth, liquidity, income and expenses unchanged; the remainder stays on the aggregate.
+// Provenance in the position (origin split, from) and in the split record. Cost and history are never invented: unknown
+// unless the person states them; the quantity is what the person holds.
+async function split(meta, command, clock, reader) {
+  record(command, ['id', 'action', 'sourceAccountId', 'parts', 'confirmed', 'reason'])
+  const id = identifier(command.id)
+  const src = await account(reader, command.sourceAccountId)
+  requireThat(src && src.class === 'asset' && !src.monetary, 'ACCOUNT_NOT_AVAILABLE')
+  requireThat(!await rec(reader, 'p5-account', src.id), 'WEALTH_ACCOUNT_MAPPED') // D117: an adopted account is already one position
+  requireThat(Array.isArray(command.parts) && command.parts.length >= 1 && command.parts.length <= 10, 'SPLIT_INVALID')
+  const available = await balance(reader, src.id)
+  record(command.confirmed, ['balance'])
+  requireThat(command.confirmed.balance === available.toString(), 'WEALTH_PREVIEW_CHANGED')
+  const today = clock.today
+  const c = chain(meta, reader)
+  const seen = new Set(), lines = [], changes = []
+  let total = 0n
+  for (const part of command.parts) {
+    record(part, ['positionId', 'create', 'amount', 'quantity', 'cost'])
+    const pid = identifier(part.positionId)
+    requireThat(!seen.has(pid) && !await rec(reader, 'p5-position', pid), 'WEALTH_VERSION_CONFLICT')
+    seen.add(pid)
+    const cr = part.create
+    record(cr, ['class', 'type', 'label', 'broker', 'ticker', 'isin', 'currency'])
+    requireThat(cr.class === 'instrument' ? INSTRUMENT_TYPES.includes(cr.type) : cr.class === 'asset' && ASSET_CLASSES.includes(cr.type), 'WEALTH_POSITION_INVALID')
+    const amount = cents(part.amount, { positive: true })
+    const q = decimal(part.quantity, { positive: true, code: 'WEALTH_QUANTITY_INVALID' })
+    if (cr.class === 'asset') requireThat(q <= ONE, 'WEALTH_SHARE_INVALID')
+    const cost = part.cost === null ? null : cents(part.cost, { nonnegative: true })
+    total += amount
+    const created = { id: `p5.${pid}`, class: 'asset', monetary: false, currency: 'EUR', openingDate: today, label: safeText(cr.label, true) }
+    requireThat(!await account(reader, created.id), 'DUPLICATE_ACCOUNT')
+    await c.step({ id, action: 'account', account: created }, clock)
+    lines.push(entry(created.id, amount))
+    const stored = { type: 'adopt', date: today, quantity: part.quantity, amount: amount.toString(), cost: cost === null ? null : cost.toString(), eventId: id, split: id }
+    step(emptyPosition(), stored)
+    changes.push(put(command, clock, 'p5-position', pid, 1, 'active', { class: cr.class, type: cr.type, label: cr.label, broker: safeText(cr.broker ?? ''),
+      ticker: safeText(cr.ticker ?? ''), isin: safeText(cr.isin ?? ''), currency: CURRENCY.test(cr.currency ?? '') ? cr.currency : 'EUR', accountId: created.id,
+      settlementId: null, ops: 1, origin: 'split', from: src.id }),
+    put(command, clock, 'p5-op', `${pid}:1`, 1, 'active', stored), put(command, clock, 'p5-account', created.id, 1, 'active', { positionId: pid }))
+  }
+  requireThat(total <= available, 'SPLIT_EXCEEDS_SOURCE') // the aggregate's capacity: never more than it holds
+  await c.step({ id, action: 'post', event: { id, kind: 'assetReclassification', date: today, reason: safeText(command.reason ?? '') || `Scomposizione ${src.label}`,
+    postings: [entry(src.id, -total), ...lines] } }, clock)
+  changes.push(put(command, clock, 'p5-split', id, 1, 'active', { sourceAccountId: src.id, date: today, total: total.toString(), before: available.toString(),
+    parts: command.parts.map(p => ({ positionId: p.positionId, amount: p.amount })), eventId: id }))
+  return finish(meta, command, clock, c.aggregate(), changes, { eventId: id, total: total.toString() }, ['p05-split'])
+}
 
 const HANDLERS = { 'wealth.setup': setup, 'wealth.trade': trade, 'wealth.adopt': adopt, 'wealth.value': value, 'wealth.income': income,
   'wealth.position': position, 'wealth.target': target, 'wealth.asset': asset, 'wealth.dispose': dispose, 'wealth.archive': archive,
   'wealth.link': link, 'wealth.financing': financing, 'wealth.terms': terms, 'wealth.installment': installment, 'wealth.prepay': prepay,
-  'wealth.verify': verify, 'wealth.align': align, 'wealth.correct': correct }
+  'wealth.verify': verify, 'wealth.align': align, 'wealth.correct': correct, 'wealth.cancel': cancel, 'wealth.bind': bind, 'wealth.split': split }

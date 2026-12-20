@@ -48,7 +48,8 @@ const NODE_SUITES = [
   ] : []),
   ...(typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true ? [
     ['N-P05', 'Phase 05 · contratti patrimoniali', 'engine/phase05/commands.test.js', full, () => import('../../../engine/phase05/commands.test.js')],
-    ['N-P05M', 'Phase 05 · modelli e oracolo indipendente', 'engine/phase05/model.test.js', full, () => import('../../../engine/phase05/model.test.js')]
+    ['N-P05M', 'Phase 05 · modelli e oracolo indipendente', 'engine/phase05/model.test.js', full, () => import('../../../engine/phase05/model.test.js')],
+    ['N-P05C', 'Phase 05 · estensione del Core C1–C5', 'engine/phase05/core.test.js', full, () => import('../../../engine/phase05/core.test.js')]
   ] : [])
 ]
 if (__PHASE03__) globalThis.__wealthQaPhase03Open = async name => {

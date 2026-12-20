@@ -15,7 +15,7 @@ import { integer, requireThat } from '../domain/money.js'
 import { allocateRefund, effectiveParts, explicitRefund, residuals, text } from './allocation.js'
 import { normalizeMerchant } from './metadata.js'
 import { validDeclaration } from './coverage.js'
-import { conditionsOf, economicGross, paymentFact, paysWith, settlement } from './settlement.js'
+import { C4_KINDS, C4_RULE, conditionsOf, economicGross, installmentOutflow, paymentFact, paysWith, settlement } from './settlement.js'
 import { dueInstruments, isLifecycleDue, minorAt, termsAt, versionsOf } from './dues.js'
 
 export const P03_ACTIONS = new Set(['meta.put', 'meta.retire', 'money.correct', 'money.reclassify', 'plan.occurrence', 'import.batch', 'import.undo', 'book.protect'])
@@ -543,7 +543,8 @@ const DIRECTION_KINDS = { out: new Set(['expense', 'cardPurchase']), in: new Set
 export const INCOME_DUE_KINDS = new Set(['income', 'salary', 'pension'])
 export async function paidAmount(reader, event, direction) {
   const classOf = await classes(reader, event.postings.map(line => line.accountId))
-  const gross = economicGross(event.postings, classOf, direction)
+  // C4: an installment pays a bound due with its cash outflow (only a C4 decision ever links one, see decideOccurrence).
+  const gross = event.kind === 'debtPayment' && direction === 'out' ? installmentOutflow(event.postings, classOf) : economicGross(event.postings, classOf, direction)
   const refunded = Object.values(await reader.getClaim('refund-total', event.id) ?? {}).reduce((t, v) => t + integer(v), 0n)
   return { gross, net: gross - refunded }
 }
@@ -573,7 +574,9 @@ async function versionsFor(reader, key, rec) {
 //     reversal, refund, payment or edit of the plan) refuses the write: a new confirmation is required. Required live;
 //     decisions recorded before it replay as they were.
 // The date of a due paid in several parts is its latest economic date (D79), whatever the order of registration.
-async function decideOccurrence(input, reader, eventFor, claims, today, strict = false, bound = false) {
+// c4 (Phase 05 planner only, core mandate C4): the due is bound to a financing; its installment (debtPayment) pays it with
+// its cash outflow and the decision records rule C4_RULE. Every other caller keeps the D77 rule unchanged.
+export async function decideOccurrence(input, reader, eventFor, claims, today, strict = false, bound = false, c4 = false) {
   record(input, strict ? ['recurrenceId', 'due', 'decision', 'eventId', 'date', 'minor', 'difference', 'confirmed'] : ['recurrenceId', 'due', 'decision', 'eventId', 'date', 'minor'])
   const key0 = identifier(input.recurrenceId)
   const rec = await reader.getExtra('records', 'recurrence:' + key0)
@@ -619,13 +622,15 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
     requireThat(canonical(input.confirmed) === canonical(conditionsOf({ obligation, covered, version: rec.version })), 'OCCURRENCE_CONDITIONS_CHANGED')
   }
   const owed = Boolean(state && state.residue > 0n)
+  // C4: a due once paid under the bound rule keeps it for every later decision (its payments stay what they were).
+  const rule = c4 || previous?.rule === C4_RULE ? { rule: C4_RULE } : {}
   const open = !previous || ['postponed', 'reopened'].includes(previous.state) || previous.state === 'partial' || owed
   let claim
   if (input.decision === 'settle') {
     requireThat(state && state.covered > 0n && (owed || !state.ok), 'OCCURRENCE_NOTHING_TO_SETTLE')
     const payments = state.worths.filter(w => w.worth > 0n).map(w => ({ eventId: w.eventId, minor: w.worth.toString(), date: w.date }))
     claim = { state: 'confirmed', eventId: payments.at(-1).eventId, minor: covered.toString(), expected: obligation.toString(), difference: 'final',
-      payments, paidOn: state.paidOn, contract: 'd77', settled: true }
+      payments, paidOn: state.paidOn, contract: 'd77', settled: true, ...rule }
   } else {
     requireThat(open, 'OCCURRENCE_ALREADY_DECIDED')
     if (input.decision === 'skip') { requireThat(covered === 0n, 'OCCURRENCE_PARTIAL'); claim = { state: 'skipped' } }
@@ -639,7 +644,7 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
       const event = eventFor ? await eventFor(eventId) : await reader.getEvent(eventId)
       requireThat(event && !['reversal', 'refund', 'opening', 'reclassification'].includes(event.kind) && !await reader.getClaim('reversal', eventId), 'OCCURRENCE_INVALID')
       requireThat(!claims.has('occurrence-event|' + eventId) && !await reader.getClaim('occurrence-event', eventId), 'OCCURRENCE_ALREADY_DECIDED')
-      requireThat(DIRECTION_KINDS[direction].has(event.kind), 'OCCURRENCE_LINK_DIRECTION')
+      requireThat(c4 ? direction === 'out' && C4_KINDS.includes(event.kind) : DIRECTION_KINDS[direction].has(event.kind), 'OCCURRENCE_LINK_DIRECTION')
       // The instrument (D86): the due's own — never the plan's current one when it changed after the due — or, for an
       // advance, the one in force on the payment's date. The same set the read model accepts.
       const cardOf = (await reader.getClaim('card-event', eventId))?.cardId ?? null
@@ -659,7 +664,7 @@ async function decideOccurrence(input, reader, eventFor, claims, today, strict =
       const list = [...before, { eventId, minor: net.toString(), date: event.date }]
       const paidOn = list.reduce((d, p) => p.date > d ? p.date : d, list[0].date)
       claim = { state: difference === 'partial' ? 'partial' : input.decision === 'confirm' ? 'confirmed' : 'linked', eventId, minor: paid.toString(),
-        expected: obligation.toString(), difference: paid === obligation ? 'none' : difference, payments: list, paidOn, contract: 'd77' }
+        expected: obligation.toString(), difference: paid === obligation ? 'none' : difference, payments: list, paidOn, contract: 'd77', ...rule }
     }
   }
   claims.set('occurrence|' + key, claim)

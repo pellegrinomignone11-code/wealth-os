@@ -4,6 +4,7 @@
 // rounding only where the contract says so. Synthetic data only.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { oracle, text } from './oracle.test-util.js'
 import { installment, schedule } from './amortization.js'
 import { compareStrategies, simulatePrepayment } from './simulate.js'
 import { correctionPreview, replayPosition, results } from './positions.js'
@@ -94,21 +95,7 @@ test('P05-P06 · correction preview: chain recomputed, negative intermediate qua
   assert.equal(ko.ok, false); assert.equal(ko.reason, 'POSITION_QUANTITY_EXCEEDED')
 })
 
-// ---- independent oracle ----
-// Exact fractions: cost and overlay as BigInt cents, released by the contract «part(x, q, n) = x if q = n else round(x·q/n)»
-// implemented here with its own rounding (half away from zero on the absolute value).
-const hround = (num, den) => { const neg = (num < 0n) !== (den < 0n); const a = num < 0n ? -num : num, b = den < 0n ? -den : den; const q = (2n * a + b) / (2n * b); return neg ? -q : q }
-function oracle(ops) {
-  let qty = 0n, cost = 0n, ov = 0n, realized = 0n, fees = 0n, income = 0n
-  for (const o of ops) {
-    const q = o.q
-    if (o.type === 'buy') { qty += q; cost += o.amount; fees += o.fee }
-    if (o.type === 'sell') { const c = q === qty ? cost : hround(cost * q, qty), v = q === qty ? ov : hround(ov * q, qty); qty -= q; cost -= c; ov -= v; realized += o.amount - c; fees += o.fee }
-    if (o.type === 'value') ov = o.amount - cost
-    if (o.type === 'income') income += o.amount
-  }
-  return { qty, cost, ov, carrying: cost + ov, total: ov + realized + income - fees }
-}
+// ---- independent oracle (oracle.test-util.js, shared with the C3 correction tests) ----
 test('Oracle · 400 random sequences of buy, sell, value and income: same quantity, cost, carrying and result', () => {
   let seed = 7
   const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n }
@@ -132,4 +119,3 @@ test('Oracle · 400 random sequences of buy, sell, value and income: same quanti
     if (s.qty === 0n) assert.equal(s.cost, 0n, `case ${c}: nothing left once sold`)
   }
 })
-const text = units => { const w = units / ONE, f = (units % ONE).toString().padStart(8, '0').replace(/0+$/, ''); return w + (f ? '.' + f : '') }

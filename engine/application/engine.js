@@ -170,6 +170,8 @@ export function createEngine(port, {
       } else if (p03Book) capabilities = phase03.union(capabilities, needed)
     }
     if (change.account) await tx.add('accounts', { ...change.account, bookId: id })
+    // C5 (Phase 05 planner only): the positions of one split are opened with it, in this same transaction.
+    for (const account of change.accounts ?? []) await tx.add('accounts', { ...account, bookId: id })
     await addRows(tx, 'journal', id, change.events)
     await addRows(tx, 'postings', id, postingRows(change.events))
     for (const [accountId, minor] of change.balances) {

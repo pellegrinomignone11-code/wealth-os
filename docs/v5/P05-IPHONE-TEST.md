@@ -12,7 +12,8 @@ V4.2 e dalle build QA Phase 03 e Phase 04. Esito di ogni passo: PASS / FAIL / BL
    commit del report e che il service worker sia attivo.
 3. **Condividi → Aggiungi alla schermata Home**, apri dall'icona «WOS P05». Al primo avvio la build crea il libro
    dimostrativo (140 giorni di movimenti, il piano della Phase 04 e il patrimonio sintetico: 4 strumenti su un broker,
-   metà di un appartamento, un'auto, un mutuo, un prestito, un leasing).
+   metà di un appartamento, un'auto, un mutuo, un prestito, un leasing, e un aggregato storico «Investimenti (saldo
+   storico)» di 5.000 € da scomporre, come in un libro proveniente da V4).
 
 ## Percorso
 
@@ -40,9 +41,32 @@ V4.2 e dalle build QA Phase 03 e Phase 04. Esito di ogni passo: PASS / FAIL / BL
 | I-20 | Home → occhio (nascondi importi) → Patrimonio | Importi, grafici e barre nascosti; VoiceOver non legge importi |
 | I-21 | Modalità aereo, riapri | Tutto Patrimonio funziona offline |
 | I-22 | Altro → Backup e ripristino: copia e ripristina nello stesso progetto | Patrimonio netto, posizioni e debiti identici dopo il ripristino |
-| I-23 | Altro → QA Center → N-P05, N-P05M | PASS sul dispositivo |
+| I-23 | Altro → QA Center → N-P05, N-P05M, N-P05C | PASS sul dispositivo |
 | I-24 | VoiceOver su Patrimonio, Portafoglio, Debito, Confronto | Selettore, righe e cifre con etichette comprensibili |
 | I-25 | Zoom del testo al massimo, rotazione | Nessun testo tagliato o sovrapposto; tocchi ≥ 44 pt |
+
+## Estensione del Core C1–C5 (direttiva del 20/12/2026)
+
+Annota il Patrimonio netto e la liquidità (Home) prima di ogni passo.
+
+| # | Passo | Atteso |
+| --- | --- | --- |
+| C-01 | Portafoglio → «Aggregati da scomporre» → Investimenti (saldo storico) | Saldo 5.000,00 € |
+| C-02 | Parte 1 «ETF Globale», ETF, 3.000, quantità 30; parte 2 «Azioni Italia», Azioni, 1.000, 50; Aggiungi parte: «Cripto», Crypto, 1.000, 0,02 → Anteprima | Totale 5.000,00 €, resta 0,00 €, patrimonio netto e liquidità invariati. Con 1.001 nella terza parte: «Le parti superano il saldo» |
+| C-03 | Conferma scomposizione | Tre strumenti nuovi, l'aggregato sparisce; Patrimonio netto e liquidità identici a prima; costo di carico N/D (non inventato) |
+| C-04 | ETF Azionario Mondo → tocca il primo «Acquisto» → quantità 42 → Anteprima | Quantità 52 (prima 50), valore di carico 5.262,40 € (prima 5.060,00 €). Senza motivo la conferma è rifiutata |
+| C-05 | Motivo → Applica correzione | «Correzione registrata»; 52 quote; dal conto del broker escono solo 190,00 € (2 quote × 95); nello storico l'operazione originale resta, compensata |
+| C-06 | Debiti → Nuovo → Prestito → Nuova erogazione: capitale 1.000, costi iniziali 10, rata 100, TAN 0, 10 rate, prima scadenza fra un mese | Anteprima: accredito 990,00 €, debito 1.000,00 €, costi 10,00 €, patrimonio netto −10,00 € |
+| C-07 | Salva | «Erogazione registrata»; liquidità +990,00 €, patrimonio netto −10,00 €; nessuna entrata nei redditi (Evoluzione: Redditi invariati) |
+| C-08 | Apri il prestito → Annulla erogazione → motivo → conferma | «Erogazione annullata»; liquidità e patrimonio netto come prima di C-06; il prestito resta «Annullato» nello storico |
+| C-09 | Mutuo casa → Rate e piano → tocca il pagamento «Da verificare» | Si apre «Ripartisci» con il movimento selezionato; «Nuova uscita dal conto 0,00 €» |
+| C-10 | Quota capitale 1 → Conferma | Rifiutato: il totale deve essere l'importo del movimento |
+| C-11 | Ripristina la quota proposta → Conferma | «Movimento ripartito»; liquidità invariata; residuo del mutuo −quota capitale; il pagamento originale è «Ripartito» |
+| C-12 | Prestito personale → Collega al Radar | Nessuna ricorrenza in uscita da scegliere oppure l'elenco: la ricorrenza va scelta, non viene proposta da sola |
+| C-13 | Radar → Ricorrenze → Nuova: «Rata finanziaria», Prestito, importo = rata del prestito, prima scadenza = data proposta in C-12, Conto principale | Ricorrenza salvata. Piano → Disponibilità libera (giorni): la rata compare due volte (finanziamento e ricorrenza) |
+| C-14 | Prestito personale → Collega al Radar → scegli «Rata finanziaria» → Collega | «Collegato alla ricorrenza: un solo impegno». Disponibilità libera: la rata compare una volta sola |
+| C-15 | Registra pagamento | Le scadenze sono quelle della ricorrenza; Conferma → «Rata registrata»; la scadenza risulta pagata nel Radar; il residuo scende della sola quota capitale |
+| C-16 | Altro → Backup e ripristino dopo C-01…C-15 | Dopo il ripristino: posizioni, prestito annullato, mutuo, collegamento e decisioni identici |
 
 ## Cosa segnalare
 

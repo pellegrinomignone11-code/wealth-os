@@ -5,7 +5,9 @@
 import { requireThat } from '../domain/money.js'
 import { CAPABILITIES as P04_ALL, DATASET_CAPABILITIES as P04_DATASET, P04_STORE_NAMES, P04_STORES, P04_VERSIONS } from '../phase04/schema.js'
 
-export const P05_NEW = /* @__PURE__ */ Object.freeze(['p05-wealth'])
+// Core mandate C1–C5: one capability per operation, appended (D66). A build without them (the Phase 05 candidate before the
+// mandate, or earlier) refuses a book that uses them, unchanged, before any staging (BACKUP_FROM_NEWER_RELEASE).
+export const P05_NEW = /* @__PURE__ */ Object.freeze(['p05-wealth', 'p05-disbursement', 'p05-align', 'p05-correct', 'p05-bind', 'p05-split'])
 export const CAPABILITIES = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ P04_ALL.concat(P05_NEW))
 export const DATASET_CAPABILITIES = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ P04_DATASET.concat(P05_NEW))
 export const P05_VERSIONS = P04_VERSIONS

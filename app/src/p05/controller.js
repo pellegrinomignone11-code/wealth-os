@@ -15,7 +15,7 @@ let hooks
 export const p05 = { stack: [], range: '3M', notice: null }
 const top = () => p05.stack.at(-1)
 const push = (p, wb) => { p.bound ??= wb?.scope ?? data.shownScope(); p05.stack.push(p); scrollTo?.(0, 0) }
-const FORMS = ['trade', 'price', 'income', 'asset-new', 'dispose', 'pay', 'terms', 'sim']
+const FORMS = ['trade', 'price', 'income', 'asset-new', 'dispose', 'pay', 'terms', 'sim', 'correct', 'cancel', 'bind', 'split']
 export const p05Idle = () => !FORMS.includes(top()?.name) && !top()?.editing
 export const p05Reset = () => { p05.stack = []; p05.notice = null }
 export const invalidateP05 = () => S.invalidateWealth()
@@ -51,17 +51,19 @@ export function installP05(h) {
       'p5-tax': 'taxText', 'p5-date': 'dateText', 'p5-source': 'source', 'p5-gross': 'grossText', 'p5-whole': 'wholeText', 'p5-share': 'shareText', 'p5-reason': 'reason',
       'p5-principal': 'principalText', 'p5-interest': 'interestText', 'p5-cost': 'costText', 'p5-balance': 'balanceText', 'p5-payment': 'paymentText', 'p5-rate': 'rateText',
       'p5-cap': 'capText', 'p5-taeg': 'taegText', 'p5-buyout': 'buyoutText', 'p5-n': 'nText', 'p5-first': 'firstText', 'p5-sim-amount': 'amountText', 'p5-sim-cost': 'costText',
-      'p5-sim-h': 'hText', 'p5-sim-debt': 'debtText', 'p5-sim-inv': 'invText', 'p5-sim-rate': 'rateText', 'p5-sim-fee': 'feeText', 'p5-sim-ter': 'terText' }[field]
+      'p5-sim-h': 'hText', 'p5-sim-debt': 'debtText', 'p5-sim-inv': 'invText', 'p5-sim-rate': 'rateText', 'p5-sim-fee': 'feeText', 'p5-sim-ter': 'terText',
+      'p5-upfront': 'upfrontText' }[field]
     if (field.startsWith('p5-tgt-')) { p.lines[field.slice(7)] = event.target.value; return }
+    if (field.startsWith('p5-sp-')) { const [, , i, k] = field.split('-'); p.parts[Number(i)][k] = event.target.value; p.preview = null; return } // C5 split lines
     if (!key) return
     p[key] = event.target.value
     p.preview = null // any change invalidates the preview: a new one is required before confirming
     if (p.name === 'pay') payTotals(p)
-    const b = hooks.app.querySelector('.ed-primary'); if (b && ['trade', 'price', 'asset-new'].includes(p.name)) { b.querySelector('span').textContent = 'Anteprima'; b.dataset.action = { trade: 'p5-trade-preview', price: 'p5-price-preview', 'asset-new': 'p5-asset-preview' }[p.name] }
+    const b = hooks.app.querySelector('.ed-primary'); if (b && ['trade', 'price', 'asset-new', 'correct'].includes(p.name)) { b.querySelector('span').textContent = 'Anteprima'; b.dataset.action = { trade: 'p5-trade-preview', price: 'p5-price-preview', 'asset-new': 'p5-asset-preview', correct: 'p5-fix-preview' }[p.name] }
   })
 }
 function payTotals(p) {
-  const pr = p.mode === 'verify' ? 0n : euroOrZero(p.principalText), i = p.mode === 'installment' ? euroOrZero(p.interestText) : 0n, c = euroOrZero(p.costText)
+  const pr = p.mode === 'verify' ? 0n : euroOrZero(p.principalText), i = ['installment', 'align'].includes(p.mode) ? euroOrZero(p.interestText) : 0n, c = euroOrZero(p.costText)
   p.principal = pr ?? 0n
   p.total = p.mode === 'verify' || pr === null || i === null || c === null ? null : pr + i + c
 }
@@ -103,12 +105,16 @@ export async function drawWealth() {
     case 'asset-new': return V.assetNewView(st, p)
     case 'dispose': return V.disposeView(st, p)
     case 'debts': return V.debtsView(st)
-    case 'loan': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.loanView(st, f) }
+    case 'loan': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.loanView(st, f.binding ? { ...f, bindingLabel: await S.recurrenceLabel(f.binding.recurrenceId) } : f) }
     case 'schedule': return V.scheduleView(st, S.loanOf(st, p.id))
     case 'pay': return V.payView(st, p, S.loanOf(st, p.id))
     case 'terms': return V.termsView(st, p)
     case 'sim': return V.simView(st, p)
     case 'sim-result': return V.simResultView(st, p.result, p.input)
+    case 'correct': { const x = st.model.positions.find(q => q.id === p.positionId); if (!x) return back(); return V.correctView(st, p, x) }
+    case 'cancel': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.cancelView(st, p, f) }
+    case 'bind': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.bindView(st, p, f) }
+    case 'split': return V.splitView(st, p)
     case 'indicators': return V.indicatorsView(st)
     case 'metric': return V.metricView(st, p.id)
   }
@@ -152,7 +158,16 @@ const MESSAGES = {
   WEALTH_SALE_NOT_POSITIVE: 'Commissioni e imposte superano l’incasso.', INSTALLMENT_DUE_PAID: 'Questa scadenza risulta già pagata.',
   INSTALLMENT_EXCEEDS_BALANCE: 'La quota capitale supera il residuo del debito.', PREPAYMENT_EXCEEDS_BALANCE: 'Il rimborso supera il capitale residuo.',
   WEALTH_LINK_EXISTS: 'Questo movimento è già collegato a un bene.', INSTALLMENT_EVENT_LINKED: 'Questo movimento è già associato a una rata.',
-  POSITION_NOT_EMPTY: 'Archivia solo una posizione vuota: archiviare non è vendere.', CORRECTION_REQUIRES_CORE_MANDATE: 'Correzione non ancora disponibile: richiede l’intervento sul motore (mandato C3). Nulla è stato modificato.',
+  POSITION_NOT_EMPTY: 'Archivia solo una posizione vuota: archiviare non è vendere.',
+  CORRECTION_INVALID: 'Correzione non valida per questa operazione.', POSITION_OP_INVALID: 'La catena diventerebbe incoerente: nessuna quota da valutare a quella data.',
+  PERIOD_CLOSED: 'Un’operazione della catena è in un periodo chiuso: la correzione non è possibile.', CLOSED_ORIGINAL: 'Il movimento è in un periodo chiuso.',
+  DISBURSEMENT_INVALID: 'Importo ricevuto + costi deve essere uguale al capitale finanziato.', DISBURSEMENT_HAS_REPAYMENTS: 'Ci sono rate registrate: annulla prima i pagamenti.',
+  ALIGN_TOTAL_MISMATCH: 'Capitale + interessi + costi deve essere uguale all’importo del movimento.', ALIGN_NOT_ALLOWED: 'Questo movimento appartiene a un altro flusso (carta, rimborso, riconciliazione, scadenza Radar o bene): non si ripartisce qui.',
+  ALIGN_INVALID: 'Solo una spesa non stornata si può ripartire.', ALIGN_BOUND_DUE: 'La scadenza è collegata al Radar: registrala come rata della ricorrenza.',
+  FINANCING_BIND_EXISTS: 'Il finanziamento o la ricorrenza sono già collegati.', FINANCING_BIND_INVALID: 'Ricorrenza non valida.', FINANCING_BIND_PAID_DUES: 'Ci sono rate già pagate dopo questa data: scegli una data successiva.',
+  OCCURRENCE_AMOUNT_DIFFERS: 'Importo diverso dalla scadenza: indica se è un pagamento parziale o l’importo reale.', OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza risulta già pagata.',
+  OCCURRENCE_CONDITIONS_CHANGED: 'La scadenza è cambiata dall’anteprima: riapri e riprova. Nulla è stato salvato.',
+  SPLIT_EXCEEDS_SOURCE: 'Le parti superano il saldo dell’aggregato.', SPLIT_INVALID: 'Indica da 1 a 10 parti.', WEALTH_ACCOUNT_MAPPED: 'Questo conto è già una posizione.',
   FINANCING_TERMS_ORDER: 'Le nuove condizioni devono partire dopo le precedenti.', BOOK_PROTECTED: 'Questo libro è protetto: si consulta in sola lettura.',
   WEALTH_SHARE_INVALID: 'La quota va da 0 a 100%.', ACCOUNT_NOT_AVAILABLE: 'Conto non disponibile.', ACCOUNT_OPENING_NOT_ALLOWED: 'Data in un periodo chiuso.'
 }
@@ -225,11 +240,29 @@ export const p05Actions = {
     })
     if (ok) done(p.op === 'sell' ? 'Vendita registrata.' : 'Acquisto registrato.')
   },
+  // ---- C3 · correction of an operation (D10): the chain recomputed, compensated on its dates, never rewritten ----
   'p5-correct': async (s, el) => {
-    const p = top(), st = await state(), pos = st.model.positions.find(x => x.id === p.id)
-    const index = pos.ops.findIndex(o => String(o.n) === el.dataset.id)
-    const r = S.correctionPreview(pos.ops, index, {})
-    p05.notice = r.ok ? 'Correzione: l’anteprima ricalcola la catena; applicarla richiede l’intervento sul motore (mandato C3). Nulla è stato modificato.' : 'Correzione bloccata: la catena diventerebbe incoerente.'
+    const wb = await S.wealthBase(), p = top(), pos = wb.model.positions.find(x => x.id === p.id), o = pos.ops.find(x => String(x.n) === el.dataset.id)
+    const cents = v => v === undefined || v === null ? '' : `${BigInt(v) / 100n},${String(BigInt(v) % 100n).padStart(2, '0')}`
+    push({ name: 'correct', positionId: pos.id, n: o.n, type: o.type, qtyText: o.quantity ? String(o.quantity).replace('.', ',') : '', priceText: o.price ? String(o.price).replace('.', ',') : '',
+      feeText: cents(o.fee), taxText: cents(o.tax), grossText: cents(o.amount), dateText: dateText(o.date), reason: '', preview: null, error: null }, wb) },
+  'p5-fix-preview': async () => {
+    const p = top(), st = await state(), pos = st.model.positions.find(x => x.id === p.positionId), o = pos.ops.find(x => x.n === p.n)
+    const r = fixReplacement(p, o)
+    if (r.error) { p.error = r.error; return }
+    if (!Object.keys(r.replacement).length) { p.error = 'Nessun dato modificato.'; return }
+    try { p.preview = { ...S.correctionResult(pos.ops, p.n, r.replacement), replacement: r.replacement, before: pos.results }; p.error = null }
+    catch (e) { p.preview = null; p.error = MESSAGES[e.code] ?? 'Correzione non valida.' }
+  },
+  'p5-fix-confirm': async () => {
+    const p = top(), wb = await S.wealthBase(), pos = wb.model.positions.find(x => x.id === p.positionId), r = p.preview
+    if (!r) return
+    if (!p.reason.trim()) { p.error = 'Indica il motivo della correzione.'; return }
+    const feeCat = wb.expenses.find(a => /commission/i.test(a.label))?.id ?? wb.expenses[0]?.id
+    const needs = pos.ops.some(o => o.n >= p.n && o.type === 'sell') || p.type === 'sell' ? ['gains', 'losses', 'taxes'] : []
+    if (await write(p, async () => { await S.ensureSetup(wb, needs, p.bound)
+      await S.send({ id: S.nextId('p5-fix'), action: 'wealth.correct', positionId: pos.id, expectedVersion: pos.version, op: p.n, replacement: r.replacement, confirmed: r.confirmed,
+        reason: p.reason.trim(), equityId: wb.equity.id, ...(feeCat ? { feeAccountId: feeCat } : {}) }, p.bound) })) done('Correzione registrata: catena ricalcolata.')
   },
   'p5-archive': async (s, el) => { const wb = await S.wealthBase(), pos = wb.model.positions.find(x => x.id === el.dataset.id), p = top()
     if (await write(p, () => S.send({ id: S.nextId('p5-arch'), action: 'wealth.archive', positionId: pos.id, expectedVersion: pos.version }, p.bound))) done('Posizione archiviata.') },
@@ -309,14 +342,15 @@ export const p05Actions = {
     catch (e) { alertNotice(e) } },
   'p5-link-loan': async () => { const wb = await S.wealthBase(), f = wb.model.financings.find(x => x.nature !== 'leasing')
     hooks.ui.tab = 'wealth'; setMode('patrimonio'); p05.stack = []
-    push({ name: 'loan', id: f.id }, wb); openPay(wb, f, 'verify', p05.movement) },
+    push({ name: 'loan', id: f.id }, wb); await openPay(wb, f, 'verify', p05.movement) },
 
   // ---- financings ----
-  'p5-loan-new': async () => { const wb = await S.wealthBase(); push({ name: 'terms', financingId: null, nature: 'mortgage', label: '', balanceText: '', paymentText: '', rateText: '', rateType: 'fixed', capText: '', taegText: '', buyoutText: '', nText: '', firstText: '', dateText: dateText(wb.today), error: null }, wb) },
+  'p5-loan-new': async () => { const wb = await S.wealthBase(); push({ name: 'terms', financingId: null, nature: 'mortgage', origin: 'existing', upfrontText: '', accountId: wb.cash[0]?.id ?? null, label: '', balanceText: '', paymentText: '', rateText: '', rateType: 'fixed', capText: '', taegText: '', buyoutText: '', nText: '', firstText: '', dateText: dateText(wb.today), error: null }, wb) },
   'p5-nature': (s, el) => { top().nature = el.dataset.id },
+  'p5-origin': (s, el) => { top().origin = el.dataset.id }, // C1: an existing debt (opening) or a new disbursement
   'p5-ratetype': (s, el) => { top().rateType = el.dataset.id },
   'p5-terms': async (s, el) => { const wb = await S.wealthBase(), f = S.loanOf(wb, el.dataset.id), c = f.current
-    push({ name: 'terms', financingId: f.id, nature: f.nature, paymentText: c?.payment ? (BigInt(c.payment) / 100n) + ',' + String(BigInt(c.payment) % 100n).padStart(2, '0') : '', rateText: c ? String(Number(c.rate) * 100).replace('.', ',') : '',
+    push({ name: 'terms', financingId: f.id, nature: f.nature, paymentText: c?.payment ? (BigInt(c.payment) / 100n) + ',' + String(BigInt(c.payment) % 100n).padStart(2, '0') : '', rateText: c ? text8(S.decimal(c.rate) * 100n).replace('.', ',') : '', // exact: never a float artefact (2,9 not 2,900000000000004)
       rateType: c?.rateType ?? 'fixed', capText: '', taegText: '', buyoutText: '', nText: String(f.open.length || ''), firstText: f.open[0] ? dateText(f.open[0].date) : '', dateText: dateText(wb.today), error: null }, wb) },
   'p5-terms-save': async () => {
     const p = top(), wb = await S.wealthBase()
@@ -332,16 +366,75 @@ export const p05Actions = {
       if (await write(p, () => S.send({ id: S.nextId('p5-terms'), action: 'wealth.terms', financingId: f.id, expectedVersion: f.version, terms }, p.bound))) done('Condizioni salvate.')
     } else {
       const fid = 'f-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
-      if (await write(p, () => S.send({ id: S.nextId('p5-fin'), action: 'wealth.financing', financingId: fid, expectedVersion: 0, value: { nature: p.nature, label: p.label.trim(), assets: [] },
-        terms, ...(lease ? {} : { open: { date: from, balance: balance.toString(), equityId: wb.equity.id } }) }, p.bound))) done('Finanziamento registrato.')
+      // C1: a new disbursement — the cash received, the debt contracted, the loan's own costs (received + costs = debt).
+      const d = !lease && p.origin === 'new' ? disbursement(p, balance, from) : null
+      if (d?.error) { p.error = d.error; return }
+      if (await write(p, async () => { if (d && d.costs > 0n) await S.ensureSetup(wb, ['costs'], p.bound)
+        await S.send({ id: S.nextId('p5-fin'), action: 'wealth.financing', financingId: fid, expectedVersion: 0, value: { nature: p.nature, label: p.label.trim(), assets: [] }, terms,
+          ...(lease ? {} : d ? { disburse: { date: from, debt: d.debt.toString(), costs: d.costs.toString(), received: d.received.toString(), settlementId: p.accountId } }
+            : { open: { date: from, balance: balance.toString(), equityId: wb.equity.id } }) }, p.bound) })) done(d ? 'Erogazione registrata.' : 'Finanziamento registrato.')
     }
   },
-  'p5-pay': async (s, el) => { const wb = await S.wealthBase(); openPay(wb, S.loanOf(wb, el.dataset.id), 'installment') },
-  'p5-paymode': (s, el) => { const p = top(); p.mode = el.dataset.id; payTotals(p) },
+  'p5-pay': async (s, el) => { const wb = await S.wealthBase(); await openPay(wb, S.loanOf(wb, el.dataset.id), 'installment') },
+  'p5-diff': (s, el) => { const p = top(); p.difference = p.difference === el.dataset.id ? null : el.dataset.id },
+  // C2 from the payments list: a payment «da verificare» opens the split of its movement.
+  'p5-align': async (s, el) => { const wb = await S.wealthBase(), f = S.loanOf(wb, top().id); await openPay(wb, f, 'align', el.dataset.id) },
+  // C1: cancel a disbursement recorded by mistake (no repayment yet): its event is reversed, nothing is deleted.
+  'p5-cancel': async (s, el) => { const wb = await S.wealthBase(); push({ name: 'cancel', id: el.dataset.id, reason: '', error: null }, wb) },
+  'p5-cancel-confirm': async () => {
+    const p = top(), wb = await S.wealthBase(), f = S.loanOf(wb, p.id)
+    if (!p.reason.trim()) { p.error = 'Indica il motivo.'; return }
+    if (await write(p, () => S.send({ id: S.nextId('p5-cancel'), action: 'wealth.cancel', financingId: f.id, expectedVersion: f.version, date: wb.today, reason: p.reason.trim() }, p.bound))) done('Erogazione annullata.', 2)
+  },
+  // C4: explicit link of a financing to an existing Radar recurrence, chosen by the person.
+  'p5-bind': async (s, el) => { const wb = await S.wealthBase(), f = S.loanOf(wb, el.dataset.id)
+    push({ name: 'bind', id: f.id, options: await S.bindable(wb), recurrenceId: null, dateText: dateText(f.pending[0]?.date ?? wb.today), error: null }, wb) },
+  'p5-bind-pick': (s, el) => { const p = top(); p.recurrenceId = p.recurrenceId === el.dataset.id ? null : el.dataset.id },
+  'p5-bind-confirm': async () => {
+    const p = top(), wb = await S.wealthBase(), f = S.loanOf(wb, p.id), from = italianDate(p.dateText)
+    if (!p.recurrenceId) { p.error = 'Scegli la ricorrenza del Radar.'; return }
+    if (!from) { p.error = 'Data non valida.'; return }
+    if (await write(p, () => S.send({ id: S.nextId('p5-bind'), action: 'wealth.bind', financingId: f.id, expectedVersion: f.version, recurrenceId: p.recurrenceId, from }, p.bound))) done('Collegato alla ricorrenza: un solo impegno.')
+  },
+  // C5: split of a legacy aggregate into positions (value only; cost and history unknown unless stated).
+  'p5-split': async (s, el) => { const wb = await S.wealthBase(), a = wb.model.legacy.find(x => x.id === el.dataset.id)
+    push({ name: 'split', sourceId: a.id, parts: [newPart(), newPart()], preview: null, error: null }, wb) },
+  'p5-split-add': () => { const p = top(); if (p.parts.length < 10) p.parts.push(newPart()); p.preview = null },
+  'p5-split-type': (s, el) => { const p = top(), [i, t] = el.dataset.id.split(':'); p.parts[Number(i)].type = t; p.preview = null },
+  'p5-split-preview': async () => {
+    const p = top(), wb = await S.wealthBase(), a = wb.model.legacy.find(x => x.id === p.sourceId)
+    if (!a) { p.error = 'Aggregato non più disponibile.'; return }
+    const used = p.parts.filter(x => [x.label, x.amount, x.qty, x.cost].some(v => String(v).trim() !== ''))
+    const parts = used.map(x => ({ label: x.label.trim(), type: x.type, amount: parseEuro(x.amount), quantity: parseDecimal(x.qty), cost: String(x.cost).trim() === '' ? null : parseEuro(x.cost) }))
+    if (!parts.length || parts.some(x => !x.label || !x.amount || !x.quantity || x.cost === undefined)) { p.error = 'Per ogni parte: nome, valore e quantità.'; return }
+    const total = parts.reduce((t, x) => t + x.amount, 0n)
+    if (total > a.balance) { p.error = MESSAGES.SPLIT_EXCEEDS_SOURCE; return }
+    p.preview = { parts, total, balance: a.balance, rest: a.balance - total }; p.error = null
+  },
+  'p5-split-confirm': async () => {
+    const p = top(), r = p.preview
+    if (!r) return
+    const parts = r.parts.map(x => ({ positionId: 'p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), create: { class: 'instrument', type: x.type, label: x.label, currency: 'EUR' },
+      amount: x.amount.toString(), quantity: x.quantity, cost: x.cost === null ? null : x.cost.toString() }))
+    if (await write(p, () => S.send({ id: S.nextId('p5-split'), action: 'wealth.split', sourceAccountId: p.sourceId, parts, confirmed: { balance: r.balance.toString() }, reason: 'Scomposizione aggregato' }, p.bound))) done('Aggregato scomposto: patrimonio e liquidità invariati.')
+  },
+  'p5-paymode': (s, el) => { const p = top(); p.mode = el.dataset.id; p.candidates = p.mode === 'align' ? p.splittable : p.verifyCandidates; p.eventId = null; payTotals(p) },
   'p5-duekey': (s, el) => { const p = top(); p.dueKey = el.dataset.id },
   'p5-pick': (s, el) => { const p = top(); p.eventId = el.dataset.id },
   'p5-pay-confirm': async () => {
     const p = top(), wb = await S.wealthBase(), f = S.loanOf(wb, p.id), date = italianDate(p.dateText)
+    if (p.mode === 'align') {
+      // C2: the movement already in the book becomes the split installment it was — no second outflow.
+      payTotals(p)
+      const c = p.candidates.find(x => x.id === p.eventId)
+      if (!c) { p.error = 'Scegli il movimento.'; return }
+      if (p.total !== c.minor) { p.error = MESSAGES.ALIGN_TOTAL_MISMATCH; return }
+      const interest = euroOrZero(p.interestText), cost = euroOrZero(p.costText)
+      if (await write(p, async () => { await S.ensureSetup(wb, [interest > 0n ? 'interest' : null, cost > 0n ? 'costs' : null].filter(Boolean), p.bound)
+        await S.send({ id: S.nextId('p5-align'), action: 'wealth.align', financingId: f.id, expectedVersion: f.version, eventId: c.id, dueKey: c.verify ? null : p.dueKey ?? null,
+          principal: p.principal.toString(), interest: interest.toString(), cost: cost.toString() }, p.bound) })) done('Movimento ripartito: capitale, interessi e costi.')
+      return
+    }
     if (p.mode === 'verify') {
       if (!p.eventId) { p.error = 'Scegli il movimento.'; return }
       if (await write(p, () => S.send({ id: S.nextId('p5-ver'), action: 'wealth.verify', financingId: f.id, expectedVersion: f.version, eventId: p.eventId, dueKey: p.dueKey ?? null }, p.bound))) done('Pagamento associato: quota capitale da verificare.')
@@ -357,9 +450,14 @@ export const p05Actions = {
     }
     const interest = euroOrZero(p.interestText)
     const lease = f.nature === 'leasing'
+    // C4: a due of the bound recurrence is paid through its D77 decision, on the conditions the person saw (D68).
+    const due = p.bound4 ? p.bound4.dues.find(d => d.due === p.dueKey) : null
+    if (p.bound4 && p.dueKey !== null && !due) { p.error = 'Scegli la scadenza.'; return }
+    if (due && p.total !== due.amount && !p.difference) { p.error = MESSAGES.OCCURRENCE_AMOUNT_DIFFERS; return }
+    const occurrence = due ? { occurrence: { ...(p.total !== due.amount ? { difference: p.difference } : {}), confirmed: S.conditionsOfDue(p.bound4.plans, due) } } : {}
     if (await write(p, async () => { await S.ensureSetup(wb, [interest > 0n ? (lease ? 'costs' : 'interest') : null, cost > 0n ? 'costs' : null].filter(Boolean), p.bound)
       await S.send({ id: S.nextId('p5-rata'), action: 'wealth.installment', financingId: f.id, expectedVersion: f.version, dueKey: p.dueKey ?? null, date,
-        principal: lease ? '0' : p.principal.toString(), interest: lease ? '0' : interest.toString(), cost: ((lease ? interest : 0n) + cost).toString(), settlementId: p.accountId }, p.bound) })) done(lease ? 'Canone registrato.' : 'Rata registrata.')
+        principal: lease ? '0' : p.principal.toString(), interest: lease ? '0' : interest.toString(), cost: ((lease ? interest : 0n) + cost).toString(), settlementId: p.accountId, ...occurrence }, p.bound) })) done(lease ? 'Canone registrato.' : 'Rata registrata.')
   },
 
   // ---- simulations ----
@@ -392,15 +490,55 @@ export const p05Actions = {
     push({ name: 'sim-result', result, input }, wb)
   }
 }
-function openPay(wb, f, mode, eventId = null) {
+async function openPay(wb, f, mode, eventId = null) {
+  const out = e => e.postings.filter(l => BigInt(l.minor) < 0n).reduce((t, l) => t - BigInt(l.minor), 0n)
   const candidates = wb.rows.events.filter(e => ['expense', 'transfer'].includes(e.kind) && !wb.rows.reversed.has(e.id) && !wb.rows.records.some(r => r.kind === 'p5-installment' && r.value.eventId === e.id))
-    .slice(-40).reverse().map(e => ({ id: e.id, label: e.reason || 'Movimento', date: e.date, minor: e.postings.filter(l => BigInt(l.minor) < 0n).reduce((t, l) => t - BigInt(l.minor), 0n) }))
-  const due = f.open[0] ?? null
+    .slice(-40).reverse().map(e => ({ id: e.id, label: e.reason || 'Movimento', date: e.date, minor: out(e) }))
+  // C2: the expenses that can be split — free ones and the payments of this financing still «da verificare».
+  const verifying = new Set(f.installments.filter(i => i.state === 'verify' && !i.reversed).map(i => i.eventId))
+  const splittable = wb.rows.events.filter(e => e.kind === 'expense' && !wb.rows.reversed.has(e.id) && (verifying.has(e.id) || !wb.rows.records.some(r => r.kind === 'p5-installment' && r.value.eventId === e.id)))
+    .slice(-40).reverse().map(e => ({ id: e.id, label: e.reason || 'Movimento', date: e.date, minor: out(e), verify: verifying.has(e.id) }))
+  const bound4 = f.binding ? await S.boundDues(f, wb.today) : null
+  const due = bound4 ? (bound4.dues[0] ? { key: bound4.dues[0].due } : null) : f.open[0] ?? null
   const plan = f.plan && !f.plan.nd ? f.plan.rows[0] : null
   const cents = v => v === null || v === undefined ? '' : `${v / 100n},${String(v % 100n).padStart(2, '0')}`
-  const p = { name: 'pay', id: f.id, mode, dueKey: due?.key ?? null, candidates, eventId, principalText: plan ? cents(plan.principal) : '', interestText: plan ? cents(plan.interest) : (f.nature === 'leasing' && f.current?.payment ? cents(BigInt(f.current.payment)) : ''),
-    costText: '', dateText: dateText(wb.today), accountId: wb.cash[0]?.id, total: null, principal: 0n, error: null }
+  const p = { name: 'pay', id: f.id, mode, dueKey: due?.key ?? null, candidates: mode === 'align' ? splittable : candidates, splittable, verifyCandidates: candidates, bound4, difference: null, eventId, principalText: plan ? cents(plan.principal) : '', interestText: plan ? cents(plan.interest) : (f.nature === 'leasing' && f.current?.payment ? cents(BigInt(f.current.payment)) : ''),
+    costText: '', dateText: dateText(wb.today), accountId: bound4?.accountId && wb.cash.some(a => a.id === bound4.accountId) ? bound4.accountId : wb.cash[0]?.id, total: null, principal: 0n, error: null }
   payTotals(p)
   push(p, wb)
 }
 function alertNotice(e) { p05.notice = MESSAGES[e.code] ?? say(e) }
+
+const newPart = () => ({ label: '', type: 'etf', amount: '', qty: '', cost: '' })
+// C1: received = debt − the loan's own costs, both stated by the person; checked again by the engine.
+function disbursement(p, debt, from) {
+  const costs = euroOrZero(p.upfrontText)
+  if (!debt || costs === null || costs >= debt) return { error: 'Controlla capitale finanziato e costi iniziali.' }
+  if (!p.accountId) return { error: 'Scegli il conto di accredito.' }
+  return { debt, costs, received: debt - costs, date: from }
+}
+// C3: the fields the person changed, in the engine's form (the amounts are recomputed by the engine, never typed).
+function fixReplacement(p, o) {
+  const date = italianDate(p.dateText)
+  if (!date) return { error: 'Data non valida.' }
+  const r = {}
+  if (date !== o.date) r.date = date
+  if (o.type === 'buy' || o.type === 'sell') {
+    const q = parseDecimal(p.qtyText), price = parseDecimal(p.priceText), fee = euroOrZero(p.feeText), tax = o.type === 'sell' ? euroOrZero(p.taxText) : 0n
+    if (!q || !price || fee === null || tax === null) return { error: 'Controlla quantità, prezzo, commissione e imposta.' }
+    if (q !== o.quantity) r.quantity = q
+    if (price !== o.price) r.price = price
+    if (fee.toString() !== (o.fee ?? '0')) r.fee = fee.toString()
+    if (o.type === 'sell' && tax.toString() !== (o.tax ?? '0')) r.tax = tax.toString()
+  } else if (o.type === 'value') {
+    const price = parseDecimal(p.priceText)
+    if (!price) return { error: 'Indica il prezzo.' }
+    if (price !== o.price) r.price = price
+  } else if (o.type === 'income') {
+    const gross = parseEuro(p.grossText), tax = euroOrZero(p.taxText)
+    if (!gross || tax === null) return { error: 'Controlla importo e ritenuta.' }
+    if (gross.toString() !== o.amount) r.amount = gross.toString()
+    if (tax.toString() !== (o.tax ?? '0')) r.tax = tax.toString()
+  }
+  return { replacement: r }
+}

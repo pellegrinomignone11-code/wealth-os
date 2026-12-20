@@ -190,7 +190,9 @@ async function seedDurably(progress) {
   const memory = memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} })
   const seeding = createEngine(memory, { accountsEnabled: true, phase03: ENGINE_EXTENSION, clock: z => clockIn(z)(instant ?? new Date()) })
   const at = moment => { instant = moment ? new Date(moment) : null }
-  const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at, { days: typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 140 : 75 })
+  // C5 (Phase 05 QA): the demo book comes from a Foundation book holding an aggregate «Investimenti», promoted to accounts.
+  const legacy = typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true ? (await import('../p05/seed.js')).legacyBook(memory, seeding, z => clockIn(z)(instant ?? new Date())) : null
+  const seeded = await seedBook({ engine: seeding, port: memory }, now().date, progress, at, { days: typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 140 : 75, legacy })
   // D89: the Phase 04 QA book also holds a plan (synthetic): coverage, classification, recurrences, budgets, reserves.
   if (typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true) await (await import('../p04/seed.js')).seedPlanning(seeding, now().date, seeded.start, at)
   if (typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true) await (await import('../p05/seed.js')).seedWealth(seeding, now().date, seeded.start)

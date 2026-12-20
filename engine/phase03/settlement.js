@@ -9,6 +9,16 @@ export const directionOf = recurrence => INCOME_DUE_KINDS.has(recurrence.kind) ?
 // The movements that can pay a due: an expense due takes an expense or a card purchase, an income due an income.
 export const PAYMENT_KINDS = Object.freeze({ out: Object.freeze(['expense', 'cardPurchase']), in: Object.freeze(['income']) })
 
+// Phase 05 core mandate C4: a due explicitly bound to a financing is paid by the installment's CASH outflow (principal +
+// interest + costs), not only by its expense lines. The rule is stated by the decision itself (claim `rule`), so a book
+// replays each decision under the rule it was recorded with: decisions without it never accept a debtPayment (they could
+// not link one) and keep their meaning exactly.
+export const C4_RULE = 'p05-c4'
+export const C4_KINDS = Object.freeze(['debtPayment', 'expense'])
+// What an installment pays out: its principal and cost lines (the debtPayment shape: cash out = liability + expense in).
+export const installmentOutflow = (postings, classOf) =>
+  postings.reduce((t, line) => ['liability', 'expense'].includes(classOf(line.accountId)) && BigInt(line.minor) > 0n ? t + BigInt(line.minor) : t, 0n)
+
 // The economic amount of a movement in the due's direction: its expense (or income) postings, before refunds.
 // classOf(accountId) → 'expense' | 'income' | … ; minor values are canonical integer strings.
 export function economicGross(postings, classOf, direction) {
@@ -22,7 +32,8 @@ export function economicGross(postings, classOf, direction) {
 // advance the one in force on the payment's date. A movement on any other instrument never pays the due.
 export function paymentFact({ event, reversed, refunded, cardId, classOf }, recurrence, instruments = [recurrence]) {
   const direction = directionOf(recurrence)
-  const net = economicGross(event.postings, classOf, direction) - refunded
+  const gross = event.kind === 'debtPayment' && direction === 'out' ? installmentOutflow(event.postings, classOf) : economicGross(event.postings, classOf, direction)
+  const net = gross - refunded
   const list = typeof instruments === 'function' ? instruments(event.date) : instruments
   const account = list.some(i => paysWith(i, event, cardId, direction))
   return { kind: event.kind, date: event.date, reversed: Boolean(reversed), net, account }
@@ -56,7 +67,7 @@ export function obligationOf(claim, fallbackMinor, unrelated = false) {
 // null for a due without payments (skipped, postponed, reopened, undecided).
 export function settlement(recurrence, claim, facts, fallbackMinor = recurrence.minor) {
   if (!claim || !['confirmed', 'linked', 'partial'].includes(claim.state)) return null
-  const kinds = PAYMENT_KINDS[directionOf(recurrence)]
+  const kinds = claim.rule === C4_RULE ? C4_KINDS : PAYMENT_KINDS[directionOf(recurrence)]
   let covered = 0n, reason = null, paidOn = null, unrelated = false
   const worths = []
   for (const p of paymentsOf(claim)) {

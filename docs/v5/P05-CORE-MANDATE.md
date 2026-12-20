@@ -1,8 +1,16 @@
 # Phase 05 · mandato tecnico unico per Claude Code (motore protetto)
 
-Proposta del Lead Developer, da autorizzare dal PO. Nessun file protetto è stato modificato in Phase 05. Ogni voce è
-oggi rifiutata in modo esplicito dal planner Phase 05, senza mutazioni. Le voci sono indipendenti e possono essere
-consegnate anche separatamente; il lavoro Phase 05 non dipende da esse.
+**Stato (20/12/2026): autorizzato dal PO e implementato** con la direttiva «V5 Phase 05 — Core Extension & Functional
+Completion». Modifiche, motivi e regressioni di ogni file protetto: `P05-CORE-CHANGES.md`. Le sezioni seguenti restano
+come proposta originale; dove l'implementazione differisce lo dice la nota «Implementato».
+
+| Voce | Comando | Implementato |
+|---|---|---|
+| C1 | `wealth.financing` con `disburse`; `wealth.cancel` | Kind `loanDisbursement`; l'annullamento è un flusso di dominio (non uno storno generico), ammesso solo senza rate e con debito intatto |
+| C2 | `wealth.align` | Correzione tipizzata `expense → debtPayment` nel nucleo, solo dal planner Phase 05, con controllo della cassa per conto |
+| C3 | `wealth.correct` | Solo gli eventi le cui scritture cambiano sono stornati e registrati di nuovo; gli altri restano |
+| C4 | `wealth.bind`; `wealth.installment` con `occurrence` | Regola marcata **per decisione** (`rule: 'p05-c4'`), non per capacità del libro; collegamento esplicito a una ricorrenza |
+| C5 | `wealth.split` | Kind `assetReclassification`; le posizioni nuove si aprono nello stesso comando (`change.accounts`) |
 
 Vincoli comuni: comandi atomici, scope D87, protezione D83, replay identico live/backup, nessuna nuova scrittura
 parallela, compatibilità dei libri esistenti (i kind e le regole attuali restano validi; le aggiunte sono additive e

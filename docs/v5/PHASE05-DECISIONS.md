@@ -50,15 +50,21 @@ Tutte applicate come scritte nella Master Specification. Applicazione:
 | D129 | Indicatori: tasso di risparmio e servizio del debito sugli ultimi 3 mesi completi coperti dal libro, esclusi i risultati degli investimenti; leasing indicato a parte | Denominatori dichiarati, N/D senza copertura |
 | D130 | Etichetta del quarto posto = selezione corrente («Piano» o «Patrimonio»), preferenza UI in `localStorage`, mai economica | D103 |
 
-## Non disponibile finché il motore protetto non lo consente
+## Estensione del Core C1–C5 (direttiva del PO del 20/12/2026)
 
-Raccolto in un unico mandato per Claude Code: `P05-CORE-MANDATE.md`. Ogni comando corrispondente rifiuta in modo
-esplicito, senza modificare nulla.
+Le voci prima «non disponibili» sono attive. Dettaglio dei file protetti e delle regressioni: `P05-CORE-CHANGES.md`.
 
-| Voce | Effetto oggi |
-|---|---|
-| C1 · Erogazione di un nuovo finanziamento (cassa +, debito +) | Non disponibile; un debito già esistente si apre con il suo residuo |
-| C2 · Allineamento di una spesa importata in rata ripartita | `ALIGN_REQUIRES_CORE_MANDATE`; il pagamento resta «in verifica» |
-| C3 · Correzione di operazioni di investimento | Anteprima della catena disponibile; applicazione `CORRECTION_REQUIRES_CORE_MANDATE` |
-| C4 · Regolamento D77 delle scadenze con quota capitale | Finanziamenti con calendario proprio (D125); associazione a una ricorrenza Phase 03 non offerta |
-| C5 · Scomposizione di un aggregato legacy in più strumenti | Mapping 1:1 (`wealth.adopt`); scomposizione non disponibile |
+| Voce | Effetto oggi | Capacità |
+|---|---|---|
+| C1 · Erogazione di un nuovo finanziamento | Cassa + ricevuto, debito + capitale, costi iniziali come spesa; PN −costi; annullamento senza rate | `p05-disbursement` |
+| C2 · Allineamento di una spesa in rata ripartita | «Ripartisci»: stessa data, stessa uscita; debito −capitale; speso = interessi + costi | `p05-align` |
+| C3 · Correzione di operazioni di investimento | Applicata: catena ricalcolata, eventi cambiati compensati alle loro date, originali conservati | `p05-correct` |
+| C4 · Finanziamento ↔ ricorrenza Radar | Collegamento esplicito; dalla data scelta le rate pagano le scadenze della ricorrenza (D77, regola C4 per decisione); un solo impegno | `p05-bind` |
+| C5 · Scomposizione di un aggregato legacy | Riclassificazione tra attività non monetarie; PN e liquidità invariati; costo N/D salvo indicazione | `p05-split` |
+
+D125 resta la regola per i finanziamenti **non** collegati (calendario proprio). D128 resta valida: un pagamento «in
+verifica» ora si può ripartire (C2).
+
+Nel pacchetto QA Phase 05 il libro demo nasce da un libro Foundation con un aggregato «Investimenti (saldo storico)» di
+5.000 €, promosso al dataset accounts (`stagePromotion`): l'unico modo reale in cui un aggregato legacy esiste, ed è
+necessario per provare C5 sullo schermo. Solo build `--phase05`; Foundation, Phase 03 e Phase 04 invariate.

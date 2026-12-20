@@ -3,6 +3,24 @@
 import { addDays, addMonthsToDate } from '../../../engine/phase04/dates.js'
 import { installment, schedule } from '../../../engine/phase05/amortization.js'
 import { decimal } from '../../../engine/phase05/decimal.js'
+import { createEngine } from '../../../engine/application/engine.js'
+
+// C5 · the demo book starts as a Foundation (pre-accounts) book with an aggregate «Investimenti» of 5.000 € and no
+// detail, promoted to the accounts dataset (stagePromotion): what a book coming from V4 holds. Synthetic, QA only.
+export const legacyBook = (port, engine, clock) => async opening => {
+  const foundation = createEngine(port, { clock })
+  const send = async command => foundation.dispatch(command, await foundation.context())
+  const e0 = await foundation.context()
+  const c0 = await foundation.stageEmpty('legacy-book', 'Europe/Rome', e0)
+  await foundation.activate(c0.bookId, e0, c0.checksum)
+  await send({ id: 'setup-equity', action: 'account', account: { id: 'equity', class: 'equity', label: 'Patrimonio iniziale', currency: 'EUR', openingDate: '2000-01-01', monetary: false } })
+  await send({ id: 'legacy-investments', action: 'account', account: { id: 'legacy-investments', class: 'asset', label: 'Investimenti (saldo storico)', currency: 'EUR', openingDate: opening, monetary: false } })
+  await send({ id: 'legacy-opening', action: 'post', event: { id: 'legacy-opening', kind: 'opening', date: opening, reason: 'Saldo storico degli investimenti',
+    postings: [{ accountId: 'legacy-investments', minor: '500000' }, { accountId: 'equity', minor: '-500000' }] } })
+  const e1 = await engine.context()
+  const promoted = await engine.stagePromotion('demo-book', e1)
+  await engine.activate(promoted.bookId, e1, promoted.checksum)
+}
 
 export async function seedWealth(engine, today, start) {
   const send = async command => { const ctx = await engine.context(); return engine.dispatch({ ...command, scope: { activeBookId: ctx.activeBookId, generation: ctx.generation } }, ctx) }

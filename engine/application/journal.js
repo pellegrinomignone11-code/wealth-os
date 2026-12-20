@@ -4,6 +4,9 @@ import { civilDate, clockIn, monthlyDate, timestamp } from '../domain/calendar.j
 import { canonical } from './canonical.js'
 
 export const MAX_ACCOUNTS = 1000
+// Phase 05 core mandate: kinds whose reversal needs the Phase 05 domain workflow (C1 disbursement, C3 investment chain,
+// C5 reclassification). Generic callers keep refusing them with CORRECTION_REQUIRES_DOMAIN_WORKFLOW.
+export const P05_REVERSIBLE = Object.freeze(['investmentPurchase', 'valuation', 'sale', 'dividend', 'loanDisbursement', 'assetReclassification'])
 export const MAX_EVENTS = 200_000
 export const MAX_COMMANDS = 220_000
 
@@ -79,6 +82,7 @@ export async function planCommand(meta, command, clock, reader) {
   let balances = new Map()
   let result
   const eventsToPost = []
+  let aligned = false
 
   if (command.action === 'account') {
     account = accountRecord(command.account)
@@ -100,8 +104,13 @@ export async function planCommand(meta, command, clock, reader) {
     requireThat(original, 'ORIGINAL_NOT_FOUND')
     // Phase 03 (D65, D72): the Phase 03 planner may reverse a refund or a reclassification, never with a replacement.
     const typed = reader.p03 === true && ['refund', 'reclassification'].includes(original.kind) && command.replacement === null
-    requireThat(typed || !['opening', 'reversal', 'refund', 'investmentPurchase', 'valuation', 'sale', 'dividend', 'reclassification'].includes(original.kind),
-      'CORRECTION_REQUIRES_DOMAIN_WORKFLOW')
+    // Phase 05 core mandate (C1, C3, C5): only the Phase 05 planner, which runs the domain workflow (chain recomputed,
+    // later repayments checked, provenance kept), may reverse these kinds, never with a replacement of this command.
+    const domain = reader.p05 === true && P05_REVERSIBLE.includes(original.kind) && command.replacement === null
+    // C2: the Phase 05 planner may replace an expense with the split installment it was (debtPayment), same day, same cash.
+    aligned = reader.p05 === true && original.kind === 'expense' && command.replacement?.kind === 'debtPayment'
+    requireThat(typed || domain || !['opening', 'reversal', 'refund', 'investmentPurchase', 'valuation', 'sale', 'dividend', 'reclassification',
+      'loanDisbursement', 'assetReclassification'].includes(original.kind), 'CORRECTION_REQUIRES_DOMAIN_WORKFLOW')
     requireThat(!await getClaim('reversal', original.id), 'ALREADY_REVERSED')
     // A net refund total of zero (D65: every refund reversed) is the canonical empty claim {}: no refunds.
     const refunds = await getClaim('refund-total', original.id)
@@ -112,7 +121,7 @@ export async function planCommand(meta, command, clock, reader) {
     const last = next.closed.at(-1)
     if (command.replacement !== null) {
       requireThat(!last || original.date.slice(0, 7) > last, 'CLOSED_ORIGINAL')
-      requireThat(command.replacement?.kind === original.kind, 'INVALID_REPLACEMENT_KIND')
+      requireThat(command.replacement?.kind === original.kind || aligned, 'INVALID_REPLACEMENT_KIND')
       requireThat(command.date === original.date, 'REPLACEMENT_REVERSAL_DATE')
     }
     eventsToPost.push(opposite(original, identifier(command.reversalId), command.date, command.reason))
@@ -132,7 +141,7 @@ export async function planCommand(meta, command, clock, reader) {
     const accounts = await getAccounts([...keys])
     balances = await getBalances([...keys])
     for (const proposed of eventsToPost) {
-      const row = eventInput(proposed, id => accounts.get(id), clock.today, command.action === 'correct', reader.p03 === true)
+      const row = eventInput(proposed, id => accounts.get(id), clock.today, command.action === 'correct', reader.p03 === true, reader.p05 === true)
       requireThat(!next.closed.length || row.date.slice(0, 7) > next.closed.at(-1), 'PERIOD_CLOSED')
       if (row.kind === 'opening') {
         const target = row.postings.find(line => accounts.get(line.accountId).class !== 'equity').accountId
@@ -166,6 +175,14 @@ export async function planCommand(meta, command, clock, reader) {
       const event = { ...row, sequence: next.events, createdAt: clock.timestamp, commandId: command.id }
       applyPostings(balances, event.postings)
       events.push(event)
+    }
+    // C2: the aligned installment moves exactly the cash the original expense moved, account by account (no new outflow).
+    if (aligned) {
+      const original = await getEvent(command.originalId)
+      const net = postings => { const m = new Map(); for (const l of postings) if (accounts.get(l.accountId)?.monetary) m.set(l.accountId, (m.get(l.accountId) ?? 0n) + integer(l.minor)); return canonical([...m].filter(([, v]) => v !== 0n).map(([k, v]) => [k, v.toString()]).sort()) }
+      const originalAccounts = await getAccounts([...new Set(original.postings.map(l => l.accountId))])
+      for (const [id, row] of originalAccounts) accounts.set(id, row)
+      requireThat(net(original.postings) === net(command.replacement.postings), 'ALIGN_CASH_CHANGED')
     }
     for (const key of keys) claims.push({ type: 'posted', key, value: true })
     // An out-of-order date must also keep every historical as-of balance representable.

@@ -52,12 +52,16 @@ restituisce la ricevuta salvata; lo stesso id con altro contenuto è respinto (i
 | `wealth.asset` open / acquire | `opening` contro patrimonio / `investmentPurchase` con costi | `WEALTH_PREVIEW_CHANGED` (valore = intero × quota) |
 | `wealth.dispose` | `adjustment`: bene −valore contabile, patrimonio + | motivo obbligatorio |
 | `wealth.archive`, `wealth.position`, `wealth.target`, `wealth.link` | nessuno | `POSITION_NOT_EMPTY`, `WEALTH_LINK_EXISTS`, `WEALTH_TARGET_INVALID` |
-| `wealth.financing` | `opening` del residuo imputabile di un debito preesistente (facoltativa) | `FINANCING_LEASING_NOT_OWNED`, `FINANCING_PORTIONS_EXCEED`, `WEALTH_ACCOUNT_MAPPED` |
+| `wealth.financing` | `opening` del residuo imputabile di un debito preesistente (facoltativa) oppure, con `disburse` (C1), `loanDisbursement`: cassa +ricevuto, debito −capitale, costi + (ricevuto + costi = capitale) | `FINANCING_LEASING_NOT_OWNED`, `FINANCING_PORTIONS_EXCEED`, `WEALTH_ACCOUNT_MAPPED`, `DISBURSEMENT_INVALID` |
+| `wealth.cancel` (C1) | storno di dominio dell'erogazione (solo senza rate e con debito intatto) | `DISBURSEMENT_HAS_REPAYMENTS`, `FINANCING_NOT_FOUND` |
 | `wealth.terms` | nessuno | `FINANCING_TERMS_ORDER` |
-| `wealth.installment` | `debtPayment`: cassa −R, debito +capitale, interessi +, costi + (leasing: `expense`) | `INSTALLMENT_DUE_PAID`, `INSTALLMENT_EXCEEDS_BALANCE` |
+| `wealth.installment` | `debtPayment`: cassa −R, debito +capitale, interessi +, costi + (leasing: `expense`); per una scadenza collegata (C4) anche la decisione D77 della ricorrenza con regola `p05-c4` (`occurrence.confirmed` obbligatorio) | `INSTALLMENT_DUE_PAID`, `INSTALLMENT_EXCEEDS_BALANCE`, `OCCURRENCE_AMOUNT_DIFFERS`, `OCCURRENCE_CONDITIONS_CHANGED` |
 | `wealth.prepay` | `debtPayment` di solo capitale (+ costo di estinzione) | `PREPAYMENT_EXCEEDS_BALANCE` |
 | `wealth.verify` | nessuno: associa un movimento già registrato | `INSTALLMENT_EVENT_LINKED`, `INSTALLMENT_DUE_PAID` |
-| `wealth.align`, `wealth.correct` | — | `ALIGN_REQUIRES_CORE_MANDATE`, `CORRECTION_REQUIRES_CORE_MANDATE` (mandato C2, C3) |
+| `wealth.align` (C2) | correzione tipizzata `expense → debtPayment`: storno della spesa e rata ripartita, stessa data e stessa cassa | `ALIGN_NOT_ALLOWED`, `ALIGN_TOTAL_MISMATCH`, `ALIGN_BOUND_DUE`, `INSTALLMENT_EVENT_LINKED`, `CLOSED_ORIGINAL` |
+| `wealth.correct` (C3) | catena ricalcolata: eventi cambiati stornati alle loro date (`<id>.r<n>`) e registrati di nuovo (`<id>.e<n>`); record vecchi `void` | `POSITION_QUANTITY_EXCEEDED`, `WEALTH_PREVIEW_CHANGED`, `PERIOD_CLOSED`, `CORRECTION_INVALID` |
+| `wealth.bind` (C4) | nessuno: collega il finanziamento a una ricorrenza scelta, da una data | `FINANCING_BIND_EXISTS`, `FINANCING_BIND_INVALID`, `FINANCING_BIND_PAID_DUES` |
+| `wealth.split` (C5) | `assetReclassification`: aggregato −totale, posizioni nuove + (conti aperti nello stesso comando) | `SPLIT_EXCEEDS_SOURCE`, `WEALTH_PREVIEW_CHANGED`, `WEALTH_ACCOUNT_MAPPED`, `SPLIT_INVALID` |
 
 ## 4. Formule definitive
 
@@ -106,8 +110,8 @@ rate mensili / reddito netto medio dei 3 mesi completi coperti; risparmio = (red
 
 ## 5. Matrice di accettazione
 
-PASS = prova eseguita in questo ambiente sul candidato; PARTIAL = coperto in parte, il resto dichiarato; BLOCKED =
-richiede il mandato sul nucleo; NOT RUN = non eseguito.
+PASS = prova eseguita in questo ambiente sul candidato; PARTIAL = coperto in parte, il resto dichiarato; NOT RUN = non
+eseguito. Le voci prima BLOCKED dal mandato sul nucleo sono attive (direttiva del 20/12/2026, `P05-CORE-CHANGES.md`).
 
 | ID | Esito | Prova |
 |---|---|---|
@@ -121,16 +125,16 @@ richiede il mandato sul nucleo; NOT RUN = non eseguito.
 | P05-P03 | PASS | due broker, quantità frazionarie, costi rilasciati = costo; oracolo indipendente 400 sequenze |
 | P05-P04 | PASS | 180 € a 0,90; nuovo cambio non tocca l'acquisto; senza cambio rifiutato |
 | P05-P05 | PASS | retry idempotente, id con altro contenuto respinto, vendita oltre quantità senza mutazione; nativo: due connessioni |
-| P05-P06 | BLOCKED (C3) · anteprima PASS | catena ricalcolata, quantità negativa bloccante; applicazione rifiutata esplicitamente |
+| P05-P06 | PASS | C3: correzione applicata, catena ricalcolata e compensata, quantità negativa bloccante, periodo chiuso; generativo 40 casi contro l'oracolo (`core.test.js`); UI `P05-U03` |
 | P05-P07 | PASS | scostamenti in pp e riequilibrio senza scritture (UI) |
 | P05-B01 | PASS | «B01»: intero 112.000, quota 50% → 56.000; 45.000 imputati → equity 11.000; 60.000 imputati → −4.000; nessuna deduzione automatica del 50% |
 | P05-B02 | PASS | un mutuo su due beni, quote ≤ 100%, una passività, dismissione tracciata |
 | P05-B03 | PASS | acquisto con costi, apertura, rivalutazione non reddito, vendita di quota riconciliata, collegamenti unici |
-| P05-D01 | BLOCKED (C1) | erogazione non disponibile; debito preesistente aperto con il residuo |
+| P05-D01 | PASS | C1: 990 ricevuti, debito 1.000, costi 10, PN −10, nessun reddito; idempotente, atomico, annullamento (`core.test.js`, `P05-N2`, `P05-U04`) |
 | P05-D02 | PASS | cassa −420, debito −250, PN −170, scadenza pagata una volta, storno riapre |
 | P05-D03 | PASS | 1.000/4 tasso zero: 500 poi 300, chiusura esatta |
 | P05-D04 | PASS | variabile con cap, balloon, condizioni datate, capitale effettivo immutato, N/D |
-| P05-D05 | PARTIAL | pagamento parziale, storno, ritardo, conto di pagamento diverso PASS; rata importata solo «in verifica» (allineamento C2); D77 su ricorrenza C4 |
+| P05-D05 | PASS | pagamento parziale, storno, ritardo, conto di pagamento diverso; C2 rata importata ripartita (420 = 250 + 170); C4 rata collegata a una ricorrenza: pieno, parziale, anticipo, ritardo, storno (`core.test.js`, `P05-U04`, `P05-U05`) |
 | P05-D06 | PASS | «in verifica»: nessuno split, debito non ridotto, nessuna seconda uscita |
 | P05-D07 | PASS | leasing senza bene né debito, canoni negli impegni, riscatto facoltativo informativo |
 | P05-S01 | PASS | immediato e 12 mesi, rata uguale, commissione una volta, libro identico (UI: dump identico) |
@@ -141,32 +145,37 @@ richiede il mandato sul nucleo; NOT RUN = non eseguito.
 | P05-Q04 | PASS | regressioni Phase 01–04 (motore, nativi, browser, pixel); D101 non usato |
 | P05-U01 | PASS (Chromium) | selettore D103, 25 viste, consultazione e simulazioni senza scritture, PN = Home, nulla sotto la barra |
 | P05-U02 | PASS (Chromium) · NOT RUN (Safari, iPhone, VoiceOver) | isolamento build, mascheramento importi ed etichette accessibili; pacchetto esatto |
+| P05-C5 | PASS | aggregato 5.000 → 3.000 + 1.000 + 1.000, PN e liquidità invariati, provenienza, capienza, idempotenza (`core.test.js`, `P05-N2`, `P05-U03`) |
+| P05-U03/U04/U05 | PASS (Chromium) · NOT RUN (Safari, iPhone) | flussi C1–C5 dallo schermo: anteprima, conferma, cifre del mandato, scritture del motore |
 
 ## 6. NOT RUN e limiti
 
 - Safari, iPhone fisico, VoiceOver, quota reale: NOT RUN (procedura in `P05-IPHONE-TEST.md`). Nessuna affermazione su
   WebKit ricavata da Chromium.
 - Prestazioni con 10.000 movimenti: NOT RUN (EB-27).
-- Mandato C1–C5 sul nucleo: non eseguito (vedi `P05-CORE-MANDATE.md`).
+- Mandato C1–C5 sul nucleo: eseguito (`P05-CORE-CHANGES.md`); flussi C1–C5 su iPhone fisico NOT RUN.
 - Crash a metà transazione: coperto dall'atomicità del nucleo e dalle prove esistenti (F004-2); nessuna prova specifica Phase 05.
 
 ## 7. Rischi residui
 
 | Rischio | Classe | Nota |
 |---|---|---|
-| Rata pagata da una ricorrenza Radar già esistente per lo stesso mutuo | P2 | L'utente può avere sia la ricorrenza Phase 03 sia il finanziamento: impegno doppio nel Piano finché non chiude la ricorrenza. Soluzione definitiva con C4 |
+| Rata pagata da una ricorrenza Radar già esistente per lo stesso mutuo | P3 (era P2) | Risolto da C4 con il collegamento esplicito. Finché la persona non collega, i due impegni restano due: nessuna deduzione da importo o descrizione (scelta della direttiva) |
 | Valutazioni anteriori all'ultima operazione | P3 | Rifiutate (`POSITION_OUT_OF_ORDER`) invece di essere ricostruite: storico prudente, mai riscritto |
 | Storico «stimato» frequente con soglia di 7 giorni | P3 | Comportamento della soglia D10; configurabile (EB-28) |
 | Lettura completa del libro a ogni revisione | P3 | EB-27 |
 
 ## 8. Evidenze locali (sul candidato consegnato)
 
-- Motore: suite Phase 01–04 + Phase 05 (`commands.test.js` 10, `model.test.js` 8 con oracolo indipendente su 400
-  sequenze) 244 PASS nella corsa completa; integrazione, compat e sperimentali 97 PASS; `npm test` 66 PASS.
-- IndexedDB nativo (Chromium): Foundation, conti, Phase 03, Phase 04, Phase 05 (P05-N1) 26 PASS.
-- Browser (Chromium, viewport iPhone): `app/p05.test.mjs` 3 PASS (25 viste, scritture solo su conferma, Piano e Radar,
-  mascheramento, isolamento delle build); tutte le suite app Phase 01–04, inclusi i confronti al pixel di Home, Conti e
-  Quick Entry, PASS.
+- Motore: tutte le suite Node (Phase 01–05, conti, integrazione, compat, sperimentali, QA, runtime) 322 PASS, 0 FAIL;
+  Phase 05 29 PASS (`commands.test.js` 10, `model.test.js` 8 con oracolo indipendente su 400 sequenze,
+  `core.test.js` 11 per C1–C5, incluso il test generativo C3 non vacuo); `npm test` 66 PASS.
+- IndexedDB nativo (Chromium): Foundation, conti, Phase 03, Phase 04, Phase 05 (P05-N1, P05-N2) 27 PASS, 1 SKIP
+  preesistente (override quota T31 opt-in).
+- Browser (Chromium, viewport iPhone): suite app della CI 76 PASS, tra cui `app/p05.test.mjs` 3 e
+  `app/p05.core.test.mjs` 3 (P05-U03 C5+C3, P05-U04 C1+annullo+C2, P05-U05 C4) e `bundle.test` (dist ricostruita).
 - Sicurezza: PASS. Build normale e Phase 04 senza codice Phase 05 (grep 0).
-- Tempi (Chromium, libro dimostrativo di 302 eventi): dal tocco alla pagina pronta 178–267 ms.
-- Schermate reali: `docs/v5/screens/p05/` (29), tavola `docs/v5/screens/p05/P05-BOARD.png`.
+- Tempi (Chromium, libro dimostrativo di 302 eventi): dal tocco alla pagina pronta 178–267 ms (misura Phase 05 iniziale,
+  non ripetuta dopo C1–C5).
+- Schermate reali: `docs/v5/screens/p05/` (35), tavola `docs/v5/screens/p05/P05-BOARD.png`.
+- iPhone fisico: NOT RUN (procedura in `P05-IPHONE-TEST.md`).
