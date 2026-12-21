@@ -59,10 +59,13 @@ function run({ capital, horizon, loan, invest, split }) {
     if (s.nd) return { nd: s.nd }
     rows = s.rows
   }
+  // F05-03: month k of the horizon is the k-th calendar month from the first due's month; every due falls in the month
+  // of its date (a quarterly plan pays one month in three), never the k-th row of the plan.
+  const start = rows[0]?.date ?? loan?.input?.firstDue ?? null
+  const monthOf = date => start === null ? 0 : (Number(date.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(date.slice(5, 7)) - Number(start.slice(5, 7))
   for (let k = 0; k < horizon; k++) {
     cash += budget
-    const due = rows[k]
-    if (due) { cash -= due.payment; debt -= due.principal; interest += due.interest + due.cost }
+    for (const due of rows) if (monthOf(due.date) === k) { cash -= due.payment; debt -= due.principal; interest += due.interest + due.cost }
     if (inv > 0n) {
       const g = divRound(inv * invest.rate, 12n * ONE), f = divRound(inv * (invest.annualFee ?? 0n), 12n * ONE)
       inv += g - f; growth += g; fees += f

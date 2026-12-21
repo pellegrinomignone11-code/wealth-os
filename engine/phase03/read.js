@@ -8,7 +8,13 @@ const splitKey = key => { const i = key.lastIndexOf(':'); return [key.slice(0, i
 
 // One snapshot of the Radar state of book `bookId` (port: the IndexedDB or memory port of the engine).
 export async function readRadar(port, bookId) {
-  return port.transaction(['records', 'claims', 'journal', 'accounts'], 'readonly', async tx => {
+  return port.transaction(RADAR_STORES, 'readonly', tx => radarIn(tx, bookId))
+}
+export const RADAR_STORES = Object.freeze(['records', 'claims', 'journal', 'accounts'])
+// The same snapshot inside a readonly transaction the caller already holds on RADAR_STORES (F05-01: the Phase 05 read
+// model reads the Radar coverage of bound financing dues with its own rows, in one transaction).
+export async function radarIn(tx, bookId) {
+  {
     const [records, occurrences, sources] = [await tx.list('records', [bookId]), await tx.list('claims', [bookId, 'occurrence']), await tx.list('claims', [bookId, 'import-source'])]
     const plan = r => ({ id: r.key, version: r.version, ...r.value })
     const recurrences = records.filter(r => r.kind === 'recurrence' && r.state === 'active').map(plan)
@@ -47,7 +53,7 @@ export async function readRadar(port, bookId) {
     }
     return { records, recurrences, retired, versions, changedOn, decisions,
       sources: sources.filter(c => c.value?.state === 'active').map(c => c.key) }
-  })
+  }
 }
 // The conditions of a due as the Radar shows them now (D68): its obligation, what its payments cover, the plan version.
 export function conditionsIn(state, recurrenceId, due) {

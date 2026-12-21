@@ -21,6 +21,9 @@ import { decimal, decimalText, ONE, shareOf, valueCents } from './decimal.js'
 import { emptyPosition, results, step } from './positions.js'
 import { ASSET_CLASSES, INSTRUMENT_TYPES } from './wealth.js'
 import { FREQUENCIES } from './amortization.js'
+import { addMonthsToDate } from '../phase04/dates.js'
+
+const RADAR_MONTHS = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 } // phase03/radar.js frequencies in months
 
 export const P05_ACTIONS = /* @__PURE__ */ new Set(['wealth.setup', 'wealth.trade', 'wealth.adopt', 'wealth.value', 'wealth.income',
   'wealth.position', 'wealth.target', 'wealth.asset', 'wealth.dispose', 'wealth.archive', 'wealth.link', 'wealth.financing',
@@ -587,6 +590,14 @@ async function prepay(meta, command, clock, reader) {
   const amount = cents(command.amount, { positive: true }), cost = cents(command.cost ?? '0', { nonnegative: true })
   const owed = -await balance(reader, f.value.liabilityId)
   requireThat(amount <= owed, 'PREPAYMENT_EXCEEDS_BALANCE')
+  // F05-02: an extinction leaves no future due. A bound financing's dues are those of its Radar recurrence (C4): the
+  // early payoff is refused while that recurrence still has dues after the payoff date — the person ends it first (its
+  // «fine» in the Radar), the plan is never rewritten or hidden here.
+  if (amount === owed && f.value.binding) {
+    const r = await reader.getExtra('records', 'recurrence:' + f.value.binding.recurrenceId)
+    const end = !r || r.state !== 'active' ? '' : r.value.state === 'ended' ? r.value.endedOn : r.value.until
+    requireThat(end !== null && end <= command.date, 'FINANCING_BOUND_PAYOFF')
+  }
   const settle = await cash(reader, command.settlementId)
   const lines = [entry(settle.id, -(amount + cost)), entry(f.value.liabilityId, amount)]
   if (cost > 0n) lines.push(entry(f.value.costAccountId ?? await structural(reader, 'costs'), cost))
@@ -873,6 +884,20 @@ async function bind(meta, command, clock, reader) {
   requireThat(r && r.state === 'active' && !INCOME_DUE_KINDS.has(r.value.kind), 'FINANCING_BIND_INVALID')
   requireThat(!await reader.getClaim('p5-bind', rid), 'FINANCING_BIND_EXISTS') // one financing per recurrence
   civilDate(command.from)
+  // F05-01: the recurrence must be the financing's installment — one due per period (same frequency), the same amount
+  // (the installment in force, costs included) and no end before the financing's last due — or the binding would hide
+  // dues the Radar does not show. Never inferred: refused, and the person corrects one plan or the other. A later change
+  // of either plan keeps every uncovered part as a commitment of the financing (read.js).
+  const first = f.value.terms > 0 ? await rec(reader, 'p5-terms', `${fid}:1`) : null
+  const current = f.value.terms > 0 ? await rec(reader, 'p5-terms', `${fid}:${f.value.terms}`) : null
+  requireThat(first && current && current.value.payment !== null, 'FINANCING_BIND_MISMATCH')
+  const months = FREQUENCIES[first.value.m]
+  const every = RADAR_MONTHS[r.value.schedule?.frequency] ?? null
+  const lastDue = addMonthsToDate(first.value.firstDue, (first.value.n - 1) * months)
+  const end = r.value.state === 'ended' ? r.value.endedOn : r.value.until ?? null
+  requireThat(every !== null && every * (r.value.schedule.interval ?? 1) === months, 'FINANCING_BIND_MISMATCH')
+  requireThat(BigInt(r.value.minor) === BigInt(current.value.payment) + BigInt(current.value.cost ?? '0'), 'FINANCING_BIND_MISMATCH')
+  requireThat(end === null || end >= lastDue, 'FINANCING_BIND_MISMATCH')
   // No due of the financing's own calendar from `from` on may be paid already: it would become a second commitment.
   for (let i = 1; i <= f.value.installments; i++) {
     const row = await rec(reader, 'p5-installment', `${fid}:${i}`)

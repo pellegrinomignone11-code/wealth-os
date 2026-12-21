@@ -156,7 +156,7 @@ const MESSAGES = {
   POSITION_QUANTITY_EXCEEDED: 'Quantità superiore a quella posseduta.', POSITION_OUT_OF_ORDER: 'Data anteriore all’ultima operazione della posizione: usa la correzione.',
   WEALTH_FX_REQUIRED: 'Indica il cambio manuale per la valuta.', FUTURE_EVENT: 'La data è nel futuro.', CLOSED_PERIOD: 'Il periodo è chiuso.',
   WEALTH_SALE_NOT_POSITIVE: 'Commissioni e imposte superano l’incasso.', INSTALLMENT_DUE_PAID: 'Questa scadenza risulta già pagata.',
-  INSTALLMENT_EXCEEDS_BALANCE: 'La quota capitale supera il residuo del debito.', PREPAYMENT_EXCEEDS_BALANCE: 'Il rimborso supera il capitale residuo.',
+  INSTALLMENT_EXCEEDS_BALANCE: 'La quota capitale supera il residuo del debito.', PREPAYMENT_EXCEEDS_BALANCE: 'Il rimborso supera il capitale residuo.', FINANCING_BOUND_PAYOFF: 'Il finanziamento è collegato a una ricorrenza del Radar che prosegue: imposta prima la sua fine nel Radar.',
   WEALTH_LINK_EXISTS: 'Questo movimento è già collegato a un bene.', INSTALLMENT_EVENT_LINKED: 'Questo movimento è già associato a una rata.',
   POSITION_NOT_EMPTY: 'Archivia solo una posizione vuota: archiviare non è vendere.',
   CORRECTION_INVALID: 'Correzione non valida per questa operazione.', POSITION_OP_INVALID: 'La catena diventerebbe incoerente: nessuna quota da valutare a quella data.',
@@ -164,7 +164,7 @@ const MESSAGES = {
   DISBURSEMENT_INVALID: 'Importo ricevuto + costi deve essere uguale al capitale finanziato.', DISBURSEMENT_HAS_REPAYMENTS: 'Ci sono rate registrate: annulla prima i pagamenti.',
   ALIGN_TOTAL_MISMATCH: 'Capitale + interessi + costi deve essere uguale all’importo del movimento.', ALIGN_NOT_ALLOWED: 'Questo movimento appartiene a un altro flusso (carta, rimborso, riconciliazione, scadenza Radar o bene): non si ripartisce qui.',
   ALIGN_INVALID: 'Solo una spesa non stornata si può ripartire.', ALIGN_BOUND_DUE: 'La scadenza è collegata al Radar: registrala come rata della ricorrenza.',
-  FINANCING_BIND_EXISTS: 'Il finanziamento o la ricorrenza sono già collegati.', FINANCING_BIND_INVALID: 'Ricorrenza non valida.', FINANCING_BIND_PAID_DUES: 'Ci sono rate già pagate dopo questa data: scegli una data successiva.',
+  FINANCING_BIND_EXISTS: 'Il finanziamento o la ricorrenza sono già collegati.', FINANCING_BIND_INVALID: 'Ricorrenza non valida.', FINANCING_BIND_MISMATCH: 'La ricorrenza non corrisponde alla rata: stessa frequenza, stesso importo (spese incluse) e nessuna fine prima dell\'ultima rata.', FINANCING_BIND_PAID_DUES: 'Ci sono rate già pagate dopo questa data: scegli una data successiva.',
   OCCURRENCE_AMOUNT_DIFFERS: 'Importo diverso dalla scadenza: indica se è un pagamento parziale o l’importo reale.', OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza risulta già pagata.',
   OCCURRENCE_CONDITIONS_CHANGED: 'La scadenza è cambiata dall’anteprima: riapri e riprova. Nulla è stato salvato.',
   SPLIT_EXCEEDS_SOURCE: 'Le parti superano il saldo dell’aggregato.', SPLIT_INVALID: 'Indica da 1 a 10 parti.', WEALTH_ACCOUNT_MAPPED: 'Questo conto è già una posizione.',
@@ -418,7 +418,7 @@ export const p05Actions = {
       amount: x.amount.toString(), quantity: x.quantity, cost: x.cost === null ? null : x.cost.toString() }))
     if (await write(p, () => S.send({ id: S.nextId('p5-split'), action: 'wealth.split', sourceAccountId: p.sourceId, parts, confirmed: { balance: r.balance.toString() }, reason: 'Scomposizione aggregato' }, p.bound))) done('Aggregato scomposto: patrimonio e liquidità invariati.')
   },
-  'p5-paymode': (s, el) => { const p = top(); p.mode = el.dataset.id; p.candidates = p.mode === 'align' ? p.splittable : p.verifyCandidates; p.eventId = null; payTotals(p) },
+  'p5-paymode': (s, el) => { const p = top(); p.mode = el.dataset.id; if (p.mode === 'prepay') p.costText = ''; p.candidates = p.mode === 'align' ? p.splittable : p.verifyCandidates; p.eventId = null; payTotals(p) },
   'p5-duekey': (s, el) => { const p = top(); p.dueKey = el.dataset.id },
   'p5-pick': (s, el) => { const p = top(); p.eventId = el.dataset.id },
   'p5-pay-confirm': async () => {
@@ -503,7 +503,7 @@ async function openPay(wb, f, mode, eventId = null) {
   const plan = f.plan && !f.plan.nd ? f.plan.rows[0] : null
   const cents = v => v === null || v === undefined ? '' : `${v / 100n},${String(v % 100n).padStart(2, '0')}`
   const p = { name: 'pay', id: f.id, mode, dueKey: due?.key ?? null, candidates: mode === 'align' ? splittable : candidates, splittable, verifyCandidates: candidates, bound4, difference: null, eventId, principalText: plan ? cents(plan.principal) : '', interestText: plan ? cents(plan.interest) : (f.nature === 'leasing' && f.current?.payment ? cents(BigInt(f.current.payment)) : ''),
-    costText: '', dateText: dateText(wb.today), accountId: bound4?.accountId && wb.cash.some(a => a.id === bound4.accountId) ? bound4.accountId : wb.cash[0]?.id, total: null, principal: 0n, error: null }
+    costText: plan && plan.cost > 0n && mode !== 'prepay' ? cents(plan.cost) : '', dateText: dateText(wb.today), accountId: bound4?.accountId && wb.cash.some(a => a.id === bound4.accountId) ? bound4.accountId : wb.cash[0]?.id, total: null, principal: 0n, error: null }
   payTotals(p)
   push(p, wb)
 }

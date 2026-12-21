@@ -5,6 +5,8 @@ import { bp, decimal, divRound, ONE, shareOf } from './decimal.js'
 import { replayPosition, results, step, emptyPosition } from './positions.js'
 import { schedule, FREQUENCIES } from './amortization.js'
 import { balancesAt, bridge, classify, quality, ratio, roles } from './wealth.js'
+import { radarIn } from '../phase03/read.js'
+import { dueBook, versionsOf } from '../phase03/dues.js'
 
 export const P05_THRESHOLDS = /* @__PURE__ */ Object.freeze({ instrumentDays: 7, assetDays: 365, coverageMonths: 3, horizonDays: 30 })
 
@@ -15,7 +17,9 @@ export async function readRows(port) {
     const id = control.activeBookId
     const book = await tx.get('books', id)
     const claims = await tx.list('claims', [id])
-    return { bookId: id, closed: book.meta.closed, accounts: await tx.list('accounts', [id]), events: await tx.list('journal', [id]),
+    // F05-01: the Radar state in the same snapshot — what the Radar still shows of a recurrence bound to a financing.
+    const radar = await radarIn(tx, id)
+    return { bookId: id, closed: book.meta.closed, radar, accounts: await tx.list('accounts', [id]), events: await tx.list('journal', [id]),
       balances: new Map((await tx.list('balances', [id])).map(r => [r.accountId, BigInt(r.minor)])), records: await tx.list('records', [id]),
       profiles: await tx.list('accountProfiles', [id]), cards: await tx.list('cardContracts', [id]),
       reversed: new Set(claims.filter(c => c.type === 'reversal').map(c => c.key)) }
@@ -26,7 +30,7 @@ const byKind = (records, kind) => records.filter(r => r.kind === kind)
 const monthStart = d => d.slice(0, 7) + '-01'
 
 export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
-  const { accounts, balances, records, profiles = [], cards = [], events, reversed = new Set() } = rows
+  const { accounts, balances, records, profiles = [], cards = [], events, reversed = new Set(), radar = null } = rows
   const cardSet = new Set(cards.map(c => c.liability).filter(Boolean))
   const positionsRows = byKind(records, 'p5-position'), financingRows = byKind(records, 'p5-financing')
   const roleOf = roles({ positions: positionsRows, financings: financingRows })
@@ -73,21 +77,49 @@ export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
       const end = addMonthsToDate(first.firstDue, (k + 1) * months)
       const paid = installments.filter(i => !i.reversed && (bound ? i.dueKey !== null && i.dueKey >= date && i.dueKey < end : i.dueKey === date))
       const terms = versions.filter(v => v.from <= date).at(-1) ?? first
-      const expected = terms.payment !== null ? BigInt(terms.payment) + BigInt(terms.cost ?? '0') : null
+      // F05-04: the certain balloon is due with the contract's last installment (the n-th), in the forecast as in the plan.
+      const expected = terms.payment !== null ? BigInt(terms.payment) + BigInt(terms.cost ?? '0') + (k === first.n - 1 ? BigInt(terms.balloon ?? '0') : 0n) : null
       const paidTotal = paid.reduce((t, i) => t + BigInt(i.total), 0n)
       dues.push({ key: date, date, expected, paid: paidTotal, state: paid.length ? (paid.some(i => i.state === 'verify') ? 'verify' : expected !== null && paidTotal < expected ? 'partial' : 'paid')
         : date < today ? 'overdue' : 'planned', estimated: terms.payment === null, bound })
     }
-    const pending = dues.filter(d => !['paid', 'verify'].includes(d.state))
-    const open = pending.filter(d => !d.bound) // commitments of the financing's own calendar (D114); bound ones are the Radar's
     // Declared plan (§ 8.2) from the effective balance today on the dues left: an estimate, never the effective balance.
+    const unpaid = dues.filter(d => !['paid', 'verify'].includes(d.state))
     let plan = null
     if (current && (owed ?? 0n) > 0n && f.value.nature !== 'leasing') {
-      const next = pending[0] ?? null
+      const next = unpaid[0] ?? null
       const left = next ? dues.filter(d => d.date >= next.date).length : 0
       plan = next && left > 0 ? schedule({ balance: owed, firstDue: next.date, m: current.m, n: left, versions: versions.map(v => ({ from: v.from, rate: decimal(v.rate), cap: v.cap === null ? null : decimal(v.cap), floor: v.floor === null ? null : decimal(v.floor) })),
         balloon: BigInt(current.balloon ?? '0'), cost: BigInt(current.cost ?? '0'), payment: current.payment !== null ? BigInt(current.payment) : null }) : { nd: 'NO_DUES_LEFT' }
     }
+    // F05-02: the dues still to pay never ask more than the effective debt requires. With a debt in the ledger, what the
+    // declared plan needs from the next due on (all of it at zero: an extinguished financing has no future due) caps the
+    // unpaid dues in their order: the excess is extinguished, never a commitment. History (paid dues) is untouched; the
+    // capped due keeps its contractual amount apart. Leasing and unknown installments are not capped.
+    if (owed !== null && f.value.nature !== 'leasing' && !(plan && plan.nd)) {
+      let room = (owed ?? 0n) > 0n ? (plan?.totals?.paid ?? 0n) : 0n
+      for (const d of unpaid) {
+        if (d.expected === null) continue
+        const rest = d.expected - d.paid
+        if (rest <= room) { room -= rest; continue }
+        d.contractual = d.expected
+        d.expected = d.paid + room
+        if (room === 0n) d.state = 'extinguished'
+        room = 0n
+      }
+    }
+    const pending = unpaid.filter(d => d.state !== 'extinguished')
+    // F05-01: a bound due is the Radar's for what the Radar still shows of the recurrence in the due's period (its open
+    // amount, read from the Radar state); the rest stays a commitment of the financing, never hidden and never counted
+    // twice. The period of due k is [date_k, date_k+1), and for the first bound due it starts at the binding's date.
+    const covered = coverage(radar, binding, dues, months, today)
+    const open = pending.flatMap(d => {
+      if (!d.bound) return [d]
+      const radarPart = covered.get(d.key) ?? 0n
+      const rest = d.expected === null ? null : d.expected - d.paid - radarPart
+      if (rest === null || rest <= 0n) return []
+      return [{ ...d, covered: radarPart, contractual: d.contractual ?? d.expected, expected: d.paid + rest }]
+    })
     const linked = (f.value.assets ?? []).map(a => ({ ...a, exposure: a.portion === null || owed === null ? null : shareOf(owed > 0n ? owed : 0n, decimal(a.portion)) }))
     return { id: f.key, version: f.version, state: f.state, ...f.value, versions, current, installments, owed, dues, open, pending, plan, linked,
       paidPrincipal: installments.filter(i => !i.reversed && i.principal !== null).reduce((t, i) => t + BigInt(i.principal), 0n),
@@ -218,6 +250,25 @@ export function periodBridge(rows, model, t0, t1) {
   return bridge({ events: rows.events, accounts: rows.accounts, t0, t1, roleOf: model.roleOf, eventRole, financeAccounts })
 }
 void ONE
+
+// F05-01: the open amount the Radar still shows for each bound due of a financing (due key → cents). The recurrence is
+// read on its own versions and decisions (dues.js) as the Radar calendar reads it; a due settled there shows nothing.
+function coverage(radar, binding, dues, months, today) {
+  const out = new Map()
+  const bound = dues.filter(d => d.bound)
+  if (!binding || !bound.length || !radar) return out
+  const r = [...radar.recurrences, ...radar.retired].find(x => x.id === binding.recurrenceId)
+  if (!r) return out
+  const to = addMonthsToDate(bound.at(-1).date, months)
+  const book = dueBook(r, { decisions: radar.decisions[r.id] ?? {}, today, to, versions: versionsOf(r, radar.versions[r.id] ?? [], radar.changedOn[r.id] ?? null),
+    retired: r.retired === true, retiredOn: r.retiredOn ?? null })
+  for (const v of [...book.matured, ...book.planned]) {
+    if (v.settled || v.due < binding.from || v.due >= to) continue
+    const owner = bound.filter(d => d.date <= v.due).at(-1) ?? bound[0]
+    out.set(owner.key, (out.get(owner.key) ?? 0n) + v.amount)
+  }
+  return out
+}
 
 // The input of the declared model for a financing (§ 8.2): its effective balance today, the first open due, the dues left.
 export function loanInput(f) {

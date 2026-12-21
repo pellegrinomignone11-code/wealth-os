@@ -439,3 +439,132 @@ test('Q · capabilities: a build without the C1–C5 capabilities refuses a book
   const caps = (await rows(port)) && JSON.parse(backup).payload.capabilities
   assert.ok(caps.includes('p05-disbursement') && !caps.includes('p05-split'), 'a book declares exactly the operations it used')
 })
+
+// ---------------------------------------------------------------- Final Targeted Financial Closure (F05-01 … F05-04)
+// Codex certification of 3202dee. Every figure by hand; the commitments of a due are its own residual (read model `open`)
+// plus what the Radar still shows of it — together never less and never more than what is still owed.
+import { compareStrategies } from './simulate.js'
+import { schedule } from './amortization.js'
+
+const ownOf = (m, key) => { const d = m.financings[0].open.find(x => x.key === key); return d ? d.expected - d.paid : 0n }
+const radarOf = (items, due) => items.filter(i => i.recurrenceId === 'rata' && i.due === due && i.sign < 0n && !i.settled).reduce((t, i) => t + i.amount, 0n)
+
+test('F05-01 · an incompatible recurrence is refused at binding (257,45 € vs 100 €, two 420 € dues vs one 100 € due): nothing written', async () => {
+  const { engine, port } = await book()
+  await scoped(engine, { id: 'pl', action: 'wealth.financing', financingId: 'mutuo', expectedVersion: 0, value: { nature: 'loan', label: 'Prestito personale', assets: [] },
+    open: { date: '2026-01-01', balance: '500000', equityId: 'equity' },
+    terms: { from: '2026-01-01', rate: '0.05', rateType: 'fixed', m: 12, n: 24, firstDue: '2026-06-20', payment: '25745', cost: '0' } })
+  const put = (key, value) => scoped(engine, { id: 'r-' + key, action: 'meta.put', kind: 'recurrence', key, contract: 'lifecycle', expectedVersion: 0, value })
+  await put('cento', recurrence('Promemoria 100 €', '2026-06-20', '10000'))
+  await put('breve', recurrence('Una sola scadenza', '2026-06-11', '25745', { until: '2026-06-11' }))
+  await put('trim', recurrence('Trimestrale', '2026-06-20', '25745', { schedule: { anchor: '2026-06-20', frequency: 'quarterly', interval: 1 } }))
+  await put('giusta', recurrence('Rata prestito', '2026-06-20', '25745'))
+  const before = await dump(port)
+  for (const rid of ['cento', 'breve', 'trim'])
+    assert.equal(await code(() => scoped(engine, { id: 'b-' + rid, action: 'wealth.bind', financingId: 'mutuo', expectedVersion: 1, recurrenceId: rid, from: '2026-06-01' })), 'FINANCING_BIND_MISMATCH', rid)
+  assert.equal(await dump(port), before, 'a refused binding writes nothing')
+  const own = (await model(port)).financings[0].open.filter(d => d.date <= '2026-07-24').map(d => [d.date, d.expected - d.paid])
+  assert.deepEqual(own, [['2026-06-20', 25745n], ['2026-07-20', 25745n]], 'every due stays a commitment of the financing')
+  // The same installment, frequency and term: accepted.
+  await scoped(engine, { id: 'b-ok', action: 'wealth.bind', financingId: 'mutuo', expectedVersion: 1, recurrenceId: 'giusta', from: '2026-06-01' })
+  assert.deepEqual((await model(port)).financings[0].open, [], 'covered by the Radar in full: one commitment per due')
+  await replays(engine, port)
+})
+
+test('F05-01 · a later change of the bound recurrence (100 € instead of 420 €) keeps the uncovered part: late, partial, advance, reversal', async () => {
+  const { engine, port } = await book()
+  const { radar, pay } = await bound(engine, port)
+  await scoped(engine, { id: 'bind', action: 'wealth.bind', financingId: 'mutuo', expectedVersion: 1, recurrenceId: 'rata', from: '2026-05-01' })
+  // The person lowers the Radar plan to 100 € from today (a version of the plan, D86): June and July are owed 420 € each.
+  await scoped(engine, { id: 'rec-100', action: 'meta.put', kind: 'recurrence', key: 'rata', contract: 'lifecycle', expectedVersion: 1, value: recurrence('Rata mutuo (Radar)', '2026-05-10', '10000') })
+  const figures = async () => { const m = await model(port), items = await radar()
+    return Object.fromEntries(['2026-05-10', '2026-06-10', '2026-07-10'].map(k => [k, [ownOf(m, k), radarOf(items, k)]])) }
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 42000n], '2026-06-10': [32000n, 10000n], '2026-07-10': [32000n, 10000n] },
+    'May: the Radar shows the 420 € due; June and July: 100 € in the Radar, 320 € of the financing — 420 € each, never more')
+  // Codex probe (45 days): the combined calendar exposes at least the two 420 € dues of June and July.
+  const m0 = await model(port), all = (await radar()).filter(i => !i.settled && i.sign < 0n)
+  const observed = m0.financings[0].open.filter(d => d.date >= '2026-06-01' && d.date <= '2026-07-24').reduce((t, d) => t + d.expected - d.paid, 0n) +
+    all.filter(i => i.due >= '2026-06-01').reduce((t, i) => t + i.amount, 0n)
+  assert.equal(observed, 84000n)
+  // Late: May paid on 5 June (420 €).
+  await pay('late', 2, '2026-05-10', '2026-06-05', '25000', '17000')
+  // Partial: 50 € on the June due (Radar due of 100 €).
+  await pay('part', 3, '2026-06-10', '2026-06-10', '5000', '0', 'partial')
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [32000n, 5000n], '2026-07-10': [32000n, 10000n] }, 'June: 370 € still owed')
+  // Advance: the July Radar due (100 €) paid on 8 June.
+  await pay('adv', 4, '2026-07-10', '2026-06-08', '10000', '0')
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [32000n, 5000n], '2026-07-10': [32000n, 0n] }, 'July: 320 € still owed')
+  // Reversal of the partial payment: June owed 420 € again.
+  await scoped(engine, { id: 'rv', action: 'money.reverse', originalId: 'part', date: TODAY, reason: 'Addebito respinto' })
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [32000n, 10000n], '2026-07-10': [32000n, 0n] })
+  await replays(engine, port)
+})
+
+test('F05-02 · full payoff of 1.000 €: no future due anywhere; history kept; reversal and partial repayment', async () => {
+  const { engine, port } = await book()
+  await scoped(engine, loan('ln'))
+  await scoped(engine, { id: 'exit', action: 'wealth.prepay', financingId: 'nuovo', expectedVersion: 1, date: TODAY, amount: '100000', cost: '0', settlementId: 'bank' })
+  let f = (await model(port)).financings[0]
+  assert.equal(f.owed, 0n)
+  assert.deepEqual(f.open, []); assert.deepEqual(f.pending, [])
+  assert.deepEqual(f.dues.map(d => [d.date, d.state]), [['2026-07-01', 'extinguished'], ['2026-08-01', 'extinguished'], ['2026-09-01', 'extinguished'], ['2026-10-01', 'extinguished']], 'the schedule stays as history')
+  await replays(engine, port)
+  // Reload from the backup: the same (no future due).
+  assert.deepEqual((await model(port)).financings[0].open, [])
+  // Reversal of the payoff: debt 1.000 € and the four dues of 250 € again.
+  await scoped(engine, { id: 'rv', action: 'money.reverse', originalId: 'exit', date: TODAY, reason: 'Bonifico respinto' })
+  f = (await model(port)).financings[0]
+  assert.equal(f.owed, 100000n)
+  assert.deepEqual(f.open.map(d => d.expected - d.paid), [25000n, 25000n, 25000n, 25000n])
+  // Partial repayment of 600 €: 400 € left → 250 € and 150 €, the last two dues extinguished.
+  await scoped(engine, { id: 'part', action: 'wealth.prepay', financingId: 'nuovo', expectedVersion: 2, date: TODAY, amount: '60000', cost: '0', settlementId: 'bank' })
+  f = (await model(port)).financings[0]
+  assert.equal(f.owed, 40000n)
+  assert.deepEqual(f.open.map(d => [d.date, d.expected - d.paid]), [['2026-07-01', 25000n], ['2026-08-01', 15000n]])
+  assert.equal(f.open[1].contractual, 25000n, 'the contractual installment kept apart')
+  assert.deepEqual(f.dues.slice(2).map(d => d.state), ['extinguished', 'extinguished'])
+  await replays(engine, port)
+})
+
+test('F05-02 · a bound financing: payoff refused while its Radar recurrence goes on; once ended, no future due in the Radar nor in the financing', async () => {
+  const { engine, port } = await book()
+  const { radar } = await bound(engine, port)
+  await scoped(engine, { id: 'bind', action: 'wealth.bind', financingId: 'mutuo', expectedVersion: 1, recurrenceId: 'rata', from: '2026-05-01' })
+  const owed = String((await model(port)).financings[0].owed)
+  const before = await dump(port)
+  assert.equal(await code(() => scoped(engine, { id: 'exit', action: 'wealth.prepay', financingId: 'mutuo', expectedVersion: 2, date: TODAY, amount: owed, settlementId: 'bank' })), 'FINANCING_BOUND_PAYOFF')
+  assert.equal(await dump(port), before)
+  await scoped(engine, { id: 'end', action: 'meta.put', kind: 'recurrence', key: 'rata', contract: 'lifecycle', expectedVersion: 1, value: recurrence('Rata mutuo (Radar)', '2026-05-10', '42000', { until: '2026-06-09' }) })
+  await scoped(engine, { id: 'exit2', action: 'wealth.prepay', financingId: 'mutuo', expectedVersion: 2, date: TODAY, amount: owed, settlementId: 'bank' })
+  const f = (await model(port)).financings[0]
+  assert.equal(f.owed, 0n); assert.deepEqual(f.open, [])
+  assert.deepEqual((await radar()).filter(i => i.recurrenceId === 'rata' && i.date > TODAY && !i.settled), [], 'no future due in the Radar')
+  await replays(engine, port)
+})
+
+test('F05-03 · simulation: four quarterly dues of 250 € from 1 July; July–August → 750 € owed, July–October → 500 €', () => {
+  const input = { balance: 100000n, firstDue: '2026-07-01', m: 4, n: 4, versions: [{ from: '2026-01-01', rate: 0n }], payment: 25000n }
+  const run = horizon => compareStrategies({ capital: 30000n, horizon, loan: { input, mode: 'term' }, invest: { rate: 0n },
+    strategies: { cash: { debt: 0n, invest: 0n }, advance: { debt: 10000n, invest: 0n } } })
+  const two = run(2)
+  assert.equal(two.cash.debt, 75000n); assert.equal(two.advance.debt, 65000n)
+  assert.equal(two.cash.cash, 30000n + 2n * 25000n - 25000n, 'the same budget every month, one due paid')
+  assert.equal(run(4).cash.debt, 50000n)
+  // Monthly plans unchanged: one due a month.
+  const monthly = compareStrategies({ capital: 30000n, horizon: 2, loan: { input: { ...input, m: 12 }, mode: 'term' }, invest: { rate: 0n }, strategies: { cash: { debt: 0n, invest: 0n } } })
+  assert.equal(monthly.cash.debt, 50000n)
+})
+
+test('F05-04 · balloon on the contractual last due: 200, 200, 200, 400 — no fifth due; quarterly too; the forecast agrees', async () => {
+  const rows = m => schedule({ balance: 100000n, firstDue: '2026-07-01', m, n: 4, versions: [{ from: '2026-01-01', rate: 0n }], payment: 20000n, balloon: 20000n }).rows.map(x => [x.date, x.payment, x.balloon])
+  assert.deepEqual(rows(12), [['2026-07-01', 20000n, false], ['2026-08-01', 20000n, false], ['2026-09-01', 20000n, false], ['2026-10-01', 40000n, true]])
+  assert.deepEqual(rows(4), [['2026-07-01', 20000n, false], ['2026-10-01', 20000n, false], ['2027-01-01', 20000n, false], ['2027-04-01', 40000n, true]])
+  // Without a balloon a fixed installment still runs until the balance is repaid (unchanged).
+  assert.deepEqual(schedule({ balance: 100000n, firstDue: '2026-07-01', m: 12, n: 4, versions: [{ from: '2026-01-01', rate: 0n }], payment: 25000n }).rows.map(x => x.payment), [25000n, 25000n, 25000n, 25000n])
+  // Forecast: the financing's own dues carry the balloon on the 4th.
+  const { engine, port } = await book()
+  await scoped(engine, loan('ln', { terms: { from: '2026-06-01', rate: '0', rateType: 'fixed', m: 12, n: 4, firstDue: '2026-07-01', payment: '20000', cost: '0', balloon: '20000' } }))
+  const f = (await model(port)).financings[0]
+  assert.deepEqual(f.open.map(d => [d.date, d.expected]), [['2026-07-01', 20000n], ['2026-08-01', 20000n], ['2026-09-01', 20000n], ['2026-10-01', 40000n]])
+  assert.deepEqual(f.plan.rows.map(r => r.payment), [20000n, 20000n, 20000n, 40000n])
+})

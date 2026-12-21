@@ -153,9 +153,11 @@ test('P05-U05 · C4: a financing linked to its Radar recurrence — one commitme
   await wealth(page)
   await tap(page, '[data-action=p5-go][data-id=debts]')
   await tap(page, '[data-action=p5-loan][data-id=prestito]')
-  const payment = /Rata contrattuale ([\d.]+,\d{2}) €/.exec(await text(page))[1]
   await tap(page, '[data-action=p5-bind]')
   assert.match(await text(page), /Nessuna ricorrenza in uscita da collegare|Ricorrenza del Radar/)
+  // F05-01: the amount the recurrence must have — the installment with its collection costs (257,45 € + 1,50 €).
+  const payment = /([\d.]+,\d{2}) €\s*Rata da collegare \(spese incluse\)/.exec(await text(page))[1]
+  assert.equal(payment, '258,95')
   const due = await page.inputValue('[data-field=p5-date]')
   // The same installment also written in the Radar as a plan of its own (two commitments until the person links them).
   await page.locator('nav [data-tab=home]').click(); await page.waitForSelector('.home-links')
