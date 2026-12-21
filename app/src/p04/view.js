@@ -108,6 +108,7 @@ export function planView(st) {
   return E.page({ cls: 'planning', title: 'Piano', back: 'p04-home', notice: st.notice ?? '', body: `
     ${horizonSeg(st)}${hero}${s.status !== 'unknown' ? pathChart(s) + deficitNote(s) : ''}
     ${E.rows([
+      ...(typeof __PHASE06__ !== 'undefined' && __PHASE06__ ? [E.row({ icon: 'trend', label: 'Previsioni', action: 'p06-open' })] : []),
       E.row({ icon: 'layers', label: 'Disponibilità libera', trailing: s.status === 'unknown' ? m(null) : money(s.free), action: 'p04-go', id: 'free' }),
       E.row({ icon: 'percent', label: 'Budget residuo', statusText: b?.total !== null && b?.state && b.state !== 'ok' ? BUDGET_STATE[b.state] : '',
         detail: b?.total !== null && b ? '' : 'Non impostato', trailing: b?.total !== null && b ? money(b.rest) : '', action: 'p04-go', id: 'budget' }),
