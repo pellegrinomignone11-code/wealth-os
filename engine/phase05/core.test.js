@@ -467,37 +467,59 @@ test('F05-01 · an incompatible recurrence is refused at binding (257,45 € vs 
   assert.deepEqual(own, [['2026-06-20', 25745n], ['2026-07-20', 25745n]], 'every due stays a commitment of the financing')
   // The same installment, frequency and term: accepted.
   await scoped(engine, { id: 'b-ok', action: 'wealth.bind', financingId: 'mutuo', expectedVersion: 1, recurrenceId: 'giusta', from: '2026-06-01' })
-  assert.deepEqual((await model(port)).financings[0].open, [], 'covered by the Radar in full: one commitment per due')
+  // The effective debt (5.000 € at 5%) is repaid before the 24th due: every due is the Radar's up to the final one,
+  // smaller than 257,45 € (75,90 €), which stays the financing's own at its date; the three later contractual dues are
+  // extinguished (F05-02). The Radar withholds its occurrences on those days, reported for the person to end the plan.
+  const f = (await model(port)).financings[0]
+  assert.deepEqual(f.open.map(d => [d.date, d.conflict, d.expected]), [['2028-02-20', 'amount', 7590n]])
+  assert.deepEqual(f.conflicts.withheld.filter(w => !w.afterContract).map(w => w.due), ['2028-02-20', '2028-03-20', '2028-04-20', '2028-05-20'])
   await replays(engine, port)
 })
 
-test('F05-01 · a later change of the bound recurrence (100 € instead of 420 €) keeps the uncovered part: late, partial, advance, reversal', async () => {
+test('F05-01 · a later change of the bound recurrence (100 € instead of 420 €): each due stays at its date, once, payable; realign and unbind', async () => {
   const { engine, port } = await book()
-  const { radar, pay } = await bound(engine, port)
+  const { radar, pay, state } = await bound(engine, port)
   await scoped(engine, { id: 'bind', action: 'wealth.bind', financingId: 'mutuo', expectedVersion: 1, recurrenceId: 'rata', from: '2026-05-01' })
   // The person lowers the Radar plan to 100 € from today (a version of the plan, D86): June and July are owed 420 € each.
   await scoped(engine, { id: 'rec-100', action: 'meta.put', kind: 'recurrence', key: 'rata', contract: 'lifecycle', expectedVersion: 1, value: recurrence('Rata mutuo (Radar)', '2026-05-10', '10000') })
   const figures = async () => { const m = await model(port), items = await radar()
     return Object.fromEntries(['2026-05-10', '2026-06-10', '2026-07-10'].map(k => [k, [ownOf(m, k), radarOf(items, k)]])) }
-  assert.deepEqual(await figures(), { '2026-05-10': [0n, 42000n], '2026-06-10': [32000n, 10000n], '2026-07-10': [32000n, 10000n] },
-    'May: the Radar shows the 420 € due; June and July: 100 € in the Radar, 320 € of the financing — 420 € each, never more')
-  // Codex probe (45 days): the combined calendar exposes at least the two 420 € dues of June and July.
-  const m0 = await model(port), all = (await radar()).filter(i => !i.settled && i.sign < 0n)
-  const observed = m0.financings[0].open.filter(d => d.date >= '2026-06-01' && d.date <= '2026-07-24').reduce((t, d) => t + d.expected - d.paid, 0n) +
-    all.filter(i => i.due >= '2026-06-01').reduce((t, i) => t + i.amount, 0n)
-  assert.equal(observed, 84000n)
-  // Late: May paid on 5 June (420 €).
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 42000n], '2026-06-10': [42000n, 0n], '2026-07-10': [42000n, 0n] },
+    'May: the Radar represents the 420 € due; June and July: 420 € of the financing at their dates, the 100 € occurrences withheld — never more')
+  let f = (await model(port)).financings[0]
+  assert.deepEqual(f.conflicts.dues.filter(c => c.date <= '2026-07-10').map(c => [c.date, c.conflict, c.radar]), [['2026-06-10', 'amount', 10000n], ['2026-07-10', 'amount', 10000n]])
+  assert.equal(f.conflicts.dues.length, 23, 'every later due too, each at its date')
+  assert.ok(f.conflicts.withheld.some(w => w.due === '2026-06-10' && w.amount === 10000n), 'the withheld occurrence is reported, not deleted')
+  // Late: May (represented) paid on 5 June through the Radar due.
   await pay('late', 2, '2026-05-10', '2026-06-05', '25000', '17000')
-  // Partial: 50 € on the June due (Radar due of 100 €).
-  await pay('part', 3, '2026-06-10', '2026-06-10', '5000', '0', 'partial')
-  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [32000n, 5000n], '2026-07-10': [32000n, 10000n] }, 'June: 370 € still owed')
-  // Advance: the July Radar due (100 €) paid on 8 June.
-  await pay('adv', 4, '2026-07-10', '2026-06-08', '10000', '0')
-  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [32000n, 5000n], '2026-07-10': [32000n, 0n] }, 'July: 320 € still owed')
+  // June (a conflict) stays payable on the financing alone: through the Radar it is refused, without it accepted.
+  const own = (id, version, due, date, principal, interest) => scoped(engine, { id, action: 'wealth.installment', financingId: 'mutuo', expectedVersion: version, dueKey: due, date, principal, interest, cost: '0', settlementId: 'bank' })
+  assert.equal(await code(() => pay('part-x', 3, '2026-06-10', '2026-06-10', '5000', '0', 'partial')), 'INSTALLMENT_INVALID')
+  await own('part', 3, '2026-06-10', '2026-06-10', '5000', '0')
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [37000n, 0n], '2026-07-10': [42000n, 0n] }, 'June: 370 € still owed')
+  // Advance: July paid in full on 8 June.
+  await own('adv', 4, '2026-07-10', '2026-06-08', '25000', '17000')
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [37000n, 0n], '2026-07-10': [0n, 0n] })
   // Reversal of the partial payment: June owed 420 € again.
   await scoped(engine, { id: 'rv', action: 'money.reverse', originalId: 'part', date: TODAY, reason: 'Addebito respinto' })
-  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [32000n, 10000n], '2026-07-10': [32000n, 0n] })
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [42000n, 0n], '2026-07-10': [0n, 0n] })
   await replays(engine, port)
+  // Realign: the plan back to 420 € — the Radar represents June again (no payment on it); July, paid on the financing,
+  // stays paid and its occurrence stays withheld (never a second commitment).
+  await scoped(engine, { id: 'rec-420', action: 'meta.put', kind: 'recurrence', key: 'rata', contract: 'lifecycle', expectedVersion: 2, value: recurrence('Rata mutuo (Radar)', '2026-05-10', '42000') })
+  assert.deepEqual(await figures(), { '2026-05-10': [0n, 0n], '2026-06-10': [0n, 42000n], '2026-07-10': [0n, 0n] })
+  // Unbind: the plan's occurrences are the plan's again, the financing's dues its own; history untouched.
+  const journal = (await engine.exportBackup()).length
+  f = (await model(port)).financings[0]
+  await scoped(engine, { id: 'unbind', action: 'wealth.unbind', financingId: 'mutuo', expectedVersion: f.version })
+  f = (await model(port)).financings[0]
+  assert.equal(f.binding, undefined); assert.deepEqual(f.unbound.map(u => [u.recurrenceId, u.from, u.until]), [['rata', '2026-05-01', TODAY]])
+  assert.ok(f.open.some(d => d.date === '2026-06-10' && d.expected - d.paid === 42000n))
+  assert.equal(radarOf(await radar(), '2026-06-10'), 42000n, 'the plan is independent again: the person decides what it is')
+  assert.equal(await code(() => scoped(engine, { id: 'unbind2', action: 'wealth.unbind', financingId: 'mutuo', expectedVersion: f.version })), 'FINANCING_NOT_BOUND')
+  assert.ok((await engine.exportBackup()).length > journal)
+  await replays(engine, port)
+  void state
 })
 
 test('F05-02 · full payoff of 1.000 €: no future due anywhere; history kept; reversal and partial repayment', async () => {
@@ -544,15 +566,17 @@ test('F05-02 · a bound financing: payoff refused while its Radar recurrence goe
 
 test('F05-03 · simulation: four quarterly dues of 250 € from 1 July; July–August → 750 € owed, July–October → 500 €', () => {
   const input = { balance: 100000n, firstDue: '2026-07-01', m: 4, n: 4, versions: [{ from: '2026-01-01', rate: 0n }], payment: 25000n }
-  const run = horizon => compareStrategies({ capital: 30000n, horizon, loan: { input, mode: 'term' }, invest: { rate: 0n },
+  const run = horizon => compareStrategies({ asOf: '2026-06-10', capital: 30000n, horizon, loan: { input, mode: 'term' }, invest: { rate: 0n },
     strategies: { cash: { debt: 0n, invest: 0n }, advance: { debt: 10000n, invest: 0n } } })
   const two = run(2)
   assert.equal(two.cash.debt, 75000n); assert.equal(two.advance.debt, 65000n)
   assert.equal(two.cash.cash, 30000n + 2n * 25000n - 25000n, 'the same budget every month, one due paid')
   assert.equal(run(4).cash.debt, 50000n)
   // Monthly plans unchanged: one due a month.
-  const monthly = compareStrategies({ capital: 30000n, horizon: 2, loan: { input: { ...input, m: 12 }, mode: 'term' }, invest: { rate: 0n }, strategies: { cash: { debt: 0n, invest: 0n } } })
+  const monthly = compareStrategies({ asOf: '2026-06-10', capital: 30000n, horizon: 2, loan: { input: { ...input, m: 12 }, mode: 'term' }, invest: { rate: 0n }, strategies: { cash: { debt: 0n, invest: 0n } } })
   assert.equal(monthly.cash.debt, 50000n)
+  // No origin, no horizon: never the first due by default.
+  assert.equal(compareStrategies({ capital: 30000n, horizon: 2, loan: { input, mode: 'term' }, invest: { rate: 0n }, strategies: { cash: { debt: 0n, invest: 0n } } }).cash.nd, 'ORIGIN_MISSING')
 })
 
 test('F05-04 · balloon on the contractual last due: 200, 200, 200, 400 — no fifth due; quarterly too; the forecast agrees', async () => {

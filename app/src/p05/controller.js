@@ -114,6 +114,7 @@ export async function drawWealth() {
     case 'correct': { const x = st.model.positions.find(q => q.id === p.positionId); if (!x) return back(); return V.correctView(st, p, x) }
     case 'cancel': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.cancelView(st, p, f) }
     case 'bind': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.bindView(st, p, f) }
+    case 'unbind': { const f = S.loanOf(st, p.id); if (!f) return back(); return V.unbindView(st, p, f.binding ? { ...f, bindingLabel: await S.recurrenceLabel(f.binding.recurrenceId) } : f) }
     case 'split': return V.splitView(st, p)
     case 'indicators': return V.indicatorsView(st)
     case 'metric': return V.metricView(st, p.id)
@@ -164,7 +165,7 @@ const MESSAGES = {
   DISBURSEMENT_INVALID: 'Importo ricevuto + costi deve essere uguale al capitale finanziato.', DISBURSEMENT_HAS_REPAYMENTS: 'Ci sono rate registrate: annulla prima i pagamenti.',
   ALIGN_TOTAL_MISMATCH: 'Capitale + interessi + costi deve essere uguale all’importo del movimento.', ALIGN_NOT_ALLOWED: 'Questo movimento appartiene a un altro flusso (carta, rimborso, riconciliazione, scadenza Radar o bene): non si ripartisce qui.',
   ALIGN_INVALID: 'Solo una spesa non stornata si può ripartire.', ALIGN_BOUND_DUE: 'La scadenza è collegata al Radar: registrala come rata della ricorrenza.',
-  FINANCING_BIND_EXISTS: 'Il finanziamento o la ricorrenza sono già collegati.', FINANCING_BIND_INVALID: 'Ricorrenza non valida.', FINANCING_BIND_MISMATCH: 'La ricorrenza non corrisponde alla rata: stessa frequenza, stesso importo (spese incluse) e nessuna fine prima dell\'ultima rata.', FINANCING_BIND_PAID_DUES: 'Ci sono rate già pagate dopo questa data: scegli una data successiva.',
+  FINANCING_BIND_EXISTS: 'Il finanziamento o la ricorrenza sono già collegati.', FINANCING_BIND_INVALID: 'Ricorrenza non valida.', FINANCING_BIND_MISMATCH: 'La ricorrenza non corrisponde alle rate: una scadenza a ogni data di rata, stesso importo (spese incluse), nessuna scadenza in altre date prima dell\'ultima rata.', FINANCING_NOT_BOUND: 'Il finanziamento non è collegato.', FINANCING_BIND_PAID_DUES: 'Ci sono rate già pagate dopo questa data: scegli una data successiva.',
   OCCURRENCE_AMOUNT_DIFFERS: 'Importo diverso dalla scadenza: indica se è un pagamento parziale o l’importo reale.', OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza risulta già pagata.',
   OCCURRENCE_CONDITIONS_CHANGED: 'La scadenza è cambiata dall’anteprima: riapri e riprova. Nulla è stato salvato.',
   SPLIT_EXCEEDS_SOURCE: 'Le parti superano il saldo dell’aggregato.', SPLIT_INVALID: 'Indica da 1 a 10 parti.', WEALTH_ACCOUNT_MAPPED: 'Questo conto è già una posizione.',
@@ -389,6 +390,13 @@ export const p05Actions = {
   // C4: explicit link of a financing to an existing Radar recurrence, chosen by the person.
   'p5-bind': async (s, el) => { const wb = await S.wealthBase(), f = S.loanOf(wb, el.dataset.id)
     push({ name: 'bind', id: f.id, options: await S.bindable(wb), recurrenceId: null, dateText: dateText(f.pending[0]?.date ?? wb.today), error: null }, wb) },
+  // Unified obligations: unbind (the plan's occurrences are the plan's again; history untouched).
+  'p5-unbind': async (s, el) => { const wb = await S.wealthBase(), f = S.loanOf(wb, el.dataset.id)
+    push({ name: 'unbind', id: f.id, error: null }, wb) },
+  'p5-unbind-confirm': async () => {
+    const p = top(), wb = await S.wealthBase(), f = S.loanOf(wb, p.id)
+    if (await write(p, () => S.send({ id: S.nextId('p5-unbind'), action: 'wealth.unbind', financingId: f.id, expectedVersion: f.version }, p.bound))) done('Scollegato: la ricorrenza torna indipendente nel Radar.')
+  },
   'p5-bind-pick': (s, el) => { const p = top(); p.recurrenceId = p.recurrenceId === el.dataset.id ? null : el.dataset.id },
   'p5-bind-confirm': async () => {
     const p = top(), wb = await S.wealthBase(), f = S.loanOf(wb, p.id), from = italianDate(p.dateText)
@@ -452,7 +460,8 @@ export const p05Actions = {
     const lease = f.nature === 'leasing'
     // C4: a due of the bound recurrence is paid through its D77 decision, on the conditions the person saw (D68).
     const due = p.bound4 ? p.bound4.dues.find(d => d.due === p.dueKey) : null
-    if (p.bound4 && p.dueKey !== null && !due) { p.error = 'Scegli la scadenza.'; return }
+    // A due of the financing itself (unbound, or a conflict of the binding) is paid on the financing alone.
+    if (p.bound4 && p.dueKey !== null && !due && !f.open.some(d => d.key === p.dueKey)) { p.error = 'Scegli la scadenza.'; return }
     if (due && p.total !== due.amount && !p.difference) { p.error = MESSAGES.OCCURRENCE_AMOUNT_DIFFERS; return }
     const occurrence = due ? { occurrence: { ...(p.total !== due.amount ? { difference: p.difference } : {}), confirmed: S.conditionsOfDue(p.bound4.plans, due) } } : {}
     if (await write(p, async () => { await S.ensureSetup(wb, [interest > 0n ? (lease ? 'costs' : 'interest') : null, cost > 0n ? 'costs' : null].filter(Boolean), p.bound)
@@ -483,7 +492,7 @@ export const p05Actions = {
       const rate = String(p.rateText).trim() === '' ? null : pctToRate(p.rateText)
       const invest = { rate: rate === null ? null : S.decimal(rate), upfront: S.decimal(pctToRate(p.feeText) ?? '0'), annualFee: S.decimal(pctToRate(p.terText) ?? '0') }
       const strategies = { cash: { debt: 0n, invest: 0n }, ...(f ? { debt: { debt: amount, invest: 0n } } : {}), invest: { debt: 0n, invest: amount }, ...(f ? { mix: { debt, invest: inv } } : {}) }
-      try { result = S.compareStrategies({ capital: amount, horizon: h, loan: loan?.input ? loan : null, invest, strategies }) } catch (e) { p.error = MESSAGES[e.code] ?? 'Ipotesi non valide.'; return }
+      try { result = S.compareStrategies({ asOf: wb.today, capital: amount, horizon: h, loan: loan?.input ? loan : null, invest, strategies }) } catch (e) { p.error = MESSAGES[e.code] ?? 'Ipotesi non valide.'; return }
       input = { kind: 'compare', capital: amount, horizon: h, rateText: p.rateText }
     }
     p.error = null
@@ -499,7 +508,7 @@ async function openPay(wb, f, mode, eventId = null) {
   const splittable = wb.rows.events.filter(e => e.kind === 'expense' && !wb.rows.reversed.has(e.id) && (verifying.has(e.id) || !wb.rows.records.some(r => r.kind === 'p5-installment' && r.value.eventId === e.id)))
     .slice(-40).reverse().map(e => ({ id: e.id, label: e.reason || 'Movimento', date: e.date, minor: out(e), verify: verifying.has(e.id) }))
   const bound4 = f.binding ? await S.boundDues(f, wb.today) : null
-  const due = bound4 ? (bound4.dues[0] ? { key: bound4.dues[0].due } : null) : f.open[0] ?? null
+  const due = [...(bound4?.dues ?? []).map(d => ({ key: d.due })), ...f.open].sort((a, b) => a.key < b.key ? -1 : 1)[0] ?? null
   const plan = f.plan && !f.plan.nd ? f.plan.rows[0] : null
   const cents = v => v === null || v === undefined ? '' : `${v / 100n},${String(v % 100n).padStart(2, '0')}`
   const p = { name: 'pay', id: f.id, mode, dueKey: due?.key ?? null, candidates: mode === 'align' ? splittable : candidates, splittable, verifyCandidates: candidates, bound4, difference: null, eventId, principalText: plan ? cents(plan.principal) : '', interestText: plan ? cents(plan.interest) : (f.nature === 'leasing' && f.current?.payment ? cents(BigInt(f.current.payment)) : ''),

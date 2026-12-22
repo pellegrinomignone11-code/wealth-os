@@ -295,9 +295,19 @@ export function loanView(st, f) {
     ${f.verifying ? E.note(`${f.verifying} ${f.verifying === 1 ? 'pagamento' : 'pagamenti'} con quota capitale da verificare: il residuo non li considera finché non sono ripartiti.`) : ''}
     <div class="w5-actions">${E.primary('p5-pay', 'Registra pagamento', { glyphName: 'check', id: f.id })}</div>
     <div class="pl-quiet">${E.secondary('p5-sim-prepay', 'Simula rimborso extra', f.id)}${E.secondary('p5-schedule', 'Rate e piano', f.id)}${f.binding ? '' : E.secondary('p5-bind', 'Collega al Radar', f.id)}${f.disbursement && f.paidPrincipal === 0n && !f.installments.some(i => !i.reversed) ? E.secondary('p5-cancel', 'Annulla erogazione', f.id) : ''}</div>
-    ${f.binding ? E.note('Le rate sono le scadenze della ricorrenza collegata: un solo impegno in Radar, Piano, Disponibilità libera, Autonomia e calendario. Una rata copre la scadenza per l’uscita di cassa; il debito scende della quota capitale; la spesa economica è interessi e costi.')
-      : E.section('Prossime rate', E.rows(f.open.slice(0, 4).map(d => E.row({ label: day(d.date), statusText: DUE[d.state], detail: d.covered ? `oltre ${m(d.covered)} già nel Radar` : d.contractual !== undefined ? `ridotta al debito residuo · contratto ${m(d.contractual)}` : d.estimated ? 'importo stimato' : '', trailing: m(d.expected) }))))}
+    ${f.binding ? E.note('Le rate alla stessa data e per lo stesso importo della ricorrenza collegata sono le sue scadenze: un solo impegno in Radar, Piano, Disponibilità libera, Autonomia e calendario. Una rata copre la scadenza per l’uscita di cassa; il debito scende della quota capitale; la spesa economica è interessi e costi.') : ''}
+    ${f.open.length ? E.section(f.binding ? 'Rate del finanziamento' : 'Prossime rate', E.rows(f.open.slice(0, 4).map(d => E.row({ label: day(d.date), statusText: DUE[d.state], detail: d.conflict ? CONFLICT[d.conflict] : d.contractual !== undefined ? `ridotta al debito residuo · contratto ${m(d.contractual)}` : d.estimated ? 'importo stimato' : '', trailing: m(d.expected - d.paid) })))) : ''}
+    ${f.conflicts?.any ? conflictView(f) : ''}
     ${E.note('Il piano è un modello dichiarato (rata costante sul TAN), non il piano della banca: non modifica mai il capitale effettivo.')}` })
+}
+// Unified obligations: why a due of a bound financing is not the Radar's, and what the Radar withholds (never deleted).
+const CONFLICT = { missing: 'non nella ricorrenza a questa data · resta del finanziamento', amount: 'importo diverso dalla ricorrenza · resta del finanziamento', payments: 'pagamenti diversi nel Radar · resta del finanziamento' }
+function conflictView(f) {
+  const w = f.conflicts.withheld
+  const within = w.filter(x => !x.afterContract), after = w.filter(x => x.afterContract)
+  return E.section('Collegamento da riallineare', `${E.note(`La ricorrenza collegata non corrisponde più al finanziamento${f.conflicts.dues.length ? `: ${f.conflicts.dues.length} ${f.conflicts.dues.length === 1 ? 'rata resta' : 'rate restano'} del finanziamento alla data del contratto` : ''}.${within.length ? ` ${within.length} ${within.length === 1 ? 'scadenza' : 'scadenze'} della ricorrenza in altre date o importi non ${within.length === 1 ? 'è contata' : 'sono contate'} nel Radar.` : ''}${after.length ? ' La ricorrenza continua dopo l’ultima rata: le sue scadenze non sono contate.' : ''} Riallinea la ricorrenza nel Radar (importo, date o fine) oppure scollegala.`)}
+    ${within.length ? E.rows(within.slice(0, 4).map(x => E.row({ label: day(x.date), statusText: 'Non contata', detail: 'scadenza della ricorrenza', trailing: m(x.amount) }))) : ''}
+    <div class="pl-quiet">${E.secondary('p5-unbind', 'Scollega dal Radar', f.id)}</div>`)
 }
 const DUE = { paid: 'Pagato', partial: 'Pagato in parte', verify: 'Da verificare', overdue: 'Scaduto, da confermare', planned: 'Previsto', extinguished: 'Estinta (debito rimborsato)' }
 export function scheduleView(st, f) {
@@ -314,7 +324,8 @@ export function payView(st, f, loan) {
   const lease = loan.nature === 'leasing'
   return page(st, { title: lease ? 'Registra canone' : 'Registra pagamento', back: 'p5-back', body: `
     ${lease ? '' : E.segmented('p5-paymode', [['installment', 'Rata'], ['prepay', 'Rimborso extra'], ['verify', 'Già registrato'], ['align', 'Ripartisci']], id => id === f.mode, 'Tipo')}
-    ${f.bound4 && f.mode === 'installment' ? `${E.note(`Scadenze della ricorrenza «${f.bound4.label ?? ''}» del Radar.`)}${E.chips('p5-duekey', f.bound4.dues.slice(0, 6).map(d => [d.due, `${day(d.due)} · ${plain(d.amount)}${d.status === 'overdue' ? ' · scaduta' : d.status === 'partial' ? ' · residuo' : ''}`]), id => id === f.dueKey)}`
+    ${f.bound4 && f.mode === 'installment' ? `${E.note(`Scadenze della ricorrenza «${f.bound4.label ?? ''}» del Radar${loan.open.length ? ' e rate del finanziamento' : ''}.`)}${E.chips('p5-duekey', [...f.bound4.dues.map(d => [d.due, `${day(d.due)} · ${plain(d.amount)}${d.status === 'overdue' ? ' · scaduta' : d.status === 'partial' ? ' · residuo' : ''}`]),
+        ...loan.open.map(d => [d.key, `${day(d.date)} · ${plain(d.expected - d.paid)} · del finanziamento`])].sort((a, b) => a[0] < b[0] ? -1 : 1).slice(0, 6), id => id === f.dueKey)}`
       : ['installment', 'verify', 'align'].includes(f.mode) && !(f.mode === 'align' && f.bound4) ? E.chips('p5-duekey', loan.open.slice(0, 6).map(d => [d.key, `${day(d.date)}${d.state === 'overdue' ? ' · scaduta' : ''}`]), id => id === f.dueKey) : ''}
     ${f.mode === 'installment' || f.mode === 'align' ? `${lease ? '' : E.field('Quota capitale €', 'p5-principal', f.principalText, 'inputmode="decimal"')}${E.field(lease ? 'Canone €' : 'Interessi €', 'p5-interest', f.interestText, 'inputmode="decimal"')}${E.field('Costi €', 'p5-cost', f.costText, 'inputmode="decimal"')}` : ''}
     ${f.mode === 'prepay' ? `${E.field('Capitale rimborsato €', 'p5-principal', f.principalText, 'inputmode="decimal"')}${E.field('Costo di estinzione €', 'p5-cost', f.costText, 'inputmode="decimal"')}` : ''}
@@ -395,7 +406,13 @@ export function bindView(st, f, loan) {
       : E.empty('Nessuna ricorrenza in uscita da collegare', 'calendar')}
     ${E.field('Dalla scadenza del (gg/mm/aaaa)', 'p5-date', f.dateText, 'inputmode="numeric"')}
     ${E.formError(f.error)}${E.primary('p5-bind-confirm', 'Collega', { disabled: f.busy || !f.options.length })}
-    ${E.note('Scegli tu la ricorrenza: importo o descrizione uguali non bastano a dire che è la stessa rata. La ricorrenza deve avere la stessa frequenza, lo stesso importo (spese incluse) e nessuna fine prima dell\'ultima rata, altrimenti il collegamento è rifiutato. Da quella data le rate del finanziamento sono le scadenze della ricorrenza: un solo impegno. Le decisioni già registrate non cambiano.')}` })
+    ${E.note('Scegli tu la ricorrenza: importo o descrizione uguali non bastano a dire che è la stessa rata. La ricorrenza deve avere una scadenza a ogni data di rata, per lo stesso importo (spese incluse), e nessuna scadenza in altre date prima dell\'ultima rata, altrimenti il collegamento è rifiutato. Da quella data ogni rata compare una sola volta, alla sua data. Il collegamento non è un pagamento e non cambia il contratto; le decisioni già registrate non cambiano.')}` })
+}
+// Unified obligations: the way out of a binding.
+export function unbindView(st, f, loan) {
+  return page(st, { title: 'Scollega dal Radar', back: 'p5-back', body: `
+    ${E.note(`La ricorrenza «${escape(loan.bindingLabel ?? '')}» torna indipendente: le sue scadenze tornano nel Radar come impegni della ricorrenza e le rate di «${escape(loan.label)}» restano del finanziamento, ciascuna alla sua data. Pagamenti e decisioni già registrati non cambiano. Se le scadenze della ricorrenza sono le stesse rate, riallineala o chiudila nel Radar.`)}
+    ${E.formError(f.error)}${E.primary('p5-unbind-confirm', 'Scollega', { disabled: f.busy })}` })
 }
 
 // ---------- C5 · Split a legacy aggregate ----------

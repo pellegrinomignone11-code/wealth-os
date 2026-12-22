@@ -10,7 +10,11 @@ const splitKey = key => { const i = key.lastIndexOf(':'); return [key.slice(0, i
 export async function readRadar(port, bookId) {
   return port.transaction(RADAR_STORES, 'readonly', tx => radarIn(tx, bookId))
 }
-export const RADAR_STORES = Object.freeze(['records', 'claims', 'journal', 'accounts'])
+export const RADAR_STORES = Object.freeze(['records', 'claims', 'journal', 'accounts', 'balances'])
+// Overlays registered by a later phase on its own code path (Phase 05: the representation of a recurrence bound to a
+// financing, engine/phase05/obligations.js). A Phase 03 or 04 build registers none: the read is unchanged.
+const OVERLAYS = []
+export const addRadarOverlay = overlay => { if (!OVERLAYS.includes(overlay)) OVERLAYS.push(overlay) }
 // The same snapshot inside a readonly transaction the caller already holds on RADAR_STORES (F05-01: the Phase 05 read
 // model reads the Radar coverage of bound financing dues with its own rows, in one transaction).
 export async function radarIn(tx, bookId) {
@@ -51,8 +55,10 @@ export async function radarIn(tx, bookId) {
         decisions[r.id][due] = { ...d, integrity: settlement(terms, d, facts, minorAt(vs, due)) }
       }
     }
-    return { records, recurrences, retired, versions, changedOn, decisions,
+    let state = { records, recurrences, retired, versions, changedOn, decisions,
       sources: sources.filter(c => c.value?.state === 'active').map(c => c.key) }
+    for (const overlay of OVERLAYS) state = await overlay(tx, bookId, state)
+    return state
   }
 }
 // The conditions of a due as the Radar shows them now (D68): its obligation, what its payments cover, the plan version.
