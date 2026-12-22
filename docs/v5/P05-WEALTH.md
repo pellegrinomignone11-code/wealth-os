@@ -169,6 +169,7 @@ eseguito. Le voci prima BLOCKED dal mandato sul nucleo sono attive (direttiva de
 
 - Chiusura finale F05-01…F05-04: `docs/v5/P05-F05-CLOSURE.md` (matrice, prima/dopo delle sonde di Codex, rischi residui).
 - Obbligazioni unificate (F05-01a/b/c, F05-02a, F05-03a): `docs/v5/P05-F05-UNIFIED-OBLIGATIONS.md` (causa strutturale, modello, matrice, oracolo, prima/dopo, limiti).
+- Chiusura dei due finding residui (rinvio Radar, rimborso parziale C4): `docs/v5/P05-F05-TWO-FINDING-CLOSURE.md`.
 - Motore: suite CI "Motore V5" + "Integrazione V5" (31 file) 273 PASS (6 test F05 inclusi), compatibilità storica e prototipi 64 PASS, 0 FAIL;
   Phase 05 29 PASS (`commands.test.js` 10, `model.test.js` 8 con oracolo indipendente su 400 sequenze,
   `core.test.js` 11 per C1–C5, incluso il test generativo C3 non vacuo); `npm test` 66 PASS.

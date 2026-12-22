@@ -206,7 +206,7 @@ Motore protetto (`engine/domain`, `engine/application`, `engine/persistence`,
 2. **Rifiuto dell'estinzione anticipata.** `FINANCING_BOUND_PAYOFF` resta attivo mentre il piano prosegue: regola
    invariata dalla consegna precedente, non riscritta. Con il nuovo modello l'estinzione sarebbe comunque coerente
    (scadenze trattenute).
-3. **Uguaglianza dei pagamenti.** È confrontata sugli identificativi dei movimenti, storni esclusi. Un rimborso parziale
+3. *(Chiuso in `docs/v5/P05-F05-TWO-FINDING-CLOSURE.md`: il pagato è ora il netto dei rimborsi.)* **Uguaglianza dei pagamenti.** È confrontata sugli identificativi dei movimenti, storni esclusi. Un rimborso parziale
    (`refund-total`) di una rata pagata tramite il Radar riduce la copertura del Radar ma non il pagato del
    finanziamento. Caso non coperto da test.
 4. **Scadenze trattenute dopo l'ultima rata.** Sono elencate solo fino a 92 giorni oltre il maggiore fra oggi e
