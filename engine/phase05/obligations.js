@@ -43,11 +43,15 @@ export function occursOn(recurrence, versions, date) {
   return n >= 0 && nth(s, n) === date ? BigInt(v.minor) : null
 }
 
-// What the Radar holds for the occurrence of `date`: { obligation, events, skipped } or null (no occurrence, no decision).
-// events: the movements its decision links, reversed ones excluded (sorted).
+// What the Radar holds for the occurrence of `date`: { obligation, events, skipped, moved } or null (no occurrence, no
+// decision). events: the movements its decision links, reversed ones excluded (sorted). moved: the effective date of an
+// occurrence postponed to another day — the Radar shows it there, so it no longer stands for the due of `date`
+// (F05-01a retest: postponing a reminder never moves the contract).
 export function occurrenceAt(recurrence, versions, decision, date, isReversed) {
   const d = decision && !['postponed', 'reopened'].includes(decision.state) ? decision : null
   const base = occursOn(recurrence, versions, date)
+  const moved = decision?.state === 'postponed' && decision.date && decision.date !== date ? decision.date : null
+  if (moved) return { obligation: base ?? minorAt(versions, date), events: [], skipped: false, moved }
   if (base === null && !d) return null
   const obligation = d ? (d.integrity?.obligation ?? obligationOf(d, base ?? minorAt(versions, date))) : base
   const events = d ? paymentsOf(d).map(p => p.eventId).filter(id => !isReversed(id)).sort() : []
@@ -79,7 +83,7 @@ export function dueAmount(terms, dates, k) {
 }
 
 // The financing's contract dues. f: the p5-financing record ({ state, value }); terms: its p5-terms values in order;
-// installments: [{ state, dueKey, total, eventId, reversed }]; owed: the effective debt (null without a liability).
+// installments: [{ state, dueKey, total, eventId, reversed, refunded }]; owed: the effective debt (null without a liability).
 export function contractDues({ f, terms, installments, owed, today = null }) {
   const dues = []
   if (!terms.length || f.state === 'cancelled') return { dues, plan: null, unpaid: [] }
@@ -90,7 +94,9 @@ export function contractDues({ f, terms, installments, owed, today = null }) {
   dates.forEach((date, k) => {
     const expected = dueAmount(terms, dates, k)
     const paid = byDue.get(k) ?? []
-    const paidTotal = paid.reduce((s, i) => s + BigInt(i.total), 0n)
+    // C4 retest: what an installment pays is its net fact — its total less the refunds admitted on its movement — the
+    // same net the Radar's settlement covers (phase03/settlement.js paymentFact).
+    const paidTotal = paid.reduce((s, i) => s + netPaid(i), 0n)
     dues.push({ key: date, date, expected, paid: paidTotal, events: paid.map(i => i.eventId).sort(), estimated: expected === null,
       state: paid.length ? (paid.some(i => i.state === 'verify') ? 'verify' : expected !== null && paidTotal < expected ? 'partial' : 'paid')
         : today !== null && date < today ? 'overdue' : 'planned' })
@@ -121,10 +127,12 @@ export function contractDues({ f, terms, installments, owed, today = null }) {
   return { dues, plan, unpaid: unpaid.filter(d => d.state !== 'extinguished') }
 }
 
+// The net amount an installment pays: its total less the refunds recorded on its movement (claim refund-total).
+export const netPaid = i => BigInt(i.total) - BigInt(i.refunded ?? 0n)
 const outstanding = d => !['paid', 'verify', 'extinguished'].includes(d.state)
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 // Does the Radar's occurrence o represent the contract due d? Same date (the caller's), obligation and payments.
-export const represents = (o, d) => o !== null && !o.skipped && d.expected !== null && d.state !== 'extinguished' &&
+export const represents = (o, d) => o !== null && !o.skipped && !o.moved && d.expected !== null && d.state !== 'extinguished' &&
   o.obligation === d.expected && sameList(o.events, d.events)
 
 // The reconciliation of a financing's dues with its bound recurrence. radarAt(date) → occurrenceAt(...) of that date.
@@ -137,19 +145,19 @@ export function reconcile(dues, binding, radarAt) {
     const o = radarAt(d.date)
     if (represents(o, d)) { keep.push(d.date); continue }
     if (!outstanding(d)) continue
-    const conflict = o === null || o.skipped ? 'missing' : o.obligation !== d.expected ? 'amount' : 'payments'
-    conflicts.push({ date: d.date, conflict, radar: o?.obligation ?? null, contract: d.expected === null ? null : d.expected - d.paid })
+    const conflict = o === null || o.skipped ? 'missing' : o.moved ? 'moved' : o.obligation !== d.expected ? 'amount' : 'payments'
+    conflicts.push({ date: d.date, conflict, radar: o?.obligation ?? null, moved: o?.moved ?? null, contract: d.expected === null ? null : d.expected - d.paid })
     own.push({ ...d, conflict })
   }
   return { keep, own, conflicts }
 }
 
 // The rows of one financing, from the book's records: { f, terms, installments, owed } (the same for read and Radar).
-export function financingInput(f, records, balances, isReversed) {
+export function financingInput(f, records, balances, isReversed, refundedOf = () => 0n) {
   const terms = records.filter(t => t.kind === 'p5-terms' && t.key.startsWith(f.key + ':')).sort((a, b) => Number(a.key.split(':').pop()) - Number(b.key.split(':').pop())).map(t => t.value)
   // C2: a payment «in verifica» later aligned is superseded by its aligned installment (counted once, as that one).
   const installments = records.filter(r => r.kind === 'p5-installment' && r.key.startsWith(f.key + ':')).map(r => ({ n: Number(r.key.split(':').pop()), state: r.state, ...r.value,
-    reversed: isReversed(r.value.eventId) || r.state === 'aligned' })).sort((a, b) => a.n - b.n)
+    reversed: isReversed(r.value.eventId) || r.state === 'aligned', refunded: refundedOf(r.value.eventId) })).sort((a, b) => a.n - b.n)
   const owed = f.value.liabilityId ? -(balances.get(f.value.liabilityId) ?? 0n) : null
   return { f, terms, installments, owed }
 }
@@ -164,6 +172,10 @@ export function obligationsOf(input, radar, reversed, today = null) {
   return { dues, plan, unpaid, binding, recurrence: r, versions, keep, own, conflicts }
 }
 
+// The refunds recorded on each movement (claims refund-total: { line: minor }), as phase03/read.js sums them.
+export const refundTotal = value => Object.values(value ?? {}).reduce((t, v) => t + BigInt(v), 0n)
+export const refundTotals = claims => new Map(claims.map(c => [c.key, refundTotal(c.value)]))
+
 // The Radar overlay (registered with phase03/read.js; a Phase 03 or 04 build has none): each recurrence bound to an
 // active financing carries its representation { financingId, from, keep } — dues.js dueBook withholds its unsettled
 // occurrences from `from` on that are not kept. Same snapshot, read-only; the stored plan is never changed.
@@ -171,10 +183,11 @@ export async function representationOverlay(tx, bookId, state) {
   const financings = state.records.filter(r => r.kind === 'p5-financing' && r.state === 'active' && r.value.binding)
   if (!financings.length) return state
   const reversed = new Set((await tx.list('claims', [bookId, 'reversal'])).map(c => c.key))
+  const refunds = refundTotals(await tx.list('claims', [bookId, 'refund-total']))
   const balances = new Map((await tx.list('balances', [bookId])).map(b => [b.accountId, BigInt(b.minor)]))
   const marks = new Map()
   for (const f of financings) {
-    const o = obligationsOf(financingInput(f, state.records, balances, id => reversed.has(id)), state, reversed)
+    const o = obligationsOf(financingInput(f, state.records, balances, id => reversed.has(id), id => refunds.get(id) ?? 0n), state, reversed)
     if (o.recurrence) marks.set(o.recurrence.id, Object.freeze({ financingId: f.key, from: o.binding.from, keep: Object.freeze(o.keep) }))
   }
   const mark = r => marks.has(r.id) ? { ...r, represented: marks.get(r.id) } : r

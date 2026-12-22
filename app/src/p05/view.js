@@ -301,7 +301,7 @@ export function loanView(st, f) {
     ${E.note('Il piano è un modello dichiarato (rata costante sul TAN), non il piano della banca: non modifica mai il capitale effettivo.')}` })
 }
 // Unified obligations: why a due of a bound financing is not the Radar's, and what the Radar withholds (never deleted).
-const CONFLICT = { missing: 'non nella ricorrenza a questa data · resta del finanziamento', amount: 'importo diverso dalla ricorrenza · resta del finanziamento', payments: 'pagamenti diversi nel Radar · resta del finanziamento' }
+const CONFLICT = { missing: 'non nella ricorrenza a questa data · resta del finanziamento', amount: 'importo diverso dalla ricorrenza · resta del finanziamento', payments: 'pagamenti diversi nel Radar · resta del finanziamento', moved: 'rinviata nel Radar · resta dovuta alla data del contratto' }
 function conflictView(f) {
   const w = f.conflicts.withheld
   const within = w.filter(x => !x.afterContract), after = w.filter(x => x.afterContract)

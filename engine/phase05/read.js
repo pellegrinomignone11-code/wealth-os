@@ -6,7 +6,7 @@ import { replayPosition, results, step, emptyPosition } from './positions.js'
 import { balancesAt, bridge, classify, quality, ratio, roles } from './wealth.js'
 import { radarIn } from '../phase03/read.js'
 import { dueBook } from '../phase03/dues.js'
-import { financingInput, obligationsOf } from './obligations.js'
+import { financingInput, obligationsOf, refundTotals } from './obligations.js'
 
 export const P05_THRESHOLDS = /* @__PURE__ */ Object.freeze({ instrumentDays: 7, assetDays: 365, coverageMonths: 3, horizonDays: 30 })
 
@@ -22,7 +22,7 @@ export async function readRows(port) {
     return { bookId: id, closed: book.meta.closed, radar, accounts: await tx.list('accounts', [id]), events: await tx.list('journal', [id]),
       balances: new Map((await tx.list('balances', [id])).map(r => [r.accountId, BigInt(r.minor)])), records: await tx.list('records', [id]),
       profiles: await tx.list('accountProfiles', [id]), cards: await tx.list('cardContracts', [id]),
-      reversed: new Set(claims.filter(c => c.type === 'reversal').map(c => c.key)) }
+      reversed: new Set(claims.filter(c => c.type === 'reversal').map(c => c.key)), refunds: refundTotals(claims.filter(c => c.type === 'refund-total')) }
   })
 }
 
@@ -30,7 +30,7 @@ const byKind = (records, kind) => records.filter(r => r.kind === kind)
 const monthStart = d => d.slice(0, 7) + '-01'
 
 export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
-  const { accounts, balances, records, profiles = [], cards = [], events, reversed = new Set(), radar = null } = rows
+  const { accounts, balances, records, profiles = [], cards = [], events, reversed = new Set(), refunds = new Map(), radar = null } = rows
   const cardSet = new Set(cards.map(c => c.liability).filter(Boolean))
   const positionsRows = byKind(records, 'p5-position'), financingRows = byKind(records, 'p5-financing')
   const roleOf = roles({ positions: positionsRows, financings: financingRows })
@@ -61,7 +61,7 @@ export function wealthModel(rows, today, thresholds = P05_THRESHOLDS) {
   const financings = financingRows.map(f => {
     // Unified obligations (obligations.js): the contract dues, capped by the effective debt, reconciled by date and
     // identity with the bound recurrence — `open` is what the financing itself owes (never what the Radar represents).
-    const input = financingInput(f, records, balances, id => reversed.has(id))
+    const input = financingInput(f, records, balances, id => reversed.has(id), id => refunds.get(id) ?? 0n)
     const { terms: versions, installments, owed } = input
     const current = versions.at(-1) ?? null
     const o = obligationsOf(input, radar, reversed, today)

@@ -360,3 +360,113 @@ test('F05 oracle · obligations once, at their date, for their residue — no om
   }
   assert.equal(cases, 70); assert.ok(compared >= 210)
 })
+
+// ---------------------------------------------------------------- Final two-finding closure (Codex retest of f16e65f)
+const postpone = async (engine, port, id, due, date) => scoped(engine, { id, action: 'plan.occurrence', contract: 'd77', recurrenceId: 'rata', due, decision: 'postpone', date,
+  confirmed: conditionsIn(await radarState(engine, port), 'rata', due) })
+test('F05-01a retest · a postponed Radar occurrence never moves the contract: 250 € on 1 July for every horizon, once; replay and restore', async () => {
+  const { engine, port } = await book()
+  await financing(engine)
+  await plan(engine, 0, recurrence('2026-07-01', '25000'))
+  await scoped(engine, { id: 'b', action: 'wealth.bind', financingId: 'nuovo', expectedVersion: 1, recurrenceId: 'rata', from: '2026-07-01' })
+  await postpone(engine, port, 'delay', '2026-07-01', '2026-07-29')
+  const at = async (to, p = port, e = engine) => obligations(e, p, TODAY, to)
+  const check = async (p, e) => {
+    assert.deepEqual(entries(await at('2026-06-30', p, e)), [], 'before both dates: nothing')
+    assert.deepEqual(entries(await at('2026-07-13', p, e)), [['2026-07-01', '25000']], 'between: 250 € due on 1 July (Codex: nothing)')
+    assert.deepEqual(entries(await at('2026-07-31', p, e)), [['2026-07-01', '25000']], 'after both: once, on 1 July — never again on 29 July')
+    assert.equal(total(await at('2026-12-31', p, e)), 100000n, 'four dues of 250 €')
+    const f = await fin(p)
+    assert.deepEqual(f.conflicts.dues.map(c => [c.date, c.conflict, c.moved]), [['2026-07-01', 'moved', '2026-07-29']], 'the mismatch is reported')
+    assert.deepEqual(f.conflicts.withheld.filter(w => !w.afterContract).map(w => [w.due, w.date]), [['2026-07-01', '2026-07-29']], 'the postponed occurrence is listed, not counted')
+  }
+  const before = await dump(port)
+  await check(port, engine)
+  assert.equal(await dump(port), before, 'reads write nothing')
+  await engine.verify((await engine.context()).activeBookId)
+  const r = await restored(engine)
+  await check(r.port, r.engine)
+  // Payable on the financing alone (a due truly owed), then nothing is left: not on 1 July, nor on 29 July.
+  await pay(engine, port, 'own', '2026-07-01')
+  assert.deepEqual(entries(await at('2026-07-31')), [], 'paid: no commitment, the postponed reminder stays withheld')
+  assert.equal(total(await at('2026-12-31')), 75000n)
+  await engine.verify((await engine.context()).activeBookId)
+})
+test('F05-01a retest · the postponed due can also be paid through its Radar occurrence; it is then represented again', async () => {
+  const { engine, port } = await book()
+  await financing(engine)
+  await plan(engine, 0, recurrence('2026-07-01', '25000'))
+  await scoped(engine, { id: 'b', action: 'wealth.bind', financingId: 'nuovo', expectedVersion: 1, recurrenceId: 'rata', from: '2026-07-01' })
+  await postpone(engine, port, 'delay', '2026-07-01', '2026-07-29')
+  await pay(engine, port, 'via-radar', '2026-07-01', { radar: true })
+  const f = await fin(port)
+  assert.deepEqual(f.conflicts.dues, [])
+  assert.equal(f.dues[0].state, 'paid')
+  assert.ok(f.dues[0].represented)
+  assert.deepEqual(entries(await obligations(engine, port, TODAY, '2026-07-31')), [])
+  assert.equal(total(await obligations(engine, port, TODAY, '2026-12-31')), 75000n)
+  const r = await restored(engine)
+  assert.equal(total(await obligations(r.engine, r.port, TODAY, '2026-12-31')), 75000n)
+})
+
+// A leasing fee of 250 € bound to the Radar, paid in full on 1 July (an expense event), then a refund of 50 € admitted.
+async function leasing(today = '2026-07-02') {
+  const { engine, port } = await book(today)
+  await scoped(engine, { id: 'fin', action: 'wealth.financing', financingId: 'nuovo', expectedVersion: 0, value: { nature: 'leasing', label: 'Leasing', assets: [] },
+    terms: { from: '2026-06-01', rate: '0', rateType: 'fixed', m: 12, n: 4, firstDue: '2026-07-01', payment: '25000', cost: '0' } })
+  await plan(engine, 0, recurrence('2026-07-01', '25000'))
+  await scoped(engine, { id: 'b', action: 'wealth.bind', financingId: 'nuovo', expectedVersion: 1, recurrenceId: 'rata', from: '2026-07-01' })
+  const f = await fin(port, today)
+  await scoped(engine, { id: 'paid', action: 'wealth.installment', financingId: 'nuovo', expectedVersion: f.version, dueKey: '2026-07-01', date: '2026-07-01',
+    principal: '0', interest: '25000', cost: '0', settlementId: 'bank', occurrence: { confirmed: conditionsIn(await radarState(engine, port), 'rata', '2026-07-01') } })
+  const cash = async () => (await readRows(port)).balances.get('bank')
+  const before = await cash()
+  await scoped(engine, { id: 'refund', action: 'money.record', movement: { type: 'refund', date: today, originalId: 'paid', accountId: 'bank', categoryId: 'p5-interest', minor: '5000', reason: 'Rimborso sintetico' } })
+  return { engine, port, today, cash, before }
+}
+const july = async (engine, port, today, p = port, e = engine) => entries(await obligations(e, p, today, '2026-07-31'))
+test('C4 retest · leasing fee 250 € paid, 50 € refunded: cash +50, net paid 200, residue 50 once in Radar and Patrimonio', async () => {
+  const { engine, port, today, cash, before } = await leasing()
+  assert.equal(await cash() - before, 5000n, 'cash +50 €')
+  const f = await fin(port, today)
+  assert.equal(f.dues[0].paid, 20000n, 'net paid 200 € (Codex: 250 €)')
+  assert.equal(f.dues[0].state, 'partial')
+  assert.ok(f.dues[0].represented, 'same date, obligation and movements: the Radar shows it')
+  const s = await radarState(engine, port)
+  assert.equal(s.decisions.rata['2026-07-01'].integrity.residue, 5000n, 'Radar residue 50 €')
+  assert.deepEqual(await july(engine, port, today), [['2026-07-01', '5000']], 'one obligation of 50 €, never two')
+  const r = await restored(engine)
+  assert.equal((await fin(r.port, today)).dues[0].paid, 20000n)
+  assert.deepEqual(await july(engine, port, today, r.port, r.engine), [['2026-07-01', '5000']])
+  // Regularization of the residue through the Radar: the due is paid, nothing is left.
+  await scoped(engine, { id: 'rest', action: 'wealth.installment', financingId: 'nuovo', expectedVersion: f.version, dueKey: '2026-07-01', date: today,
+    principal: '0', interest: '5000', cost: '0', settlementId: 'bank', occurrence: { confirmed: conditionsIn(await radarState(engine, port), 'rata', '2026-07-01') } })
+  const g = await fin(port, today)
+  assert.equal(g.dues[0].paid, 25000n)
+  assert.equal(g.dues[0].state, 'paid')
+  assert.deepEqual(await july(engine, port, today), [])
+  await engine.verify((await engine.context()).activeBookId)
+})
+test('C4 retest · reversal of the refund: the fee is paid again in full, no residue anywhere', async () => {
+  const { engine, port, today } = await leasing()
+  await scoped(engine, { id: 'undo', action: 'money.reverse', originalId: 'refund', date: today, reason: 'Storno rimborso' })
+  const f = await fin(port, today)
+  assert.equal(f.dues[0].paid, 25000n)
+  assert.equal(f.dues[0].state, 'paid')
+  assert.deepEqual(await july(engine, port, today), [])
+  await engine.verify((await engine.context()).activeBookId)
+})
+test('C4 retest · refunded fee of an unbound leasing: the residue is the financing\'s and is payable on it, once', async () => {
+  const { engine, port, today } = await leasing()
+  const f = await fin(port, today)
+  await scoped(engine, { id: 'u', action: 'wealth.unbind', financingId: 'nuovo', expectedVersion: f.version })
+  const g = await fin(port, today)
+  assert.deepEqual(g.open.filter(d => d.date === '2026-07-01').map(d => String(d.expected - d.paid)), ['5000'])
+  await scoped(engine, { id: 'rest', action: 'wealth.installment', financingId: 'nuovo', expectedVersion: g.version, dueKey: '2026-07-01', date: today,
+    principal: '0', interest: '5000', cost: '0', settlementId: 'bank' })
+  const h = await fin(port, today)
+  assert.equal(h.dues[0].state, 'paid')
+  assert.equal(await code(() => scoped(engine, { id: 'again', action: 'wealth.installment', financingId: 'nuovo', expectedVersion: h.version, dueKey: '2026-07-01', date: today,
+    principal: '0', interest: '100', cost: '0', settlementId: 'bank' })), 'INSTALLMENT_DUE_PAID', 'a due paid in full takes no further installment')
+  await engine.verify((await engine.context()).activeBookId)
+})
