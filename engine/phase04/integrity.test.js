@@ -274,14 +274,14 @@ test('P04-I03 · a month in progress fully declared up to today has a pace; reas
   assert.deepEqual([r.status, r.complete, r.ended], ['partial', true, false], 'complete up to today, not closed')
   const lines = [{ class: 'expense', month: '2026-12', categoryId: 'food', minor: 54000n }]
   const b = budgetStatus({ month: '2026-12', today: '2026-12-18', value: { total: '170000', lines: [] }, lines, paceAvailable: r.complete,
-    recurring: () => ({ toDate: 12000n, month: 20000n }) })
+    recurring: () => ({ toDate: 12000n, month: 20000n, recorded: 12000n, open: 8000n }) })
   assert.ok(b.pace, 'pace available while the month runs')
   assert.equal(b.paceReason, null)
   const nd = budgetStatus({ month: '2026-12', today: '2026-12-18', value: { total: '170000', lines: [] }, lines, paceAvailable: false, paceReason: 'coverage' })
   assert.deepEqual([nd.pace, nd.paceReason, nd.projection.available, nd.projection.reason], [null, 'coverage', false, 'coverage'])
   // Differences still to classify: pace and estimate stay, said «Incompleto» with the amount (D25), not N/D.
   const gap = budgetStatus({ month: '2026-12', today: '2026-12-18', value: { total: '170000', lines: [] }, lines, paceAvailable: true, incomplete: 4400n,
-    recurring: () => ({ toDate: 12000n, month: 20000n }) })
+    recurring: () => ({ toDate: 12000n, month: 20000n, recorded: 12000n, open: 8000n }) })
   assert.deepEqual([Boolean(gap.pace), gap.projection.available, gap.incomplete], [true, true, 4400n])
   // Days not declared in the month: N/D with its reason (a closed month is not needed, a declared one is).
   const half = coverage({ today: '2026-12-18', firstData: '2026-01-01', declaration: { since: '2026-12-10', until: null, gaps: [] } }).range('2026-12-01', '2026-12-18')
@@ -291,7 +291,7 @@ test('P04-I03 · a month in progress fully declared up to today has a pace; reas
 test('P04-I03 · end-of-month projection: an estimate, deterministic, from the 7th day, with its parts', () => {
   const lines = [{ class: 'expense', month: '2026-12', categoryId: 'food', minor: 54000n }]
   const at = (today, spent = 54000n) => budgetStatus({ month: '2026-12', today, value: { total: '170000', lines: [] }, lines: [{ ...lines[0], minor: spent }],
-    recurring: () => ({ toDate: 12000n, month: 20000n }) }).projection
+    recurring: () => ({ toDate: 12000n, month: 20000n, recorded: 12000n, open: 8000n }) }).projection
   const p = at('2026-12-18')
   // S 540 + dues to come (200 − 120) 80 + variable (540 − 120 = 420) × 13 / 18 = 303,33 → 923,33 €
   assert.deepEqual([p.available, p.quality, p.minor, p.coming, p.variable, p.extension, p.state, p.versus], [true, 'estimate', 92333n, 8000n, 42000n, 30333n, 'within', -77667n])
@@ -350,4 +350,30 @@ test('Compatibility · a 21c92f4 planning book without double coverage stays com
   const g = await PHASE04.guard(engine, port)
   assert.deepEqual([g.state, g.verified], ['compatible', true])
   assert.equal(await code(() => scoped(engine, link('u2', 'e1', 'b', '2000'))), 'OK')
+})
+
+// ---------------------------------------------------------------- D101 final targeted fix: parts of the dues
+test('D101 · recorded recurring = expense lines of the month of linked payments (refund, reversal), never transfers or replacements', async () => {
+  const { recordedRecurring, openDues } = await import('./planning.js')
+  const L = (id, minor, extra = {}) => ({ id, rootId: id, kind: 'expense', class: 'expense', month: '2026-12', categoryId: 'home', minor, ...extra })
+  const lines = [L('p1', 10000n), L('r1', -3000n, { rootId: 'p1', kind: 'refund' }), L('v1', 2500n), L('p2', 4000n, { month: '2026-11' }),
+    L('x1', -4000n, { rootId: 'p2', kind: 'reversal' }), L('c1', 5000n, { rootId: 'p3', kind: 'expense' }), L('t1', 9000n, { class: 'asset' }), L('p4', 800n, { categoryId: 'food' })]
+  const payments = new Set(['p1', 'p2', 'p3', 'p4', 't1'])
+  // p1 100 − refund 30; p2 (paid in November) reversed in December −40; c1 is a replacement (not a payment); t1 no expense.
+  assert.equal(recordedRecurring(lines, payments, '2026-12'), 10000n - 3000n - 4000n + 800n)
+  assert.equal(recordedRecurring(lines, payments, '2026-12', 'home'), 3000n)
+  const items = [{ sign: -1n, settled: false, date: '2026-12-05', amount: 10000n }, { sign: -1n, settled: false, date: '2026-12-28', amount: 6000n },
+    { sign: -1n, settled: true, date: '2026-12-03', amount: 3900n }, { sign: -1n, settled: false, date: '2027-01-05', amount: 7000n },
+    { sign: 1n, settled: false, date: '2026-12-27', amount: 245000n }, { sign: -1n, settled: false, date: '2026-11-20', amount: 1500n }]
+  assert.equal(openDues(items, '2026-12-31'), 10000n + 6000n + 1500n, 'overdue of any age and the rest of the month; never settled, January or incomes')
+})
+test('D101 · P = S + O + ⌊max(0, S − Rc)·(G − g)/g⌋: an unpaid due adds itself once, a paid one is never extended', () => {
+  const at = (S, recorded, open) => budgetStatus({ month: '2026-12', today: '2026-12-18', value: { total: '170000', lines: [] },
+    lines: [{ class: 'expense', month: '2026-12', categoryId: 'food', minor: S }], recurring: () => ({ toDate: 0n, month: 0n, recorded, open }) }).projection.minor
+  const p0 = at(87299n, 0n, 1099n)
+  assert.equal(p0, 151447n)
+  assert.equal(at(87299n, 0n, 11099n) - p0, 10000n, 'overdue unpaid 100 €: + 100 €')
+  assert.equal(at(97299n, 10000n, 1099n) - p0, 10000n, 'paid 100 €: + 100 €, not extended')
+  assert.equal(at(91299n, 4000n, 7099n) - p0, 10000n, 'partial 40 of 100: + 100 € in all')
+  assert.equal(at(88398n, 1099n, 0n), p0, 'the due of today paid: the same estimate')
 })

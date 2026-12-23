@@ -80,7 +80,11 @@ const views = {
     E.section('Composizione a ' + period(b), data(['Liquidità accessibile', b.closing.cash], ['Altra cassa', delta(b.closing.allCash, b.closing.cash)],
       ['Attività non monetarie e crediti', b.closing.assets], ['Passività', b.closing.totalDebt])) +
     E.section('Variazione patrimoniale', data(['Redditi', amountOf(b, 'bridge','income')], ['Consumi', amountOf(b,'bridge','expense')],
-      ['Interessi e costi', amountOf(b,'bridge','installment')], ['Totale riconciliato', b.closing.bridge])),
+      ['Acquisti con carta di credito', amountOf(b,'bridge','credit')],
+      ['Interessi e costi delle rate', amountOf(b,'bridge','installment')],
+      ['Costi di investimento', amountOf(b,'bridge','investment')],
+      ['Costi di erogazione', amountOf(b,'bridge','disbursement')],
+      ['Rivalutazioni', amountOf(b,'bridge','valuation')], ['Totale riconciliato', b.closing.bridge])),
   debt: (st, b) => {
     const installments = entries(b).filter(e => e.type === 'installment')
     const next = installments[0]
@@ -156,8 +160,9 @@ const views = {
     const critical = [n.first?.date, n.firstAccountDeficit?.date].filter(Boolean).sort()[0]
     const complete = Array.from({ length: st.months }, (_, i) => addMonthsToDate(n.date, i + 1)).filter(date => !critical || date < critical).length
     return E.hero({ label: 'Mesi completi prima del deficit', value: n.partial ? 'N/D' : critical ? complete + ' mesi' : 'Oltre ' + st.months + ' mesi',
-      context: critical ? 'Prima carenza · ' + E.day(critical) : '' }) +
-      chart(st, n, 'free', 'Cassa libera senza reddito') + deficit(n) +
+      context: n.partial ? 'Proiezione parziale · autonomia non determinabile' : critical ? 'Prima carenza · ' + E.day(critical) : '' }) +
+      chart(st, n, 'free', 'Cassa libera senza reddito') +
+      (n.partial ? E.note('Con entrate future pari a zero, i dati mancanti possono cambiare la data della prima carenza.') + missing(n) : deficit(n)) +
       E.section('Ipotesi di stress', data(['Entrate future', 0n], ['Riserva protetta', n.opening.reserved])) +
       E.secondary('p06-toggle-investment', st.keepInvestment ? 'Sospendi gli investimenti volontari' : 'Mantieni gli investimenti volontari')
   },
