@@ -42,7 +42,7 @@ test('P05-D04 · fixed, variable with cap, balloon, impossible model', () => {
   assert.equal(schedule({ balance: 100n, firstDue: '2026-01-31', m: 12, n: 2, versions: [{ from: '2027-01-01', rate: 0n }] }).nd, 'RATE_MISSING')
 })
 
-const loan = (balance = 100000n, rate = 0n, n = 4) => ({ input: { balance, firstDue: '2026-07-15', m: 12, n, versions: [{ from: '2026-01-01', rate }] }, mode: 'term' })
+const loan = (balance = 100000n, rate = 0n, n = 4) => ({ input: { asOf: '2026-06-15', balance, firstDue: '2026-07-15', m: 12, n, versions: [{ from: '2026-01-01', rate }] }, mode: 'term' })
 test('P05-S01 · extra repayment: «riduci la durata» keeps the installment and ends earlier; «riduci la rata» keeps the dues', () => {
   const input = { balance: 10000000n, firstDue: '2026-01-31', m: 12, n: 240, versions: [{ from: '2025-01-01', rate: decimal('0.03') }], payment: 55460n }
   const term = simulatePrepayment({ loan: { input }, extra: 1000000n, mode: 'term', available: null })

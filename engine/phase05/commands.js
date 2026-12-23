@@ -21,10 +21,14 @@ import { decimal, decimalText, ONE, shareOf, valueCents } from './decimal.js'
 import { emptyPosition, results, step } from './positions.js'
 import { ASSET_CLASSES, INSTRUMENT_TYPES } from './wealth.js'
 import { FREQUENCIES } from './amortization.js'
+import { versionsOf } from '../phase03/dues.js'
+import { addDays, occurrences } from '../phase03/radar.js'
+import { contractDues, occurrenceAt, occursOn, reconcile, refundTotal } from './obligations.js'
 
 export const P05_ACTIONS = /* @__PURE__ */ new Set(['wealth.setup', 'wealth.trade', 'wealth.adopt', 'wealth.value', 'wealth.income',
   'wealth.position', 'wealth.target', 'wealth.asset', 'wealth.dispose', 'wealth.archive', 'wealth.link', 'wealth.financing',
-  'wealth.terms', 'wealth.installment', 'wealth.prepay', 'wealth.verify', 'wealth.align', 'wealth.correct', 'wealth.cancel', 'wealth.bind', 'wealth.split'])
+  'wealth.terms', 'wealth.installment', 'wealth.prepay', 'wealth.verify', 'wealth.align', 'wealth.correct', 'wealth.cancel', 'wealth.bind', 'wealth.split',
+  'wealth.unbind'])
 export const SETUP_ROLES = /* @__PURE__ */ Object.freeze({ gains: 'income', losses: 'expense', income: 'income', taxes: 'expense',
   interest: 'expense', costs: 'expense', revaluation: 'equity' })
 export const NATURES = ['mortgage', 'loan', 'leasing', 'other']
@@ -523,11 +527,21 @@ async function installment(meta, command, clock, reader, live) {
   requireThat(f && f.state === 'active', 'FINANCING_NOT_FOUND')
   conflict(f, command.expectedVersion)
   civilDate(command.date)
-  // C4: a due of a financing bound to a Radar recurrence (from the binding's date on) is that recurrence's due: it is paid
-  // through the D77 decision (rule C4: the installment's cash outflow), which also allows partial and further payments.
-  const bound = Boolean(f.value.binding && command.dueKey !== null && command.dueKey >= f.value.binding.from)
-  requireThat(bound === (command.occurrence !== undefined), 'INSTALLMENT_INVALID')
-  if (command.dueKey !== null && !bound) await dueFree(reader, fid, f, command.dueKey)
+  // C4 + unified obligations (obligations.js): a due the bound recurrence represents (same date, obligation and payments)
+  // is paid through the D77 decision of that occurrence (rule C4: the installment's cash outflow), which also allows
+  // partial and further payments. Any other due — unbound, or bound with a conflict — is paid on the financing alone:
+  // a due truly owed stays payable whatever happened to the binding. Commands recorded under the C4 rule (every due from
+  // the binding's date on through the Radar) replay as they were.
+  const inRange = Boolean(f.value.binding && command.dueKey !== null && command.dueKey >= f.value.binding.from)
+  const reconciled = inRange ? await obligationsIn(reader, fid, f) : null
+  const linkable = Boolean(reconciled?.keep.includes(command.dueKey))
+  // F05-01a retest: a due whose occurrence was postponed to another day is the financing's at its contractual date; it is
+  // paid on the financing, or through that occurrence (deciding it again at its key, as the Radar allows).
+  const moved = Boolean(reconciled?.conflicts.some(c => c.date === command.dueKey && c.conflict === 'moved'))
+  const linked = command.occurrence !== undefined
+  requireThat(linkable === linked || moved || (reader.replaying && inRange === linked), 'INSTALLMENT_INVALID')
+  const bound = linked
+  const residue = command.dueKey !== null && !bound && await dueFree(reader, fid, f, command.dueKey)
   const principal = cents(command.principal, { nonnegative: true }), interest = cents(command.interest, { nonnegative: true }), cost = cents(command.cost ?? '0', { nonnegative: true })
   const total = principal + interest + cost
   requireThat(total > 0n, 'INSTALLMENT_INVALID')
@@ -559,6 +573,8 @@ async function installment(meta, command, clock, reader, live) {
     for (const [k, value] of decided) { const i = k.indexOf('|'); aggregate.claims.push({ type: k.slice(0, i), key: k.slice(i + 1), value }) }
     extra.push('m3-radar', 'd77-association', 'p05-bind')
   }
+  // A payment the C4 rule refused, or the residue a refund left on a paid due: older builds cannot replay either.
+  if ((inRange && !bound) || residue) extra.push('p05-obligations')
   const n = f.value.installments + 1
   return finish(meta, command, clock, aggregate, [
     put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, installments: n }),
@@ -568,13 +584,22 @@ async function installment(meta, command, clock, reader, live) {
   { financingId: fid, installment: n }, extra)
 }
 // One payment per due (§ 8.4): the stable key financingId + due date of the financing's own schedule. A due whose
-// payment was reversed (or whose verified movement was) can be paid again; otherwise it is already paid.
+// payment was reversed (or whose verified movement was) can be paid again; otherwise it is already paid — unless a refund
+// admitted on its movements left part of it owed (C4 retest: the net fact): that residue is paid like any other.
 async function dueFree(reader, fid, f, dueKey) {
   civilDate(dueKey)
+  let paid = false, refunded = 0n
   for (let i = 1; i <= f.value.installments; i++) {
     const row = await rec(reader, 'p5-installment', `${fid}:${i}`)
-    if (row?.value.dueKey === dueKey && !await reader.getClaim('reversal', row.value.eventId)) requireThat(false, 'INSTALLMENT_DUE_PAID')
+    if (row?.value.dueKey === dueKey && !await reader.getClaim('reversal', row.value.eventId)) {
+      paid = true
+      refunded += refundTotal(await reader.getClaim('refund-total', row.value.eventId))
+    }
   }
+  if (!paid) return false
+  const due = refunded > 0n ? (await obligationsIn(reader, fid, f)).dues.find(d => d.date === dueKey) : null
+  requireThat(due && due.expected !== null && due.paid < due.expected, 'INSTALLMENT_DUE_PAID')
+  return true
 }
 // Extra repayment of principal (§ 8.2): cash and debt fall by the same amount, PN unchanged except its cost.
 async function prepay(meta, command, clock, reader) {
@@ -587,6 +612,14 @@ async function prepay(meta, command, clock, reader) {
   const amount = cents(command.amount, { positive: true }), cost = cents(command.cost ?? '0', { nonnegative: true })
   const owed = -await balance(reader, f.value.liabilityId)
   requireThat(amount <= owed, 'PREPAYMENT_EXCEEDS_BALANCE')
+  // F05-02: an extinction leaves no future due. A bound financing's dues are those of its Radar recurrence (C4): the
+  // early payoff is refused while that recurrence still has dues after the payoff date — the person ends it first (its
+  // «fine» in the Radar), the plan is never rewritten or hidden here.
+  if (amount === owed && f.value.binding) {
+    const r = await reader.getExtra('records', 'recurrence:' + f.value.binding.recurrenceId)
+    const end = !r || r.state !== 'active' ? '' : r.value.state === 'ended' ? r.value.endedOn : r.value.until
+    requireThat(end !== null && end <= command.date, 'FINANCING_BOUND_PAYOFF')
+  }
   const settle = await cash(reader, command.settlementId)
   const lines = [entry(settle.id, -(amount + cost)), entry(f.value.liabilityId, amount)]
   if (cost > 0n) lines.push(entry(f.value.costAccountId ?? await structural(reader, 'costs'), cost))
@@ -608,13 +641,13 @@ async function verify(meta, command, clock, reader) {
   const e = await reader.getEvent(identifier(command.eventId))
   requireThat(e && ['expense', 'transfer', 'cardPurchase', 'debtPayment'].includes(e.kind) && !await reader.getClaim('reversal', e.id), 'INSTALLMENT_INVALID')
   requireThat(!await reader.getClaim('p5-event', e.id), 'INSTALLMENT_EVENT_LINKED') // one installment per movement
-  if (command.dueKey !== null) await dueFree(reader, fid, f, command.dueKey)
+  const residue = command.dueKey !== null && await dueFree(reader, fid, f, command.dueKey)
   const out = e.postings.filter(l => BigInt(l.minor) < 0n).reduce((t, l) => t - BigInt(l.minor), 0n)
   const claims = [{ type: 'p5-event', key: e.id, value: fid }]
   const n = f.value.installments + 1
   return finish(meta, command, clock, { claims }, [put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, installments: n }),
     put(command, clock, 'p5-installment', `${fid}:${n}`, 1, 'verify', { type: 'verify', eventId: e.id, date: e.date, dueKey: command.dueKey,
-      principal: null, interest: null, cost: null, total: out.toString(), settlementId: null })], { financingId: fid, installment: n })
+      principal: null, interest: null, cost: null, total: out.toString(), settlementId: null })], { financingId: fid, installment: n }, residue ? ['p05-obligations'] : [])
 }
 // ---- core mandate · several core steps in ONE command ----
 // Each step (account, post, correct) is planned by the core on the reader as the steps before left it (accounts, events,
@@ -695,7 +728,7 @@ async function align(meta, command, clock, reader) {
   }
   const dueKey = verifyRow ? verifyRow.value.dueKey : command.dueKey
   requireThat(!(f.value.binding && dueKey !== null && dueKey >= f.value.binding.from), 'ALIGN_BOUND_DUE') // a bound due is paid through D77 (C4)
-  if (!verifyRow && dueKey !== null) await dueFree(reader, fid, f, dueKey)
+  const residue = !verifyRow && dueKey !== null && await dueFree(reader, fid, f, dueKey)
   const principal = cents(command.principal, { positive: true }), interest = cents(command.interest, { nonnegative: true }), cost = cents(command.cost ?? '0', { nonnegative: true })
   const of = await classesOf(reader, e.postings)
   const money = e.postings.filter(l => of(l.accountId)?.monetary)
@@ -717,7 +750,7 @@ async function align(meta, command, clock, reader) {
       principal: principal.toString(), interest: interest.toString(), cost: cost.toString(), total: out.toString(), settlementId: money[0]?.accountId ?? null, aligned: e.id })]
   if (verifyRow) changes.push({ store: 'records', row: { ...verifyRow, version: verifyRow.version + 1, state: 'aligned', commandId: id, updatedAt: clock.timestamp,
     value: { ...verifyRow.value, alignedBy: id } } })
-  return finish(meta, command, clock, c.aggregate(), changes, { financingId: fid, installment: n }, ['p05-align'])
+  return finish(meta, command, clock, c.aggregate(), changes, { financingId: fid, installment: n }, ['p05-align', ...(residue ? ['p05-obligations'] : [])])
 }
 
 // ---- C3 · correction of an investment operation (D10, P05-P06) ----
@@ -861,7 +894,7 @@ export function correctionResult(ops, n, replacement) {
 // From `from` on, the financing's dues are the recurrence's: one commitment in Radar, Piano, simulations and calendar;
 // its installments pay the recurrence's dues through D77 decisions with rule C4. The person chooses the recurrence: two
 // obligations with the same amount or description are never assumed to be the same installment.
-async function bind(meta, command, clock, reader) {
+async function bind(meta, command, clock, reader, live) {
   record(command, ['id', 'action', 'financingId', 'expectedVersion', 'recurrenceId', 'from'])
   const fid = identifier(command.financingId)
   const f = await rec(reader, 'p5-financing', fid)
@@ -878,8 +911,84 @@ async function bind(meta, command, clock, reader) {
     const row = await rec(reader, 'p5-installment', `${fid}:${i}`)
     requireThat(!row || row.value.dueKey === null || row.value.dueKey < command.from || row.state === 'aligned' || await reader.getClaim('reversal', row.value.eventId), 'FINANCING_BIND_PAID_DUES')
   }
+  // F05-01c · versioned rule. The check below is the rule of a binding recorded from the unified obligations on (a live
+  // command). A binding recorded before (the C4 rule of earlier builds, which did not check it) replays as it was
+  // accepted then: a restore or a replay never refuses it after the fact. What such a binding does not represent is a
+  // conflict of the read model (obligations.js), never a false forecast. Replay protection (D83) is unchanged: the
+  // replayed result must still equal the stored one.
+  const binding = { recurrenceId: rid, from: command.from }
+  if (live && !reader.replaying) {
+    // The recurrence must represent the financing's dues from `from` on: an occurrence on each contractual date, for the
+    // due's amount (the final one apart: a balloon or the adjustment to the effective debt keeps it the financing's own), and no occurrence on any other day
+    // up to the last due. Never inferred: refused, and the person aligns one plan or the other. A later change of either
+    // keeps each due at its date (the read model reconciles, obligations.js).
+    const o = await obligationsIn(reader, fid, { ...f, value: { ...f.value, binding } })
+    const last = o.dues.at(-1)?.date ?? null
+    requireThat(last !== null && last >= command.from && o.keep.length > 0, 'FINANCING_BIND_MISMATCH')
+    const final = o.dues.filter(d => d.state !== 'extinguished').at(-1)?.date ?? null
+    for (const c of o.conflicts) requireThat(c.conflict === 'amount' && c.date === final, 'FINANCING_BIND_MISMATCH')
+    const dates = new Set(o.dues.map(d => d.date))
+    for (const day of o.planDates(command.from, last)) requireThat(dates.has(day), 'FINANCING_BIND_MISMATCH')
+  }
   return finish(meta, command, clock, { claims: [{ type: 'p5-bind', key: rid, value: fid }] },
-    [put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, binding: { recurrenceId: rid, from: command.from } })], { financingId: fid }, ['p05-bind'])
+    [put(command, clock, 'p5-financing', fid, f.version + 1, 'active', { ...f.value, binding })], { financingId: fid }, ['p05-bind'])
+}
+// Unified obligations · the way out of a binding the person no longer wants (or that no longer matches): the plan's
+// occurrences are the plan's again, the financing's dues its own. History stays: past decisions and installments are
+// untouched, the binding is kept as ended on the day of the command. The recurrence stays claimed by this financing
+// (claims are never deleted): to bind again, another plan is bound — or the plan is realigned while bound, which needs
+// no command (the reconciliation follows the plans).
+async function unbind(meta, command, clock, reader) {
+  record(command, ['id', 'action', 'financingId', 'expectedVersion'])
+  const fid = identifier(command.financingId)
+  const f = await rec(reader, 'p5-financing', fid)
+  requireThat(f && f.state === 'active', 'FINANCING_NOT_FOUND')
+  conflict(f, command.expectedVersion)
+  requireThat(f.value.binding, 'FINANCING_NOT_BOUND')
+  const { binding, ...value } = f.value
+  return finish(meta, command, clock, null, [put(command, clock, 'p5-financing', fid, f.version + 1, 'active',
+    { ...value, unbound: [...(f.value.unbound ?? []), { ...binding, until: clock.today }] })], { financingId: fid }, ['p05-obligations'])
+}
+// The obligations of a financing as the command sees them in its transaction (the read model's rule, obligations.js):
+// terms, installments (reversed or aligned ones excluded), effective debt, and the bound recurrence's occurrences.
+async function obligationsIn(reader, fid, f) {
+  const terms = []
+  for (let v = 1; v <= f.value.terms; v++) { const t = await rec(reader, 'p5-terms', `${fid}:${v}`); if (t) terms.push(t.value) }
+  const installments = []
+  for (let i = 1; i <= f.value.installments; i++) {
+    const row = await rec(reader, 'p5-installment', `${fid}:${i}`)
+    if (row) installments.push({ n: i, state: row.state, ...row.value, reversed: row.state === 'aligned' || Boolean(await reader.getClaim('reversal', row.value.eventId)),
+      refunded: refundTotal(await reader.getClaim('refund-total', row.value.eventId)) })
+  }
+  const owed = f.value.liabilityId ? -await balance(reader, f.value.liabilityId) : null
+  const { dues } = contractDues({ f: { key: fid, state: f.state, value: f.value }, terms, installments, owed })
+  const binding = f.value.binding ?? null
+  const r = binding ? await reader.getExtra('records', 'recurrence:' + binding.recurrenceId) : null
+  const plan = r ? { id: r.key, version: r.version, ...r.value, ...(r.state !== 'active' ? { retired: true, retiredOn: r.updatedAt.slice(0, 10) } : {}) } : null
+  const versions = []
+  if (r) for (let v = 1; v <= r.version; v++) { const row = await reader.getExtra('records', `recurrence-version:${r.key}:${v}`); if (row) versions.push(row) }
+  const vs = plan ? versionsOf(plan, versions) : null
+  const radar = new Map()
+  if (plan) for (const d of dues) if (d.date >= binding.from) {
+    const decision = await reader.getClaim('occurrence', `${plan.id}:${d.date}`) ?? null
+    const reversed = new Set()
+    for (const p of decision?.payments ?? (decision?.eventId ? [{ eventId: decision.eventId }] : [])) if (await reader.getClaim('reversal', p.eventId)) reversed.add(p.eventId)
+    radar.set(d.date, occurrenceAt(plan, vs, decision, d.date, id => reversed.has(id)))
+  }
+  const out = reconcile(dues, binding, date => radar.get(date) ?? null)
+  // The days the plan occurs on in [from, to] (every version in force on its own interval, D86).
+  const planDates = (from, to) => {
+    if (!plan) return []
+    const days = new Set()
+    vs.forEach((v, i) => {
+      const start = i === 0 ? v.value.schedule.anchor : v.recordedOn
+      const next = vs[i + 1]?.recordedOn ? addDays(vs[i + 1].recordedOn, -1) : to
+      const lo = start > from ? start : from, hi = next < to ? next : to
+      if (lo <= hi) for (const { due } of occurrences(v.value.schedule, lo, hi, { until: v.value.until ?? null, limit: Infinity })) if (occursOn(plan, vs, due) !== null) days.add(due)
+    })
+    return [...days].sort()
+  }
+  return { ...out, dues, planDates }
 }
 
 // ---- C5 · split of a legacy aggregate into new positions ----
@@ -936,4 +1045,5 @@ async function split(meta, command, clock, reader) {
 const HANDLERS = { 'wealth.setup': setup, 'wealth.trade': trade, 'wealth.adopt': adopt, 'wealth.value': value, 'wealth.income': income,
   'wealth.position': position, 'wealth.target': target, 'wealth.asset': asset, 'wealth.dispose': dispose, 'wealth.archive': archive,
   'wealth.link': link, 'wealth.financing': financing, 'wealth.terms': terms, 'wealth.installment': installment, 'wealth.prepay': prepay,
-  'wealth.verify': verify, 'wealth.align': align, 'wealth.correct': correct, 'wealth.cancel': cancel, 'wealth.bind': bind, 'wealth.split': split }
+  'wealth.verify': verify, 'wealth.align': align, 'wealth.correct': correct, 'wealth.cancel': cancel, 'wealth.bind': bind, 'wealth.split': split,
+  'wealth.unbind': unbind }

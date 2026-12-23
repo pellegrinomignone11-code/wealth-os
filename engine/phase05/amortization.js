@@ -46,7 +46,10 @@ export function schedule({ balance, firstDue, m, n, versions, balloon = 0n, cost
   let interest = 0n, principal = 0n, costs = 0n
   // With a fixed installment (the contract's, or kept by a 'term' prepayment) the schedule runs until the balance is
   // repaid (up to 1.200 dues): the contract's count of dues is what the model uses only when it computes the installment.
-  const limit = payment !== null ? 1200 : n
+  // F05-04: a certain balloon falls on the contract's last due (the n-th), never later: with a balloon the count of
+  // dues is the contract's whatever the installment; the installment may still repay the balance earlier.
+  const term = payment === null || balloon > 0n
+  const limit = term ? n : 1200
   for (let k = 0; k < limit; k++) {
     const date = addMonthsToDate(firstDue, k * months)
     const r = rateAt(versions, date)
@@ -57,7 +60,7 @@ export function schedule({ balance, firstDue, m, n, versions, balloon = 0n, cost
       current = r
     }
     const i = divRound(B * r, BigInt(m) * ONE)
-    const last = payment === null ? k === n - 1 : A - i >= B
+    const last = k === limit - 1 || (payment !== null && A - i >= B)
     let p = last ? B : (A - i < B ? A - i : B)
     if (!last && A - i <= 0n) return { nd: 'NEGATIVE_AMORTIZATION', rows }
     if (last && balloon > 0n) p = B // the balloon falls on the last due with the residue

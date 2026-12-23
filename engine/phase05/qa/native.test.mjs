@@ -3,6 +3,7 @@
 // generation (D87). Synthetic data only. Chromium is not Safari/iPhone: physical certification stays NOT RUN.
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { serveQA } from '../../qa/server.mjs'
 
@@ -131,5 +132,64 @@ test('P05-N2: C1 disbursement and C5 split on IndexedDB — atomic, concurrent, 
     })
     assert.deepEqual(result, { refused: 'SPLIT_EXCEEDS_SOURCE', leftover: [], outcome: 'OK+STALE_CONTEXT', retry: true, bank: '399000', costs: '1000', legacy: '0',
       owed: '100000', positions: ['300000', '100000', '100000'], pnDelta: '-1000', restoredSame: true })
+  } finally { await context.close() }
+})
+
+// F05-01c (unified obligations): the backup of 3202dee with a binding valid then (420 € dues, a 100 € reminder of one
+// day) restores on IndexedDB, reopens, replays (verify), reads without writing, and is realigned and unbound — no refusal
+// after the fact, no deletion, no rewrite of history, no false forecast of the reminder.
+test('P05-N3: a 3202dee backup with a historic binding — restore, reopen, replay, ledger, realign, unbind on IndexedDB', async () => {
+  const raw = await readFile(new URL('../fixtures/f05-legacy-binding-backup.json', import.meta.url), 'utf8')
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await page.goto(site.url)
+    await page.getByText('Motore QA pronto', { exact: false }).waitFor()
+    const result = await page.evaluate(async raw => {
+      const qa = { ...await import('../engine/application/engine.js'), ...await import('../engine/persistence/indexed-db.js'), ...await import('../engine/phase05/index.js'),
+        ...await import('../engine/phase05/read.js'), ...await import('../engine/accounts/fixtures.js') }
+      const make = port => qa.createEngine(port, { accountsEnabled: true, clock: qa.clock, phase03: qa.PHASE05 })
+      const scoped = async (e, cmd) => { const ctx = await e.context(); return e.dispatch({ ...cmd, scope: { activeBookId: ctx.activeBookId, generation: ctx.generation } }, ctx) }
+      const name = 'p05-legacy-' + Date.now()
+      let port = await qa.openPhase03IndexedDB({ name }, qa.PHASE05)
+      let e = make(port)
+      const blank = await e.stageEmpty('blank', 'Europe/Rome', await e.context())
+      await e.activate(blank.bookId, await e.context(), blank.checksum)
+      const pr = await e.previewRestore(raw)
+      const staged = await e.stageRestore({ raw, bookId: 'legacy', expected: pr.expected, confirmation: pr.confirmation })
+      await e.activate('legacy', pr.expected, staged.checksum)
+      port.close()
+      port = await qa.openPhase03IndexedDB({ name }, qa.PHASE05)
+      e = make(port)
+      await e.verify()
+      const today = qa.clock('Europe/Rome').today
+      const before = await e.exportBackup()
+      const f = qa.wealthModel(await qa.readRows(port), today).financings[0]
+      const readOnly = await e.exportBackup() === before
+      const out = { active: (await e.context()).activeBookId, binding: f.binding, withheld: f.conflicts.withheld.map(w => w.due),
+        reminderOpen: f.open.some(d => d.date === '2026-06-11'), dueJune: f.open.find(d => d.date === '2026-06-10')?.expected?.toString() ?? null,
+        owed: f.owed.toString(), readOnly }
+      await scoped(e, { id: 'realign', action: 'meta.put', kind: 'recurrence', key: 'rata', contract: 'lifecycle', expectedVersion: 1,
+        value: { label: 'Rata mutuo', kind: 'bill', minor: '42000', estimate: false, schedule: { anchor: '2026-05-10', frequency: 'monthly', interval: 1 }, accountId: 'bank', cardId: null, categoryId: 'home', state: 'active', until: null, endedOn: null } })
+      const g = qa.wealthModel(await qa.readRows(port), today).financings[0]
+      out.realigned = g.conflicts.dues.map(c => c.date)
+      await scoped(e, { id: 'unbind', action: 'wealth.unbind', financingId: 'mutuo', expectedVersion: g.version })
+      port.close()
+      port = await qa.openPhase03IndexedDB({ name }, qa.PHASE05)
+      e = make(port)
+      await e.verify()
+      const h = qa.wealthModel(await qa.readRows(port), today).financings[0]
+      out.unbound = [h.binding ?? null, h.unbound.map(u => u.recurrenceId).join()]
+      out.owedAfter = h.owed.toString()
+      const raw2 = await e.exportBackup()
+      const pr2 = await e.previewRestore(raw2)
+      await e.stageRestore({ raw: raw2, bookId: 'again', expected: pr2.expected, confirmation: pr2.confirmation })
+      out.again = true
+      port.close()
+      return out
+    }, raw)
+    assert.deepEqual(result, { active: 'legacy', binding: { recurrenceId: 'rata', from: '2026-06-01' }, withheld: ['2026-06-11'], reminderOpen: false, dueJune: '42000',
+      owed: result.owed, readOnly: true, realigned: ['2026-07-10'], unbound: [null, 'rata'], owedAfter: result.owed, again: true })
+    assert.ok(BigInt(result.owed) > 0n)
   } finally { await context.close() }
 })

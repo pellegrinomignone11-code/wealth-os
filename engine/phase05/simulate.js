@@ -8,6 +8,8 @@
 // (visible rule). Investment: monthly growth at r/12 on the nominal annual rate chosen by the person, an optional upfront
 // fee (% of the amount invested) and an annual fee charged monthly (/12). At T: PN = cash + investment − debt.
 import { requireThat } from '../domain/money.js'
+import { civilDate } from '../domain/calendar.js'
+import { addMonthsToDate } from '../phase04/dates.js'
 import { divRound, ONE } from './decimal.js'
 import { schedule, prepayment } from './amortization.js'
 
@@ -28,16 +30,21 @@ export function simulatePrepayment({ loan, extra, cost = 0n, mode, available }) 
 const summary = s => ({ payment: s.rows[0]?.payment ?? 0n, dues: s.rows.length, end: s.rows.at(-1)?.date ?? null, interest: s.totals.interest, paid: s.totals.paid })
 
 // Scenario 2 · cash / debt / investment / mix with the same frame. split: { debt, invest } (cash = A0 − debt − invest).
-export function compareStrategies({ capital, horizon, loan, invest, strategies }) {
+// F05-03: the origin is explicit and the same for every strategy — the valuation date `asOf` (the date of the read model:
+// loanInput carries it), never the first due. Month k of the horizon is (asOf + k months, asOf + k+1 months]; month 0 also
+// holds the dues already matured and unpaid (they are owed now). A due after asOf + H months is not in the horizon.
+// Budget, dues, returns and fees use the same H months.
+export function compareStrategies({ capital, horizon, loan, invest, strategies, asOf = loan?.input?.asOf ?? null }) {
   requireThat(capital > 0n && Number.isSafeInteger(horizon) && horizon >= 0 && horizon <= 360, 'SIMULATION_INVALID')
+  if (asOf !== null) civilDate(asOf)
   const out = {}
   for (const [name, split] of Object.entries(strategies)) {
     requireThat(split.debt >= 0n && split.invest >= 0n && split.debt + split.invest <= capital, 'SIMULATION_CAPITAL_EXCEEDED')
-    out[name] = run({ capital, horizon, loan, invest, split })
+    out[name] = run({ capital, horizon, loan, invest, split, asOf })
   }
   return out
 }
-function run({ capital, horizon, loan, invest, split }) {
+function run({ capital, horizon, loan, invest, split, asOf }) {
   let cash = capital - split.debt - split.invest, debt = loan?.input?.balance ?? 0n, inv = 0n
   let interest = 0n, fees = 0n, growth = 0n
   if (split.debt > 0n) {
@@ -59,10 +66,12 @@ function run({ capital, horizon, loan, invest, split }) {
     if (s.nd) return { nd: s.nd }
     rows = s.rows
   }
+  // A path with dues needs its origin: without one the horizon is not defined (never the first due by default).
+  if (rows.length && asOf === null) return { nd: 'ORIGIN_MISSING' }
+  const ends = Array.from({ length: horizon }, (_, k) => addMonthsToDate(asOf ?? '2000-01-01', k + 1))
   for (let k = 0; k < horizon; k++) {
     cash += budget
-    const due = rows[k]
-    if (due) { cash -= due.payment; debt -= due.principal; interest += due.interest + due.cost }
+    for (const due of rows) if (due.date <= ends[k] && (k === 0 || due.date > ends[k - 1])) { cash -= due.payment; debt -= due.principal; interest += due.interest + due.cost }
     if (inv > 0n) {
       const g = divRound(inv * invest.rate, 12n * ONE), f = divRound(inv * (invest.annualFee ?? 0n), 12n * ONE)
       inv += g - f; growth += g; fees += f

@@ -325,7 +325,8 @@ export const m34Actions = {
       if (!data.sameScope(plans.scope, p.scope)) throw Object.assign(new Error('Il libro attivo è cambiato'), { code: 'BOOK_CHANGED' })
       const r = plans.recurrences.find(x => x.id === p.id)
       if (!r) throw Object.assign(new Error('Ricorrenza non trovata'), { code: 'PLAN_NOT_FOUND' })
-      const { id: _, version, ...value } = r
+      // `represented` is the Phase 05 representation of a bound plan (read side only), never part of the plan.
+      const { id: _, version, represented: __, ...value } = r
       await saveRecurrence(r.id, version, { ...value, state: el.dataset.id, endedOn: el.dataset.id === 'ended' ? data.now().date : null }, p.scope)
       p.error = null
     } catch (e) { fail(t => { p.error = t }, e) }
