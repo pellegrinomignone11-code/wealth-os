@@ -1,5 +1,6 @@
 // Projections consume explicitly dated, normalized inputs. No application or persistence imports.
 import { addMonthsToDate, monthEndDate, addMonths, validDate } from '../phase04/dates.js'
+import { dueCoverage } from '../phase04/coverage.js'
 import { requireThat } from '../domain/money.js'
 import { decimal, divRound, ONE } from '../phase05/decimal.js'
 
@@ -23,7 +24,7 @@ export function event({ type, minor, principal, interest, cost, ...fields }) {
     case 'expense': delta = { cash: neg(minor), bridge: neg(minor) }; break
     case 'credit': delta = { debt: minor, bridge: neg(minor) }; break
     case 'settlement': delta = { cash: neg(minor), debt: neg(minor) }; break
-    case 'installment': delta = { cash: neg(sum([principal, interest, costs])), debt: neg(principal), bridge: neg(sum([interest, costs])) }; break
+    case 'installment': delta = { cash: neg(minor === null || principal === null || interest === null || costs === null ? minor : sum([principal, interest, costs])), debt: neg(principal), bridge: neg(sum([interest, costs])) }; break
     case 'disbursement': delta = { cash: difference(minor, costs), debt: minor, bridge: neg(costs) }; break
     case 'investment': delta = { cash: neg(sum([minor, costs])), assets: minor, bridge: neg(costs) }; break
     case 'valuation': delta = { assets: minor, bridge: minor }; break
@@ -37,8 +38,10 @@ export function event({ type, minor, principal, interest, cost, ...fields }) {
 export function project(snapshot, events, months, { preserve = true } = {}) {
   requireThat(months === 0 || HORIZONS.includes(months), 'INVALID_FORECAST_HORIZON')
   const { date, accounts, missing = [] } = snapshot
-  const end = addMonthsToDate(date, months)
   requireThat(validDate(date) && accounts.length > 0 && accounts.every(a => amount(a.cash)), 'INVALID_FORECAST_SNAPSHOT')
+  const end = addMonthsToDate(date, months)
+  const inaccessible = new Set(accounts.filter(a => a.accessible === false).map(a => a.id))
+  const holds = snapshot.holds ?? 0n
   const balances = new Map(accounts.map(a => [a.id, a.cash]))
   requireThat(balances.size === accounts.length, 'DUPLICATE_FORECAST_ACCOUNT')
   let { assets, debt, reserved } = snapshot
@@ -46,14 +49,19 @@ export function project(snapshot, events, months, { preserve = true } = {}) {
   let bridge = 0n, first = null, minimum = null, partial = missing.length > 0
   let firstAccountDeficit = null, covered = true
   const point = date => {
-    const cash = sum([...balances.values()])
-    return { date, cash, free: preserve ? difference(cash, reserved) : cash, assets, debt, reserved, pn: difference(plus(cash, assets), debt), bridge, accounts: Object.fromEntries(balances) }
+    const allCash = sum([...balances.values()])
+    const cash = sum([...balances].filter(([id]) => !inaccessible.has(id)).map(([, value]) => value))
+    const overdraft = sum([...balances.values()].map(v => v === null ? null : v < 0n ? -v : 0n))
+    const available = difference(cash, holds)
+    return { date, cash, allCash, free: preserve ? difference(available, reserved) : available, assets,
+      debt, totalDebt: plus(debt, overdraft), reserved, pn: difference(plus(allCash, assets), debt), bridge, accounts: Object.fromEntries(balances) }
   }
   function observe(p) {
     const balance = p.free
     if (balance === null) partial = true
     if (balance !== null && (minimum === null || balance < minimum.free)) minimum = p
     if (!first && balance !== null && balance < 0n) first = p
+    if (p.pn === null) partial = true
     if (!firstAccountDeficit) {
       const account = [...balances].find(([, v]) => v !== null && v < 0n)
       if (account) firstAccountDeficit = { date: p.date, account: account[0], cash: account[1] }
@@ -65,11 +73,18 @@ export function project(snapshot, events, months, { preserve = true } = {}) {
     requireThat(typeof e.id === 'string' && e.id && !ids.has(e.id), 'DUPLICATE_FORECAST_EVENT')
     ids.add(e.id)
     requireThat(validDate(e.date) && [e.cash, e.received, e.assets, e.debt, e.reserved, e.bridge].every(amount), 'INVALID_FORECAST_EVENT')
-    if (e.date <= date || e.date > end) continue
+    if (months === 0 || e.date < date || (e.date === date && !e.openingDue) || e.date > end) continue
     const entries = byDay.get(e.date) ?? []
     entries.push(e)
     byDay.set(e.date, entries)
   }
+  const payable = [...byDay.values()].flat()
+    .filter(e => e.key && e.cash !== null && e.cash < 0n)
+    .map(e => ({ key: e.key, amount: -e.cash, date: e.date, recurrenceId: e.recurrenceId }))
+    .sort((a,b) => textOrder(a.date,b.date))
+  const coverage = dueCoverage((snapshot.coverageReserves ?? []).map(r => ({
+    ...r, dueKey: r.def.recurrenceId ? payable.find(e => e.recurrenceId === r.def.recurrenceId)?.key ?? null : null,
+  })), payable)
   const opening = point(date)
   observe(opening)
   const days = []
@@ -85,7 +100,7 @@ export function project(snapshot, events, months, { preserve = true } = {}) {
     while (index < calendar.length && calendar[index][0] <= boundary) {
       const [day, list] = calendar[index++]
       const ordered = list.every(e => Number.isSafeInteger(e.order)) && new Set(list.map(e => e.order)).size === list.length
-      const priority = e => e.cash < 0n || e.reserved > 0n ? 0 : 1
+      const priority = e => e.type === 'settlement' ? 0 : e.cash < 0n || e.reserved > 0n ? 1 : 2
       list.sort((a, b) => (ordered ? a.order - b.order : priority(a) - priority(b)) || textOrder(a.id, b.id))
       const entries = []
       for (const e of list) {
@@ -99,7 +114,7 @@ export function project(snapshot, events, months, { preserve = true } = {}) {
         }
         assets = plus(assets, e.assets)
         debt = plus(debt, e.debt)
-        reserved = plus(reserved, e.reserved)
+        reserved = plus(plus(reserved, e.reserved), -(coverage.byItem.get(e.key) ?? 0n))
         bridge = plus(bridge, e.bridge)
         requireThat(debt === null || debt >= 0n, 'NEGATIVE_FORECAST_DEBT')
         requireThat(reserved === null || reserved >= 0n, 'NEGATIVE_FORECAST_RESERVE')

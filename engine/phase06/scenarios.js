@@ -13,14 +13,18 @@ export function compare(snapshot, base, drafts, months, options) {
     const edits = draft.edits ?? []
     requireThat(edits.every(edit => validDate(edit.from) && validDate(edit.to) && edit.from <= edit.to &&
       typeof edit.source === 'string' && typeof edit.delta === 'bigint'), 'INVALID_FORECAST_EDIT')
+    const adjustedById = new Map()
     const revised = base.map(entry => {
-      const applicable = edits.filter(edit => edit.source === entry.source && entry.date >= edit.from && entry.date <= edit.to)
+      const applicable = edits.filter(edit => edit.source === entry.source && (!edit.essentialOnly || entry.essential) && entry.date >= edit.from && entry.date <= edit.to)
       if (!applicable.length || entry.minor === null) return entry
-      requireThat(['income', 'expense', 'investment', 'valuation'].includes(entry.type), 'FORECAST_TERMS_REQUIRE_APPROVED_ADAPTER')
+      requireThat(['income', 'expense', 'investment', 'valuation', 'credit'].includes(entry.type), 'FORECAST_TERMS_REQUIRE_APPROVED_ADAPTER')
       const adjusted = applicable.reduce((minor, edit) => minor + edit.delta, entry.minor)
-      return event({ ...entry, minor: entry.type === 'valuation' || adjusted > 0n ? adjusted : 0n })
+      const minor = entry.type === 'valuation' || adjusted > 0n ? adjusted : 0n
+      adjustedById.set(entry.id, minor)
+      return event({ ...entry, minor })
     })
-    result.push({ id: draft.id, name: draft.name, ...project(snapshot, [...revised, ...(draft.events ?? [])], months, options) })
+    const scheduled = revised.map(entry => adjustedById.has(entry.linkedCharge) ? event({ ...entry, minor: adjustedById.get(entry.linkedCharge) }) : entry)
+    result.push({ id: draft.id, name: draft.name, ...project(snapshot, [...scheduled, ...(draft.events ?? [])], months, options) })
   }
   return result
 }
