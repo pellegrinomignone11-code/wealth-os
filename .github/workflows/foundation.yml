@@ -163,11 +163,22 @@ jobs:
       - run: npx playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - name: Phase 07 M0 QA and isolation
+        if: github.head_ref == 'codex/phase07' || github.ref == 'refs/heads/codex/phase07'
+        run: bash scripts/probes/p07/package.sh "$RUNNER_TEMP/m0"
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - uses: actions/upload-artifact@v4
+        if: github.head_ref == 'codex/phase07' || github.ref == 'refs/heads/codex/phase07'
+        with:
+          name: Wealth-OS-Phase07-M0-QA
+          path: ${{ runner.temp }}/m0
+          if-no-files-found: error
       - if: ${{ !cancelled() }}
         run: >-
           node scripts/ci/run-suite.mjs "Signature (pacchetto esatto)" --serial
           app/bundle.test.mjs app/experience.test.mjs app/qa-package.test.mjs
-          app/qa-center.test.mjs app/conti.test.mjs app/visual.test.mjs app/unified.test.mjs app/design.test.mjs app/history.test.mjs app/history.ui.test.mjs app/history.context.test.mjs app/history.p03.test.mjs app/radar-import.p03.test.mjs app/m5.p03.test.mjs app/fg.p03.test.mjs app/fd.p03.test.mjs app/sh.p03.test.mjs app/fc.p03.test.mjs app/p04.test.mjs app/p04.integrity.test.mjs app/p05.test.mjs app/p05.core.test.mjs app/p06.test.mjs
+          app/qa-center.test.mjs app/conti.test.mjs app/visual.test.mjs app/unified.test.mjs app/design.test.mjs app/history.test.mjs app/history.ui.test.mjs app/history.context.test.mjs app/history.p03.test.mjs app/radar-import.p03.test.mjs app/m5.p03.test.mjs app/fg.p03.test.mjs app/fd.p03.test.mjs app/sh.p03.test.mjs app/fc.p03.test.mjs app/p04.test.mjs app/p04.integrity.test.mjs app/p04.d101.test.mjs app/p05.test.mjs app/p05.core.test.mjs app/p06.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - run: >-

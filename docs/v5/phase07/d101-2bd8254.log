@@ -1,0 +1,47 @@
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 88398, O: 0, Rc: 1099, P: 151447, actual: 151447 }
+✔ D101-0 · the demo estimate is 1.514,47 € and paying the due of today (Spotify) does not change it (6088.032981ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 87299, O: 11099, Rc: 0, P: 161447, actual: 161447 }
+✔ D101-1 impegno scaduto insoluto (caso Codex) (3653.49937ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 87299, O: 11099, Rc: 0, P: 161447, actual: 161447 }
+✔ D101-2 impegno futuro del mese (4036.095899ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 97299, O: 1099, Rc: 10000, P: 161447, actual: 161447 }
+✔ D101-3 impegno interamente pagato (consuntivo + 100, mai estrapolato) (4400.069576ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 91299, O: 7099, Rc: 4000, P: 161447, actual: 161447 }
+✔ D101-4 pagamento parziale 40 € su 100 € (3726.567414ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 94299, O: 4099, Rc: 7000, P: 161447, actual: 161447 }
+✔ D101-5 rimborso di 30 € del pagamento (residuo riaperto) (3681.631759ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 87299, O: 11099, Rc: 0, P: 161447, actual: 161447 }
+✔ D101-6 storno del pagamento (impegno di nuovo da pagare) (3994.386037ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 97299, O: 1099, Rc: 10000, P: 161447, actual: 161447 }
+✔ D101-7 pagamento anticipato a dicembre di una scadenza di gennaio (3440.752523ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 97299, O: 1099, Rc: 10000, P: 161447, actual: 161447 }
+✔ D101-8 pagamento tardivo a dicembre di una scadenza di novembre (3689.516567ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+✔ D101-9 rata di finanziamento insoluta (quota capitale, non spesa) (3931.323498ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+✔ D101-10 giroconto (non spesa) (3081.074624ms)
+{ S: 87299, O: 1099, Rc: 0, P: 151447, actual: 151447 }
+{ S: 97299, O: 1099, Rc: 0, P: 168669, actual: 168669 }
+✔ D101-11 · a variable expense of 100 € (no due) is extended: + 100 € + 72,22 € (4150.696119ms)
+{ S: 92299, O: 1099, Rc: 0, P: 160058, actual: 160058 }
+{ S: 92299, O: 1099, Rc: 0, P: 160058, actual: 160058 }
+✔ D101-12 · settling the credit card (not spending) changes neither the spent nor the estimate (4124.694969ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 52896.164105

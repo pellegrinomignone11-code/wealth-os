@@ -1,6 +1,6 @@
 # Phase 06 · Preparazione dell'ambiente QA
 
-Il branch locale parte da `3202dee5a2fc48512ee32093419f8e8f258f7232`, riferimento di lavoro Phase 05. L'opzione `--phase06` prepara una variante di collaudo con il contenuto applicativo Phase 05 già disponibile. Il gate F05-01–F05-04 continua a valere. La variante serve a verificare il contenitore QA prima dell'integrazione finanziaria.
+Il confronto di isolamento usa la Phase 05 certificata `7205af6ef77606890bc981420cfe67f6df9a3938`. Il probe `scripts/probes/p07/qa-isolation.mjs` accetta P05_VERSION per identificare la cache di confronto.
 
 | Risorsa | Identità Phase 06 |
 |---|---|

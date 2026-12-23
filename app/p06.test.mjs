@@ -98,3 +98,37 @@ test('P06-U01 · twelve integrated views, D138, confirmed assumptions and unchan
     assert.deepEqual(errors, [])
   } finally { await h.close() }
 })
+
+test('M0 · visible bridge reconciles at every horizon and partial stress has no precise date', { timeout: 240000 }, async () => {
+  const h = await harness('m0-', '--phase06')
+  try {
+    const { page, errors } = await open(h, fixed)
+    await tap(page, 'nav [data-tab=wealth]')
+    await tap(page, '[data-action=p5-mode][data-id=piano]')
+    await tap(page, '[data-action=p06-open]')
+    await tap(page, '[data-action=p06-go][data-id=income]')
+    const body = await text(page)
+    assert.match(body, /N\/D.*Proiezione parziale.*dati mancanti/i)
+    assert.doesNotMatch(body, /Prima carenza ·|Primo conto in deficit ·|10 apr 2027/i)
+    await tap(page, '[data-action=p06-back]')
+    await tap(page, '[data-action=p06-go][data-id=assumptions]')
+    await page.locator('[data-field=p06-funding]').selectOption({ index: 1 })
+    await page.locator('[data-field=p06-flat]').selectOption('yes')
+    await tap(page, '[data-action=p06-base]')
+    await tap(page, '[data-action=p06-go][data-id=wealth]')
+    for (const months of [3, 6, 12, 24, 60]) {
+      await tap(page, '[data-action=p06-horizon][data-id="' + months + '"]')
+      const values = await page.locator('section').filter({ hasText: 'Variazione patrimoniale' }).locator('.ed-kv-value').allInnerTexts()
+      console.log(months, values)
+      assert.equal(values.length, 8)
+      const cents = values.map(value => {
+        assert.match(value, /,\d{2}/)
+        return Number(value.replace(/−/g, '-').replace(/[^0-9-]/g, ''))
+      })
+      const total = cents.pop()
+      assert.equal(cents.reduce((a,b) => a+b), total)
+      if (months === 12) assert.equal(total, 2063877)
+    }
+    assert.deepEqual(errors, [])
+  } finally { await h.close() }
+})
