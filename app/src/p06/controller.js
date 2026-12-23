@@ -50,12 +50,14 @@ export function installForecast(app, ui, actions) {
     const purchase = minor(fields.purchase, { optional: true })
     if (purchase !== null && (!validDate(fields.purchaseDate) || fields.purchaseDate <= snapshot().date)) throw new Error('Indica una data futura per l’acquisto.')
     const funding = fields.funding || null, extra = []
+    if ((purchase !== null || principal > 0n) && !st.input.accountIds.has(funding)) throw new Error('Conferma nel Base il conto per l’acquisto o il rimborso.')
+    if (rate !== null && date > to) throw new Error('La variazione di tasso deve iniziare entro la fine dello scenario.')
     if (purchase !== null) extra.push({ id: 'scenario:purchase', date: fields.purchaseDate, type: 'expense', minor: purchase, label: 'Acquisto ipotetico (consumo)' })
     if (principal > 0n) extra.push({ id: 'scenario:principal', date, type: 'installment', minor: principal, principal, interest: 0n,
       cost: minor(fields.debtCost, { optional: true }) ?? 0n, label: 'Rimborso extra ipotetico' })
     const financing = st.input.loans.get(fields.financing)
     const change = rate !== null || principal > 0n ? {
-      id: fields.financing, date, rate, principal, variable: financing?.variable,
+      id: fields.financing, date, rate, to, principal, variable: financing?.variable,
     } : null
     const revised = normalize(st.input, { ...baseOptions(fields), funding, extra, change })
     const edits = ['income', 'expense', 'investment'].map(source => ({
@@ -80,7 +82,7 @@ export function installForecast(app, ui, actions) {
     return [base, variant(st.stress), variant(st.custom), goal, project(b.snapshot, without, st.months)]
   }
   const run = fn => async (...args) => {
-    try { st.error = ''; await fn() } catch (error) { st.error = error.message || 'Operazione non disponibile.' }
+    try { st.error = ''; await fn(...args) } catch (error) { st.error = error.message || 'Operazione non disponibile.' }
   }
   const fresh = async () => {
     st.input = await readForecast()

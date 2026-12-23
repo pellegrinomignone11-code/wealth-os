@@ -1,4 +1,4 @@
-import { addMonthsToDate, daysIncl, monthEndDate, addMonths } from '../phase04/dates.js'
+import { addDays, addMonthsToDate, daysIncl, monthEndDate, addMonths } from '../phase04/dates.js'
 import { calendar } from '../phase03/radar.js'
 import { balancesAt, classify } from '../phase05/wealth.js'
 import { wealthModel, loanInput } from '../phase05/read.js'
@@ -61,7 +61,8 @@ export function forecastInput({ rows, view, reserves, context, date, essentialOf
   for (const f of wealth.financings) {
     if (!f.pending.length && f.owed > 0n && f.state === 'active') missing.add('Piano residuo non disponibile: ' + f.label)
     const input = loanInput(f)
-    if (input) loans.set(f.id, { ...input, label: f.label, variable: f.current?.rateType === 'variable' })
+    if (input) loans.set(f.id, { ...input, label: f.label, variable: f.current?.rateType === 'variable',
+      versions: input.versions.map(v => ({ ...v, variable: f.versions.find(t => t.from === v.from)?.rateType === 'variable' })) })
     const scheduleByDate = new Map((f.plan?.rows ?? []).map(r => [r.date, r]))
     for (const d of f.pending) {
       const match = d.represented ? dues.find(r => r.recurrenceId === f.binding?.recurrenceId && r.due === d.key) : null
@@ -112,9 +113,13 @@ export function normalize(input, { funding, manual = [], flat = false, change = 
     let terms = inputLoan.versions
     if (change.rate !== null) {
       const current = terms.filter(v => v.from <= change.date).at(-1)
-      if (!current || !change.variable) throw new Error('La variazione richiede un finanziamento a tasso variabile.')
-      terms = [...terms.filter(v => v.from < change.date), { ...current, from: change.date, rate: max(0n, current.rate + change.rate) },
-        ...terms.filter(v => v.from > change.date)]
+      if (!current || !(current.variable ?? change.variable)) throw new Error('La variazione richiede un tasso variabile alla data indicata.')
+      const stop = change.to ? addDays(change.to, 1) : null
+      const stressed = term => ({ ...term, rate: max(0n, term.rate + change.rate) })
+      const reset = stop && !terms.some(v => v.from === stop) ? terms.filter(v => v.from < stop).at(-1) : null
+      terms = [...terms.filter(v => v.from < change.date), stressed({ ...current, from: change.date }),
+        ...terms.filter(v => v.from > change.date).map(v => (!stop || v.from < stop) && (v.variable ?? change.variable) ? stressed(v) : v),
+        ...(reset ? [{ ...reset, from: stop }] : [])].sort((a,b) => a.from.localeCompare(b.from))
     }
     const ordinary = schedule(inputLoan)
     const start = indices.findIndex(i => base[i].contractualDate >= change.date)
