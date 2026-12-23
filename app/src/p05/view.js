@@ -51,6 +51,7 @@ export function overviewView(st) {
     ${E.pair([{ label: 'Attività', value: money(n.assets) }, { label: 'Passività', value: money(n.liabilities) }])}
     ${stack([{ v: n.netWorth > 0n ? n.netWorth : 0n, tone: 'a' }, { v: n.liabilities, tone: 'd' }], 'Quota delle attività coperta da passività')}
     ${E.rows([
+      ...(typeof __PHASE06__ !== 'undefined' && __PHASE06__ ? [E.row({ icon: 'trend', label: 'Previsioni', action: 'p06-open' })] : []),
       ...assetsRows.map(([k, v]) => E.row({ icon: k === 'investments' ? 'trend' : k === 'property' ? 'home' : k === 'liquidity' ? 'accounts' : 'coins', label: GROUP[k], trailing: money(v),
         action: k === 'investments' ? 'p5-go' : ['property', 'vehicle', 'other'].includes(k) ? 'p5-go' : '', id: k === 'investments' ? 'portfolio' : 'assets' })),
       E.row({ icon: 'calendar', label: 'Debiti e impegni', trailing: money(n.liabilities), action: 'p5-go', id: 'debts' }),

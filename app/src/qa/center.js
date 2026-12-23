@@ -110,7 +110,7 @@ async function buildRow(q) {
   q.equal('Pacchetto generato da un albero pulito', build.clean, true)
   q.equal('Worker controllante presente', Boolean(navigator.serviceWorker?.controller), true)
   q.equal('Versione del worker = pagina', await workerVersion(), qa().version)
-  const cacheName = (typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true ? 'wealth-os-app-p05-qa-' : typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 'wealth-os-app-p04-qa-' : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-app-p03-qa-' : 'wealth-os-app-qa-') + build.version
+  const cacheName = (typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true ? 'wealth-os-app-p06-qa-' : typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true ? 'wealth-os-app-p05-qa-' : typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 'wealth-os-app-p04-qa-' : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-app-p03-qa-' : 'wealth-os-app-qa-') + build.version
   q.equal('Cache della build presente', (await caches.keys()).includes(cacheName), true)
   const cache = await caches.open(cacheName)
   const scope = new URL('./', location.href)

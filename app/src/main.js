@@ -85,6 +85,11 @@ async function draw() {
   if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = view; return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
+  if (__PHASE06__ && ui.tab === 'forecast') {
+    const view = await forecastView()
+    if (id === renders) app.innerHTML = view + nav('wealth')
+    return
+  }
   await data.fresh()
   if (id !== renders) return
   // Conti e Carte (Phase 02, approved) and backup/restore: same engine, same book, their own Shadow DOM.
@@ -276,6 +281,8 @@ if (__PHASE05__) {
   installP05({ app, ui, render, actions })
   globalThis.wealthModeLabel = () => wealthMode() === 'patrimonio' ? 'Patrimonio' : 'Piano'
 }
+
+const forecastView = __PHASE06__ ? (await import('./p06/controller.js')).installForecast(app, ui, actions) : null
 
 app.innerHTML = bootScreen()
 data.boot(progress, {

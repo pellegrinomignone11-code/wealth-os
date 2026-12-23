@@ -66,6 +66,7 @@ export function placeholder(tab, timings) {
   const rows = [...(typeof __PHASE03__ !== 'undefined' && __PHASE03__ ? [listRow({ icon: 'repeat', label: 'Importa movimenti', detail: 'Da un estratto conto CSV, con anteprima e annullamento', action: 'import' }),
       listRow({ icon: 'shopping', label: 'Categorie', detail: 'Nomi, icone, sottocategorie e archivio', action: 'catalog', id: 'categories' }),
       listRow({ icon: 'percent', label: 'Esercenti e regole', detail: 'Alias, categoria predefinita, regole apprese', action: 'catalog', id: 'merchants' })] : []),
+    ...(typeof __PHASE06__ !== 'undefined' && __PHASE06__ ? [listRow({ icon: 'wealth', label: 'Previsioni', action: 'p06-open' })] : []),
     listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
     ...(__QA_BUILD__ ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
     ...(typeof __PHASE03__ !== 'undefined' && __PHASE03__ && protectedBook() ? [listRow({ icon: 'shield', label: 'Libro protetto', detail: 'Sola lettura: crea un nuovo libro per continuare', action: 'protected-open' })] : []),
