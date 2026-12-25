@@ -10,6 +10,7 @@ import { canonical, copyJSON, sha256 } from './canonical.js'
 import { exactBalance, overview, planCommand } from './journal.js'
 import { PLAN_ACTIONS, PLAN_LIMIT, planMarker, provesPlan } from './plan.js'
 import { compileSnapshot, decodeBackup, emptySnapshot, encodeBackup } from './snapshot.js'
+import { decodeArchive2, encodeArchive2, isArchive } from '../compat/archive2.js'
 
 const CONTROL = 'active'
 const INITIAL = Object.freeze({ id: CONTROL, activeBookId: null, revision: 0, generation: 1, purge: null,
@@ -109,6 +110,11 @@ async function sourceMatches(tx, book, readLegacy) {
 function diagnostic(code) {
   return Object.assign(new Error(code), { code })
 }
+
+// Phase 07 M1 (D142, E1): a restore file is either a command-log envelope (backup 1–4, certified replay path) or a Ledger
+// Archive (format 1–2: kernel, then parity with the same replay). Both return { snapshot, checksum, compiled } and are
+// staged by the same stage(): no second staging path, nothing written before both proofs.
+const decodeRestore = (raw, digest, phase03) => isArchive(raw) ? decodeArchive2(raw, digest, phase03) : decodeBackup(raw, digest, phase03)
 
 export function createEngine(port, {
   clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false,
@@ -450,7 +456,7 @@ export function createEngine(port, {
           id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest, phase03)
+      const { checksum, compiled, snapshot } = await decodeRestore(raw, digest, phase03)
       requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
@@ -463,7 +469,7 @@ export function createEngine(port, {
     },
     async stageRestore({ bookId, raw, expected, confirmation }) {
       const context = copyJSON(expected)
-      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest, phase03)
+      const { snapshot, checksum, compiled } = await decodeRestore(raw, digest, phase03)
       requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
       return stage(bookId, snapshot, compiled, checksum, context, 'restore')
     },
@@ -711,6 +717,13 @@ export function createEngine(port, {
     async exportBackup(bookId) {
       const { snapshot } = await verifiedSnapshot(bookId)
       return encodeBackup(snapshot, digest, phase03)
+    },
+    // Phase 07 M1 (D142): Ledger Archive 2, the principal backup. Read in ONE read transaction and checked by the kernel
+    // only (no planner): a later business rule never blocks the copy of a book already stored. It does not mark the book
+    // verified (D83 keeps requiring the full replay of verify()).
+    async exportArchive(bookId) {
+      const data = await readSnapshot(bookId)
+      return encodeArchive2(data, { phase03: accountsEnabled ? phase03 : null, digest })
     },
     async discardCandidate(bookId, expected, checksum) {
       identifier(bookId)

@@ -13,6 +13,10 @@ import { PHASE05 } from '../../../engine/phase05/index.js'
 // D120: a Phase 05 QA build has a database of its own (never the Phase 04 QA one) and the Phase 05 extension.
 export const DATABASE = typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true ? 'wealth-os-p06-qa' : typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true ? 'wealth-os-p05-qa' : typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? 'wealth-os-p04-qa' : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? 'wealth-os-p03-qa' : 'wealth-os-v5'
 export const ENGINE_EXTENSION = typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true ? (await import('../../../engine/phase06/index.js')).PHASE06 : typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true ? PHASE05 : typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true ? PHASE04 : typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? PHASE03 : null
+// Phase 07 M1 (D143): the Ledger Archive kernel learns the capabilities of the phases this build includes, and only those.
+if (typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true) await import('../../../engine/compat/rules-p06.js')
+else if (typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true) await import('../../../engine/compat/rules-p05.js')
+else if (typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true) await import('../../../engine/compat/rules-p04.js')
 export const DATABASE_VERSION = typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? PHASE03.versions.database : ACCOUNT_VERSIONS.database
 export const openBookDatabase = options => typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true
   ? openPhase03IndexedDB(options, ENGINE_EXTENSION) : openAccountsIndexedDB(options)

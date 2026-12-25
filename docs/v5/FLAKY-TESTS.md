@@ -100,3 +100,16 @@ asserzioni sono invariate.
 Esecuzioni locali del 17/12/2026 (Node 24.24.0, Chromium Playwright, 4 processi che saturano la CPU): versione
 precedente del test 5 su 5 superate, versione corretta 5 su 5 superate, più 3 su 3 senza carico. Il fallimento **non
 è stato riprodotto localmente**: la causa resta dimostrata dal codice, non da una riproduzione.
+
+## FLAKY-P07-01 — FC03-UI-2, «the sheet closes» dopo il rifiuto D87 della Spesa rapida
+
+| Campo | Valore |
+|---|---|
+| Test | `app/fc.p03.test.mjs` › "FC03-UI-2 · D87 Spesa rapida e modifica del piano preparate in A non scrivono in B" (riga 126) |
+| Stato | **Aperto, segnalato a V1.** Il test non è stato modificato (regola del mandato: nessun test esistente modificato per passare) |
+| Sintomo | `assert.equal(await page.locator('[data-action=confirm]').count(), 0, 'the sheet closes')` trova ancora il foglio aperto (1 ≠ 0) |
+| Osservazioni (25/12/2026, Chromium, isolato) | baseline `83571c1`: 0 fallimenti su 8; `claude/phase07` (M1–M2): 2 fallimenti su 10 (più 1 nella suite completa) |
+
+**Causa dimostrata nel codice, non nel motore.** In `app/src/main.js` il gestore d'errore D87 chiude il foglio (`ui.sheet = null`), mostra il toast **in modo sincrono** e solo dopo esegue `await render()`, che rimuove il foglio dal DOM. Il test attende `.toast` e controlla subito il foglio: tra le due cose c'è un `render()` asincrono che rilegge i dati. Il rifiuto D87 e l'assenza di scritture (asserzioni precedenti dello stesso test) passano sempre. Con M1–M2 il bundle importa anche il modulo dell'archivio e le scritture chiedono la durabilità strict: la finestra temporale cambia, la logica no.
+
+**Correzione proposta (non applicata):** nel test, attendere la rimozione del foglio (`waitForSelector('[data-action=confirm]', { state: 'detached' })`), oppure nell'app mostrare il toast dopo `render()`. Richiede la decisione di V1 o del PO.

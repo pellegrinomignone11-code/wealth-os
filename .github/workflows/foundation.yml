@@ -65,6 +65,7 @@ jobs:
           engine/phase03/phase03.test.js engine/phase03/generative.test.js engine/phase03/radar-import.test.js engine/phase03/insights.test.js engine/phase03/fg.test.js engine/phase03/fd.test.js engine/phase03/d83.test.js engine/phase03/sh.test.js engine/phase03/sh-generative.test.js engine/phase03/fc.test.js engine/phase03/ft.test.js
           engine/phase04/commands.test.js engine/phase04/planning.test.js engine/phase04/generative.test.js engine/phase04/integrity.test.js
           engine/phase05/commands.test.js engine/phase05/model.test.js engine/phase05/core.test.js engine/phase05/obligations.test.js engine/phase06/project.test.js engine/phase06/integration.test.js
+          engine/qa/durability.test.js
           scripts/ci/ci.test.mjs scripts/probes/probes.test.mjs
       # Consolidation 001: required on the candidate. CAND00 fails if a candidate module is missing or not the pinned one.
       - run: node scripts/ci/run-suite.mjs "Integrazione V5" engine/integration/baseline-engine.test.js engine/integration/candidate.test.js
@@ -136,7 +137,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs engine/accounts/qa/d36-native.test.mjs engine/accounts/qa/f004-2-native.test.mjs engine/phase03/qa/native.test.mjs engine/phase04/qa/native.test.mjs engine/phase05/qa/native.test.mjs
+      - run: node scripts/ci/run-suite.mjs "IndexedDB nativo" --serial engine/qa/browser.test.mjs engine/accounts/qa/native.test.mjs engine/accounts/qa/d36-native.test.mjs engine/accounts/qa/f004-2-native.test.mjs engine/phase03/qa/native.test.mjs engine/phase04/qa/native.test.mjs engine/phase05/qa/native.test.mjs engine/compat/qa/archive-native.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - if: ${{ always() }}
@@ -173,6 +174,17 @@ jobs:
         with:
           name: Wealth-OS-Phase07-M0-QA
           path: ${{ runner.temp }}/m0
+          if-no-files-found: error
+      - name: Phase 07 V1 QA and isolation
+        if: github.head_ref == 'claude/phase07' || github.ref == 'refs/heads/claude/phase07'
+        run: bash scripts/probes/p07/package-v1.sh "$RUNNER_TEMP/v1"
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - uses: actions/upload-artifact@v4
+        if: github.head_ref == 'claude/phase07' || github.ref == 'refs/heads/claude/phase07'
+        with:
+          name: Wealth-OS-Phase07-V1-QA
+          path: ${{ runner.temp }}/v1
           if-no-files-found: error
       - if: ${{ !cancelled() }}
         run: >-
