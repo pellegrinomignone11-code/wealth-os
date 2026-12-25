@@ -720,7 +720,8 @@ function recovery() {
   const area = panel(qa ? 'Copia di prova' : 'Copia del libro', note(qa ? 'Usa solo dati inventati. Puoi ricaricare il file creato durante questa sessione.'
     : 'La copia contiene l’intero libro: conti, carte, movimenti, verifiche e storico.'))
   area.append(button('Prepara copia', () => void guarded(async () => {
-    const raw = await engine.exportBackup()
+    // Phase 07 M1 (D142): the copy is a Ledger Archive 2, verified without the planner; any earlier copy still restores.
+    const raw = await engine.exportArchive()
     lastExportDigest = await hash(raw)
     if (downloadURL) URL.revokeObjectURL(downloadURL)
     downloadURL = URL.createObjectURL(new Blob([raw], { type: 'application/json' }))
