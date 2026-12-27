@@ -1,0 +1,121 @@
+{
+ "movements": 50002,
+ "commands": 50070,
+ "backupMB": 12.7,
+ "cpuSlowdown": 1,
+ "environment": {
+  "browser": "Chromium 158.0.8127.88",
+  "node": "v24.24.0",
+  "cpu": "Intel(R) Xeon(R) Processor",
+  "cpus": 4,
+  "memoryGB": 16,
+  "storage": "IndexedDB",
+  "note": "PC, not an iPhone; workers are not slowed by cpuSlowdown"
+ },
+ "pageHeapMB": 518,
+ "errors": [],
+ "results": {
+  "ripristino: anteprima": {
+   "samples": 1,
+   "ms": 4136,
+   "blockMs": 3654,
+   "said": false
+  },
+  "ripristino: preparazione": {
+   "samples": 1,
+   "ms": 14969,
+   "blockMs": 3556,
+   "said": false
+  },
+  "ripristino: attivazione e verifica": {
+   "samples": 1,
+   "ms": 9366,
+   "blockMs": 2603,
+   "said": false
+  },
+  "avvio": {
+   "samples": 1,
+   "ms": 64413,
+   "blockMs": 2613,
+   "said": false
+  },
+  "Movimenti": {
+   "samples": 1,
+   "ms": 4326,
+   "blockMs": 127,
+   "said": false
+  },
+  "Movimenti (di nuovo)": {
+   "samples": 1,
+   "ms": 4324,
+   "blockMs": 116,
+   "said": false
+  },
+  "Analisi": {
+   "samples": 1,
+   "ms": 295,
+   "blockMs": 262,
+   "said": false
+  },
+  "Radar": {
+   "samples": 1,
+   "ms": 62,
+   "blockMs": 0,
+   "said": false
+  },
+  "Conti": {
+   "samples": 1,
+   "ms": 98,
+   "blockMs": 0,
+   "said": false
+  },
+  "Budget": {
+   "samples": 1,
+   "ms": 145,
+   "blockMs": 0,
+   "said": false
+  },
+  "Piano": {
+   "samples": 1,
+   "ms": 1802,
+   "blockMs": 107,
+   "said": false
+  },
+  "Patrimonio": {
+   "samples": 1,
+   "ms": 63,
+   "blockMs": 0,
+   "said": false
+  },
+  "Previsioni": {
+   "samples": 1,
+   "ms": 14206,
+   "blockMs": 2493,
+   "said": false
+  },
+  "conferma spesa": {
+   "samples": 1,
+   "ms": 3495,
+   "blockMs": 1878,
+   "said": false
+  },
+  "conferma retrodatata": {
+   "samples": 1,
+   "ms": 4771,
+   "blockMs": 1899,
+   "said": false
+  },
+  "Movimenti dopo una scrittura": {
+   "samples": 1,
+   "ms": 4315,
+   "blockMs": 112,
+   "said": false
+  },
+  "esportazione verificata": {
+   "samples": 1,
+   "ms": 14433,
+   "blockMs": 7663,
+   "said": false
+  }
+ }
+}

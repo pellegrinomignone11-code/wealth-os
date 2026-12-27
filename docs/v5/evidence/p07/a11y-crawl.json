@@ -1,0 +1,1642 @@
+[
+ {
+  "state": "home › ",
+  "title": "DOMENICA 20 DICEMBRE",
+  "violations": []
+ },
+ {
+  "state": "accounts › ",
+  "title": "LIQUIDITÀ COMPLESSIVA",
+  "violations": []
+ },
+ {
+  "state": "wealth › ",
+  "title": "Piano",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"pl-chart\" role=\"img\" aria-label=\"Disponibilità libera giorno per giorno spendendo 487,73 € al giorno: da 5.529,49 € (oggi) a 0,07 € (31 dic); min",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "more › ",
+  "title": "Altro",
+  "violations": []
+ },
+ {
+  "state": "home › prudent",
+  "title": "DOMENICA 20 DICEMBRE",
+  "violations": []
+ },
+ {
+  "state": "home › difference",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › hold",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › tasks",
+  "title": "DOMENICA 20 DICEMBRE",
+  "violations": []
+ },
+ {
+  "state": "home › why",
+  "title": "DOMENICA 20 DICEMBRE",
+  "violations": []
+ },
+ {
+  "state": "home › movements:",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › p04-open:",
+  "title": "Piano",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"pl-chart\" role=\"img\" aria-label=\"Disponibilità libera giorno per giorno spendendo 487,73 € al giorno: da 5.529,49 € (oggi) a 0,07 € (31 dic); min",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › radar",
+  "title": "Financial Radar",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Saldo previsto nei prossimi giorni: da 7.806,22 € (Oggi) a 8.751,53 € (+30 giorni); minimo 7.517,22 € (20 dic 20",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › analysis",
+  "title": "Analisi",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Wealth OS# Conti",
+  "title": "LIQUIDITÀ COMPLESSIVA",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Impostazioni",
+  "title": "Altro",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Dettagli della liquidità",
+  "title": "LIQUIDITÀ COMPLESSIVA",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Aggiungi conto",
+  "title": "Nuovo conto",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # #",
+  "title": "Conto principale",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto deposito Risparmio # #",
+  "title": "Conto deposito",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto casa Conto corrente # #",
+  "title": "Conto casa",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Contanti Contanti # #",
+  "title": "Contanti",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Liquidità broker Liquidità broker # #",
+  "title": "Liquidità broker",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Aggiungi carta",
+  "title": "Aggiungi carta",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale",
+  "title": "Debito",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:CREDIT # # Da pagare: # #",
+  "title": "Credito",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:piano",
+  "title": "Piano",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"pl-chart\" role=\"img\" aria-label=\"Disponibilità libera giorno per giorno spendendo 487,73 € al giorno: da 5.529,49 € (oggi) a 0,07 € (31 dic); min",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio",
+  "title": "Patrimonio",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Andamento del patrimonio netto: valori nella tabella Storico: da 73.899,64 € (20 set) a 79.038,20 € (20 dic); mi",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p04-horizon:month",
+  "title": "Piano",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"pl-chart\" role=\"img\" aria-label=\"Disponibilità libera giorno per giorno spendendo 487,73 € al giorno: da 5.529,49 € (oggi) a 0,07 € (31 dic); min",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p04-horizon:salary",
+  "title": "Piano",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"pl-chart\" role=\"img\" aria-label=\"Disponibilità libera giorno per giorno spendendo 836,11 € al giorno: da 5.181,11 € (oggi) a 0,06 € (26 dic); min",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p06-open:",
+  "title": "Previsioni",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Liquidità mensile stimata: da 8.056,22 € (Partenza) a 35.485,65 € (dic); minimo 8.056,22 € (Partenza), massimo 3",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p04-go:free",
+  "title": "Disponibilità libera",
+  "violations": []
+ },
+ {
+  "state": "wealth › p04-go:budget",
+  "title": "Budget",
+  "violations": []
+ },
+ {
+  "state": "wealth › p04-go:goals",
+  "title": "Obiettivi",
+  "violations": []
+ },
+ {
+  "state": "wealth › p04-go:autonomy",
+  "title": "Autonomia",
+  "violations": []
+ },
+ {
+  "state": "more › import",
+  "title": "Importa movimenti",
+  "violations": []
+ },
+ {
+  "state": "more › catalog",
+  "title": "Categorie",
+  "violations": []
+ },
+ {
+  "state": "more › backup",
+  "title": "Copie di prova e ripristino",
+  "violations": []
+ },
+ {
+  "state": "more › security",
+  "title": "Sicurezza dei dati",
+  "violations": []
+ },
+ {
+  "state": "more › reset",
+  "title": "Wealth OS",
+  "violations": []
+ },
+ {
+  "state": "home › difference › close",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › hold › release",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › difference › category",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › difference › classify",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-select",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-filters",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open:p5-v6",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open:demo-reconciliation:reconcile",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open:p5-v5",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open:p5-v4",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open:p5-imp-4",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › radar › radar-horizon:7",
+  "title": "Financial Radar",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Saldo previsto nei prossimi giorni: da 7.906,22 € (Oggi) a 10.067,22 € (+7 giorni); minimo 7.617,22 € (20 dic 20",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › movements: › history-export",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › radar › radar-horizon:90",
+  "title": "Financial Radar",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Saldo previsto nei prossimi giorni: da 7.906,22 € (Oggi) a 13.177,77 € (+90 giorni); minimo 7.617,22 € (20 dic 2",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › radar › radar-horizon:30",
+  "title": "Financial Radar",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Saldo previsto nei prossimi giorni: da 7.806,22 € (Oggi) a 8.751,53 € (+30 giorni); minimo 7.517,22 € (20 dic 20",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › radar › m34-open",
+  "title": "Leasing city car",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:calendar",
+  "title": "Calendario",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions",
+  "title": "Abbonamenti",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:recurrences",
+  "title": "Ricorrenze",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:suggestions",
+  "title": "Suggerimenti",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:reminders",
+  "title": "Promemoria",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-home",
+  "title": "DOMENICA 20 DICEMBRE",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-kind",
+  "title": "Analisi",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-shift",
+  "title": "Analisi",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-drill",
+  "title": "Casa e bollette",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:review",
+  "title": "Revisione mensile",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:trends",
+  "title": "Andamenti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:anomalies",
+  "title": "Anomalie",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants",
+  "title": "Esercenti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:patterns",
+  "title": "Abitudini",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure",
+  "title": "Struttura delle spese",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:lifestyle",
+  "title": "Stile di vita",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities",
+  "title": "Opportunità di risparmio",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:projection",
+  "title": "Proiezione annuale",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-coverage",
+  "title": "Copertura dei dati",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Aggiungi conto › txt:Controlla e crea conto",
+  "title": "Nuovo conto",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Modifica conto",
+  "title": "Modifica conto",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Sposta denaro",
+  "title": "Sposta denaro",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Verifica saldo",
+  "title": "Verifica saldo",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Costi e condizioni",
+  "title": "Costi e condizioni",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Gestisci carta",
+  "title": "Gestisci carta",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Pagamenti in sospeso",
+  "title": "Pagamenti in sospeso",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:CREDIT # # Da pagare: # # › txt:Registra pagamento carta",
+  "title": "Registra pagamento carta",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-range",
+  "title": "Patrimonio",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Andamento del patrimonio netto: valori nella tabella Storico: da 78.389,91 € (20 nov) a 79.038,20 € (20 dic); mi",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-home",
+  "title": "DOMENICA 20 DICEMBRE",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:assets",
+  "title": "Beni",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:debts",
+  "title": "Debiti e impegni",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio",
+  "title": "Portafoglio",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:bridge",
+  "title": "Evoluzione",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:history",
+  "title": "Storico",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Andamento del patrimonio netto: valori nella tabella Storico: da 73.899,64 € (20 set) a 79.038,20 € (20 dic); mi",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:indicators",
+  "title": "Indicatori",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:sim",
+  "title": "Simulazioni",
+  "violations": []
+ },
+ {
+  "state": "wealth › p06-open: › p06-go:stress",
+  "title": "Stress test",
+  "violations": []
+ },
+ {
+  "state": "wealth › p06-open: › p06-go:independence",
+  "title": "Indipendenza finanziaria",
+  "violations": []
+ },
+ {
+  "state": "more › import › m34-go:imports",
+  "title": "Storico importazioni",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-new:",
+  "title": "Nuova categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-class",
+  "title": "Categorie",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-taxes",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-costs",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-interest",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:bar",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-losses",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:groceries",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:restaurants",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:fuel",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:transport",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:home",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:health",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:subscriptions",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:shopping",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:bank-fees",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:leisure",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:fees",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › backup › txt:Mostra anteprima ripristino",
+  "title": "Copie di prova e ripristino",
+  "violations": []
+ },
+ {
+  "state": "more › backup › txt:Prepara copia",
+  "title": "Copie di prova e ripristino",
+  "violations": []
+ },
+ {
+  "state": "more › backup › txt:Cancella dati di prova",
+  "title": "Copie di prova e ripristino",
+  "violations": []
+ },
+ {
+  "state": "more › security › security-legacy",
+  "title": "Sicurezza dei dati",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month › history-open:p5-v3",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month › history-open:p5-l-3",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month › history-open:p5-p-3",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month › history-open:p5-m-3",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month › history-open:p5-a1v",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-month › history-open:p5-s1",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open › p04-use-open",
+  "title": "Patrimonio",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Andamento del patrimonio netto: valori nella tabella Storico: da 73.899,64 € (20 set) a 79.038,20 € (20 dic); mi",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › movements: › history-open › p5-link-asset",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open › p5-link-loan",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open › history-repeat",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open › history-refund",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open › history-edit",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open › history-reverse",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-filters › history-open:classify-demo-reconciliation:reconcile:reconcile",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-filters › history-filters-close",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-filters › history-toggle",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-filters › history-filters-apply",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-filters › history-filters-clear",
+  "title": "Movimenti",
+  "violations": []
+ },
+ {
+  "state": "home › movements: › history-open:p5-imp-4 › p04-use-open:p5-imp-4",
+  "title": "Patrimonio",
+  "violations": [
+   {
+    "id": "aria-allowed-role",
+    "impact": "minor",
+    "nodes": [
+     {
+      "target": "figure",
+      "html": "<figure class=\"ed-chart\" role=\"img\" aria-label=\"Andamento del patrimonio netto: valori nella tabella Storico: da 73.899,64 € (20 set) a 79.038,20 € (20 dic); mi",
+      "why": "ARIA role img is not allowed for given element"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "state": "home › radar › m34-open › p5-pay",
+  "title": "Registra canone",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:calendar › radar-month",
+  "title": "Calendario",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:calendar › radar-day",
+  "title": "Calendario",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › m34-new:subscription",
+  "title": "Nuova ricorrenza",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › radar-subtab:active",
+  "title": "Abbonamenti",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › radar-subtab:suspended",
+  "title": "Abbonamenti",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › radar-subtab:ended",
+  "title": "Abbonamenti",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › m34-open:recurrence|gym",
+  "title": "Abbonamento",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › m34-open:recurrence|netflix",
+  "title": "Abbonamento",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:subscriptions › m34-open:recurrence|spotify",
+  "title": "Abbonamento",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:recurrences › m34-new:expense",
+  "title": "Nuova ricorrenza",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:recurrences › m34-open:recurrence|enel",
+  "title": "Ricorrenza",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:recurrences › m34-open:recurrence|insurance",
+  "title": "Ricorrenza",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:recurrences › m34-open:recurrence|salary",
+  "title": "Ricorrenza",
+  "violations": []
+ },
+ {
+  "state": "home › radar › m34-go:suggestions › radar-analyze",
+  "title": "Suggerimenti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-drill › m34-back-m5",
+  "title": "Analisi",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-drill › m5-classify",
+  "title": "Addebito rata mutuo",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:review › m5-review-shift",
+  "title": "Revisione mensile",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:anomalies › m5-open:anomaly|0",
+  "title": "Spesa insolitamente elevata",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|0",
+  "title": "Esselunga",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|1",
+  "title": "Rata Leasing city car",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|2",
+  "title": "Q8",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|3",
+  "title": "Rata Mutuo casa",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|4",
+  "title": "Trattoria da Mario",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|5",
+  "title": "Conad",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|6",
+  "title": "Addebito rata mutuo",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|7",
+  "title": "Amazon",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|8",
+  "title": "Enel Energia",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|9",
+  "title": "Rata Prestito personale",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|10",
+  "title": "Palestra FitLife",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|11",
+  "title": "Farmacia San Marco",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|12",
+  "title": "Bar Centrale",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|13",
+  "title": "ATM Milano",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|14",
+  "title": "Netflix",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|15",
+  "title": "Spotify",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|16",
+  "title": "Proventi ETF Azionario Mondo",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|17",
+  "title": "Acquisto ETF Azionario Mondo",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|18",
+  "title": "Acquisto Azioni Europa",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|19",
+  "title": "Vendita Azioni Europa",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|20",
+  "title": "Acquisto BTP 2032",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:merchants › m5-open:merchant|21",
+  "title": "Acquisto Bitcoin",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|groceries",
+  "title": "Spesa",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|bar",
+  "title": "Bar e caffè",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|restaurants",
+  "title": "Ristoranti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|transport",
+  "title": "Trasporti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|fuel",
+  "title": "Carburante",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|home",
+  "title": "Casa e bollette",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|subscriptions",
+  "title": "Abbonamenti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|health",
+  "title": "Salute",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|shopping",
+  "title": "Acquisti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|leisure",
+  "title": "Tempo libero",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|bank-fees",
+  "title": "Commissioni",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|fees",
+  "title": "Commissioni",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|p5-costs",
+  "title": "Costi dei finanziamenti",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|p5-interest",
+  "title": "Interessi passivi",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|p5-losses",
+  "title": "Minusvalenze realizzate",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:structure › m5-open:structure|p5-taxes",
+  "title": "Imposte trattenute",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|0",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|1",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|2",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|3",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|4",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|5",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-go:opportunities › m5-open:opportunity|6",
+  "title": "Opportunità",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-coverage › m5-gap-add",
+  "title": "Copertura dei dati",
+  "violations": []
+ },
+ {
+  "state": "home › analysis › m5-coverage › m5-coverage-save",
+  "title": "Analisi",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Modifica conto › txt:Salva modifiche",
+  "title": "Conto principale",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Modifica conto › txt:Archivia conto",
+  "title": "Modifica conto",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Sposta denaro › txt:Controlla registrazione",
+  "title": "Sposta denaro",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Verifica saldo › txt:Confronta saldi",
+  "title": "Verifica saldo",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa Oggi · Q# −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:",
+  "title": "Registra rimborso",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Saldo corretto Ieri · Differenza da clas",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa Ieri · Q# −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # dic · Conad −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Denaro spostato # dic · Prelievo −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # dic · Bar Centrale −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Pagamento carta registrato # dic −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # dic · Q# −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # dic · Farmacia San Marco −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # dic · Enel Energia −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # dic · Palestra FitLife −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # nov · Bar Centrale −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Denaro spostato # nov · Accantonamento m",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Entrata # nov · Stipendio Studio Rossi +",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # nov · Conad −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Denaro spostato # nov · Prelievo −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # nov · Q# −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Pagamento carta registrato # nov −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # nov · Enel Energia −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # nov · Farmacia San Marco −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # nov · Palestra FitLife −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # ott · Bar Centrale −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # ott · Conad −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Denaro spostato # ott · Accantonamento m",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Entrata # ott · Stipendio Studio Rossi +",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # ott · Q# −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # ott · Farmacia San Marco −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Pagamento carta registrato # ott −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Denaro spostato # ott · Prelievo −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # ott · Enel Energia −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # ott · Palestra FitLife −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # set · Bar Centrale −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # set · Q# −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Denaro spostato # set · Accantonamento m",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Entrata # set · Stipendio Studio Rossi +",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Spesa # set · Conad −# #",
+  "title": "Storico",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Storico › txt:Annulla correzione saldo",
+  "title": "Annulla registrazione",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:Conto principale Conto corrente # # › txt:Costi e condizioni › txt:Salva condizioni",
+  "title": "Conto principale",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Gestisci carta › txt:Sostituisci carta",
+  "title": "Sostituisci carta",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Gestisci carta › txt:Archivia carta",
+  "title": "Debito",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Gestisci carta › txt:Sospendi carta",
+  "title": "Debito",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Gestisci carta › txt:Chiudi il collegamento della carta",
+  "title": "Gestisci carta",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › mode:expense",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › mode:income",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › repeat",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › pick-merchant",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › pick-category",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › pick-method",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › pick-date",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › txt:#",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › txt:Virgola",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › txt:Cancella",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Registra spesa › confirm",
+  "title": "",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Pagamenti in sospeso › txt:Registra addebito",
+  "title": "Registra addebito",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Pagamenti in sospeso › txt:Segna come rilasciato",
+  "title": "Pagamenti in sospeso",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:assets › p5-asset-new:",
+  "title": "Nuovo bene",
+  "violations": []
+ },
+ {
+  "state": "accounts › txt:DEBIT # # Conto principale › txt:Pagamenti in sospeso › txt:Aggiungi pagamento in sospeso",
+  "title": "Pagamenti in sospeso",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:assets › p5-asset",
+  "title": "Appartamento Via Verdi",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:debts › p5-loan-new:",
+  "title": "Nuovo finanziamento",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:debts › p5-loan",
+  "title": "Mutuo casa",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio › p5-type",
+  "title": "Allocazione",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio › p5-instrument",
+  "title": "Bitcoin",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio › p5-go:results",
+  "title": "Risultato e proventi",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio › p5-go:allocation",
+  "title": "Allocazione",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio › p5-split",
+  "title": "Scomponi aggregato",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:portfolio › p5-trade",
+  "title": "Nuova operazione",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:indicators › p5-metric",
+  "title": "Patrimonio finanziario netto",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:sim › p5-sim-kind",
+  "title": "Simulazioni",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:sim › p5-sim-loan",
+  "title": "Simulazioni",
+  "violations": []
+ },
+ {
+  "state": "wealth › p5-mode:patrimonio › p5-go:sim › p5-sim-run",
+  "title": "Simulazioni",
+  "violations": []
+ },
+ {
+  "state": "wealth › p06-open: › p06-go:stress › p06-go:edit",
+  "title": "Modifica scenario",
+  "violations": []
+ },
+ {
+  "state": "wealth › p06-open: › p06-go:independence › p06-capital",
+  "title": "Indipendenza finanziaria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-new: › m34-back-cat",
+  "title": "Categorie",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-new: › cat-icon",
+  "title": "Nuova categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-new: › cat-new-class:expense",
+  "title": "Nuova categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-new: › cat-new-class:income",
+  "title": "Nuova categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-new: › cat-parent",
+  "title": "Nuova categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-taxes › cat-move:-1",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-taxes › cat-move:1",
+  "title": "Categoria",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-taxes › cat-save",
+  "title": "Categorie",
+  "violations": []
+ },
+ {
+  "state": "more › catalog › cat-open:p5-taxes › cat-archive",
+  "title": "Categorie",
+  "violations": []
+ },
+ {
+  "state": "more › backup › txt:Prepara copia › txt:Proteggi con passphrase (consigliato)",
+  "title": "Copie di prova e ripristino",
+  "violations": []
+ }
+]
