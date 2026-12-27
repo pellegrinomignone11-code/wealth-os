@@ -11,7 +11,7 @@ export const PARTS = [
 ]
 export const TESTS = [
   { id: 'M7-01', part: 'A', gate: 'G4', device: 'entrambi', title: 'Installare la build precedente', minutes: 10,
-    steps: ['Con la build precedente (V3) pubblicata, apri l’indirizzo QA in Safari.', 'Tocca Condividi → Aggiungi alla schermata Home → Aggiungi.', 'Chiudi Safari e apri l’app dall’icona appena aggiunta («WOS QA» o «WOS P06»).', 'Registra una spesa di 1 € (Nuovo → 1 → Registra).', 'Altro → QA Center → Checkpoint → Prepara C03.'],
+    steps: ['Con la build precedente (V3) pubblicata, apri l’indirizzo QA in Safari.', 'Tocca Condividi → Aggiungi alla schermata Home → Aggiungi.', 'Chiudi Safari e apri l’app dall’icona appena aggiunta («WOS QA» o «WOS P06»).', 'Registra una spesa di 1 € (Nuovo → 1 → Registra).', 'Altro → QA Center → Checkpoint → Prepara C03. Aspetta che compaia IN ATTESA.'],
     expected: 'L’app si apre a tutto schermo con il libro dimostrativo; la spesa compare in Movimenti; C03 è IN ATTESA.' },
   { id: 'M7-02', part: 'A', gate: 'G4', device: 'entrambi', title: 'Aggiornare alla build nuova senza perdere ciò che stai scrivendo (C03)', minutes: 10,
     steps: ['Pubblica la build nuova nello stesso progetto (guida, passo 3).', 'Sul telefono apri l’app, tocca Nuovo e digita 2 senza registrare.', 'Aspetta un minuto: la finestra non deve chiudersi né ricaricarsi.', 'Tocca Registra e chiudi la conferma.', 'Quando compare «Aggiornamento pronto», tocca Aggiorna.', 'Altro → QA Center: controlla la nuova versione e il checkpoint C03.'],
@@ -23,9 +23,9 @@ export const TESTS = [
     steps: ['QA Center → P01 → «Registra e poi chiudo l’app».', 'Appena leggi CONFERMATA con il numero, chiudi subito l’app: apri il selettore delle app e scorrila via.', 'Riapri l’app e torna nel QA Center: la prova si valuta da sola.', 'Ripeti fino a 18.', 'Per le ultime due usa «Registra e poi spengo»: appena leggi CONFERMATA, forza il riavvio (volume su, volume giù, tasto laterale premuto finché compare la mela).'],
     expected: '20 prove riuscite e 0 perse. Una sola prova persa è un FAIL.' },
   { id: 'C01', part: 'B', gate: 'G7', device: 'entrambi', title: 'Chiusura completa e riapertura', minutes: 3,
-    steps: ['QA Center → Checkpoint → Prepara C01.', 'Chiudi l’app dal selettore, riaprila e torna nel QA Center.'], expected: 'C01 diventa PASS da solo.' },
+    steps: ['QA Center → Checkpoint → Prepara C01. Aspetta che compaia IN ATTESA.', 'Chiudi l’app dal selettore, riaprila e torna nel QA Center.'], expected: 'C01 diventa PASS da solo.' },
   { id: 'C02', part: 'B', gate: 'G7', device: 'entrambi', title: 'Riapertura senza rete', minutes: 5,
-    steps: ['QA Center → Checkpoint → Prepara C02.', 'Attiva la modalità aereo e chiudi l’app dal selettore.', 'Riapri l’app, registra una spesa, poi torna nel QA Center.', 'Disattiva la modalità aereo.'], expected: 'L’app funziona offline e C02 diventa PASS da solo.' },
+    steps: ['QA Center → Checkpoint → Prepara C02. Aspetta che compaia IN ATTESA.', 'Attiva la modalità aereo e chiudi l’app dal selettore.', 'Riapri l’app, registra una spesa, poi torna nel QA Center.', 'Disattiva la modalità aereo.'], expected: 'L’app funziona offline e C02 diventa PASS da solo.' },
   { id: 'P05', part: 'B', gate: 'G7', device: 'entrambi', title: 'Riavvio del telefono', minutes: 8,
     steps: ['Registra una spesa di 3 € e annota il patrimonio netto della Home.', 'Spegni il telefono, riaccendilo, sbloccalo e apri l’app.'], expected: 'Stessa cifra e spesa da 3 € presente.' },
   { id: 'P03', part: 'B', gate: 'G7', device: 'entrambi', title: 'Due schede di Safari sullo stesso libro', minutes: 10,

@@ -32,7 +32,19 @@ Guida, checklist e QA Center nascono dalla stessa definizione (`app/src/qa/m7-te
 
 File protetti: **nessuno modificato**. E1, E2 ed E3 non usate. Formati, schemi, D83 e D87 invariati. Test esistenti modificati: solo `conti.test.mjs` (riferimento autorizzato) e A11Y6, che registrava la decisione allora aperta.
 
-## 4. Limiti
+## 4. Matrice di accettazione
+
+| Requisito | Prova | Ambiente | Esito |
+|---|---|---|---|
+| V3-M6-01, EB-40, V3-M5-01, M0-01 | § 1 | Chromium | PASS, da verificare in modo indipendente |
+| Conferme a 50.000 movimenti | `bench-m7-50k.json` | Chromium, un campione | 1,6 s e, con data passata, 3,1 s: avanzamento mostrato in entrambe; in V3 mancava |
+| Blocchi a 10.000 (×4) e 50.000 | `bench-m7-*.json` | Chromium, un campione | Massimo 0,20 s |
+| Strumenti M7 | `app/p07.m7.test.mjs` (7) | Chromium | PASS |
+| Guida eseguibile come scritta (M7-01, 02, 04, 16) | `m7-guide-walk.mjs` | Chromium, ZIP ufficiali V3 e M7 | PASS |
+| Regressione completa | tutte le suite Node, Chromium e V4.2 | Node 24, Chromium | 638 PASS, 0 FAIL, 1 SKIP già previsto (T31) |
+| Prove fisiche: tutte le righe di `M7-CHECKLIST.md` | — | due iPhone | **NOT RUN** |
+
+## 5. Limiti
 
 1. In Chromium P02 è provata con un limite simulato, perché il browser non applica una quota ridotta. Lo spazio esaurito reale si vede solo sul telefono e può richiedere molti GB.
 2. Gli annunci stanno fuori dalle finestre: su iOS va ascoltato che «Registro l'operazione» si senta davvero (M7-07).
@@ -40,7 +52,7 @@ File protetti: **nessuno modificato**. E1, E2 ed E3 non usate. Formati, schemi, 
 4. Il registratore misura i blocchi con un timer: Safari non offre una misura diretta. Se iOS chiude l'app per memoria, compare un'operazione «interrotta», senza la causa.
 5. F003-1 e STRICT-DURABILITY restano OPEN. La migrazione V4.2 → V5 non è disponibile.
 
-## 5. Note per la futura Release Candidate
+## 6. Note per la futura Release Candidate
 
 Il candidato **non è congelato**. Servono, nell'ordine: PASS fisico firmato, certificazione consolidata di Codex, autorizzazione scritta del PO (G9).
 

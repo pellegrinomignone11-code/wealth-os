@@ -41,7 +41,7 @@ Si parte dalla build precedente e si passa a quella nuova, come farà un utente.
 2. Tocca Condividi → Aggiungi alla schermata Home → Aggiungi.
 3. Chiudi Safari e apri l’app dall’icona appena aggiunta («WOS QA» o «WOS P06»).
 4. Registra una spesa di 1 € (Nuovo → 1 → Registra).
-5. Altro → QA Center → Checkpoint → Prepara C03.
+5. Altro → QA Center → Checkpoint → Prepara C03. Aspetta che compaia IN ATTESA.
 
 Atteso: L’app si apre a tutto schermo con il libro dimostrativo; la spesa compare in Movimenti; C03 è IN ATTESA.
 
@@ -80,14 +80,14 @@ Atteso: 20 prove riuscite e 0 perse. Una sola prova persa è un FAIL.
 
 **C01 · Chiusura completa e riapertura** (entrambi i telefoni, circa 3 min)
 
-1. QA Center → Checkpoint → Prepara C01.
+1. QA Center → Checkpoint → Prepara C01. Aspetta che compaia IN ATTESA.
 2. Chiudi l’app dal selettore, riaprila e torna nel QA Center.
 
 Atteso: C01 diventa PASS da solo.
 
 **C02 · Riapertura senza rete** (entrambi i telefoni, circa 5 min)
 
-1. QA Center → Checkpoint → Prepara C02.
+1. QA Center → Checkpoint → Prepara C02. Aspetta che compaia IN ATTESA.
 2. Attiva la modalità aereo e chiudi l’app dal selettore.
 3. Riapri l’app, registra una spesa, poi torna nel QA Center.
 4. Disattiva la modalità aereo.
