@@ -31,7 +31,7 @@ export async function sweep(entries) {
       line.replay = replay
       if (archive2 && typeof engine.exportArchive === 'function') {
         let raw
-        try { raw = await engine.exportArchive(); line.archive = 'ok' } catch (error) {
+        try { const copy = await engine.prepareBackup(); raw = copy.raw; line.archive = copy.kind === 'backup' ? 'ok' : 'diagnostic'; line.reason = copy.reason } catch (error) {
           line.archive = error.code ?? error.message; line.detail = error.message
         }
         if (raw) {

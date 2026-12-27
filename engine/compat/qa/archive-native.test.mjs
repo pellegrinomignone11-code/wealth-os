@@ -4,6 +4,8 @@
 //        browser; data intact after reopening.
 //   N2 · the full Phase 03–06 demo book (corpus) restored from Ledger Archive 2 into IndexedDB: identical re-export,
 //        same book as the envelope path, a refused archive writes nothing.
+//   N3 · V1-01/V1-02: a diverging claim gives a diagnostic copy only, without a write; the mark of a book valid under its
+//        frozen rules only is durable across a reopening, and D83 protects it; the previous build refuses Archive 2.
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -107,4 +109,70 @@ test('P07-N2: the Phase 03–06 demo book through Ledger Archive 2 on IndexedDB 
   assert.equal(result.code, 'BOOK_CONTRACT_INCOMPATIBLE')
   assert.equal(result.unchanged, true)
   console.log('# P07-N2 restore of the demo book (298 events) from Archive 2 on Chromium IndexedDB: ' + result.restoreMs + ' ms')
+})
+
+test('P07-N3: V1-01 and V1-02 on IndexedDB — diagnostic copy without writes, durable barrier, D83, refusal by the previous build', async () => {
+  const result = await inPage(async ({ archive }) => {
+    const qa = { ...await import('../engine/application/engine.js'), ...await import('../engine/persistence/indexed-db.js'), ...await import('../engine/phase06/index.js') }
+    await import('../engine/compat/rules-p06.js')
+    const clock = () => ({ today: '2026-12-24', timestamp: '2026-12-24T10:00:00.000Z' })
+    // A later planner: the dividend rule of the demo book is stricter (the frozen rules are untouched).
+    const later = { ...qa.PHASE06, planner: async (meta, command, ...rest) => {
+      const change = await qa.PHASE06.planner(meta, command, ...rest)
+      if (change.events.some(e => e.kind === 'dividend')) throw Object.assign(new Error('INVALID_DIVIDEND'), { code: 'INVALID_DIVIDEND' })
+      return change
+    } }
+    const make = (port, phase03 = qa.PHASE06) => qa.createEngine(port, { accountsEnabled: true, clock, phase03 })
+    const code = async f => { try { await f(); return 'OK' } catch (error) { return error.code ?? error.message } }
+    const restore = async (e, raw, bookId) => {
+      const p = await e.previewRestore(raw)
+      const s = await e.stageRestore({ bookId, raw, expected: p.expected, confirmation: p.confirmation })
+      await e.activate(bookId, p.expected, s.checksum)
+      return p
+    }
+    const out = {}
+    // V1-01
+    const portA = await qa.openPhase03IndexedDB({ name: 'p07-n3-a-' + Date.now() }, qa.PHASE06)
+    const a = make(portA)
+    await restore(a, archive, 'demo')
+    await portA.transaction(['claims'], 'readwrite', async tx => {
+      const row = (await tx.list('claims', ['demo'])).find(c => c.type === 'occurrence')
+      await tx.put('claims', { ...row, value: { ...row.value, minor: '1' } })
+    })
+    const modes = []
+    const original = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (stores, mode, options) { modes.push(mode ?? 'readonly'); return original.call(this, stores, mode, options) }
+    const copy = await a.prepareBackup()
+    out.exported = await code(() => a.exportArchive())
+    IDBDatabase.prototype.transaction = original
+    out.copy = [copy.kind, copy.reason]
+    out.modes = [...new Set(modes)]
+    // V1-02
+    const name = 'p07-n3-b-' + Date.now()
+    const portB = await qa.openPhase03IndexedDB({ name }, later)
+    const b = make(portB, later)
+    out.refused = await code(() => b.previewRestore(copy.raw))
+    out.booksAfterRefusal = (await b.catalog()).books.length
+    out.rules = (await restore(b, archive, 'old')).rules
+    portB.close()
+    const again = await qa.openPhase03IndexedDB({ name }, later)
+    const e = make(again, later)
+    const ctx = await e.context()
+    out.mark = ctx.unverified
+    const write = c => ({ id: 'w', action: 'plan.budget', month: '2027-01', expectedVersion: 0, value: { total: '1000', lines: [], origin: 'manual' }, scope: { activeBookId: c.activeBookId, generation: c.generation } })
+    out.write = await code(() => e.dispatch(write(ctx), ctx))
+    out.identical = await e.exportArchive() === archive
+    out.guard = (await later.guard(e, again)).state
+    const after = await e.context()
+    out.writeAfter = await code(() => e.dispatch(write(after), after))
+    out.backup = await e.prepareBackup().then(c => [c.kind, c.rules])
+    // The previous build (frozen r83571c1) reads restore files with decodeBackup, its first step: explicit refusal.
+    const old = await import('../engine/compat/frozen/r83571c1/engine/application/snapshot.js')
+    const { PHASE06: OLD } = await import('../engine/compat/frozen/r83571c1/engine/phase06/index.js')
+    out.previous = await code(() => old.decodeBackup(archive, undefined, OLD))
+    return out
+  }, { archive: corpus('demo-phase06.archive.json') })
+  assert.deepEqual(result, { exported: 'BACKUP_NOT_RECOVERABLE', copy: ['diagnostic', 'ARCHIVE_PARITY_MISMATCH'], modes: ['readonly'],
+    refused: 'ARCHIVE_PARITY_MISMATCH', booksAfterRefusal: 0, rules: 'historical', mark: ['old'], write: 'BOOK_UNVERIFIED', identical: true,
+    guard: 'protected', writeAfter: 'BOOK_PROTECTED', backup: ['backup', 'historical'], previous: 'INVALID_RECORD' })
 })

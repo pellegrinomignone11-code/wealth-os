@@ -235,6 +235,8 @@ export async function reset(progress) {
 // A Phase 03 QA book written under earlier rules that this build cannot replay is protected (engine/phase03/guard.js):
 // readable, never written again. The way out is explicit: a new book; the protected one stays on the device, retained.
 async function guard() { store.protection = ENGINE_EXTENSION !== null ? await ENGINE_EXTENSION.guard(store.engine, store.port) : null }
+// V1-02: a restored book becomes active without a new boot: the same check runs before the screens or any write use it.
+export async function checkActiveBook() { await guard(); return protectedBook() }
 export const protectedBook = () => store.protection?.state === 'protected'
 export const protection = () => store.protection
 export async function leaveProtectedBook(progress) {

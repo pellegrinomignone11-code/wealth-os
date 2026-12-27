@@ -1,20 +1,21 @@
 // Phase 07 M1 — Ledger Archive format 2 (D142–D143, ADR-001). Closes F003-1: a book with Phase 03–06 capabilities has a
 // backup that is produced WITHOUT the planner and restored only if BOTH proofs pass:
 //   1. the ledger kernel (structural and per-capability invariants, no planner; kernel.js);
-//   2. economic parity with the certified path: the audit log, replayed by this build exactly as an envelope restore
-//      would (compileSnapshot), must rebuild every stored part of the archive identically.
-// Proof 2 makes the archive never weaker than the certified envelope path (precision 1 of the PO): a book the envelope
-// path refuses (D83 contract, F05, D101, any planner rule) is refused here too, before anything is written.
-// Export needs proof 1 only, so that a later change of a business rule can never block the copy of an existing book (A2).
+//   2. economic parity: the audit log, replayed by the FROZEN rules of the book's dataset and capabilities (rulesets.js),
+//      must rebuild every stored part of the archive identically, claim values included.
+// Proof 2 makes the archive never weaker than the certified envelope path (precision 1 of the PO): a book those rules
+// refuse (F05, D99, any planner rule) is refused here too, and so is one under a corrected contract (D83), before
+// anything is written. A later operating rule does not change the verdict (V1-02): it only withholds the right to write.
+// Encoding needs proof 1 only; whether the bytes are a backup is decided by reading them back (engine prepareBackup, V1-01).
 //
 // The archive holds the book as stored (journal, audit, claims, every projection store, capabilities); postings and
 // balances are derived from the journal at restore. Formats: 1 (datasets 1–2, prototype ledger-archive.js) and 2.
 import { requireThat } from '../domain/money.js'
 import { canonical, MAX_BACKUP_BYTES, sha256 } from '../application/canonical.js'
-import { compileSnapshot } from '../application/snapshot.js'
 import { VERSIONS } from '../versions.js'
 import { ACCOUNT_STORE_NAMES } from '../accounts/schema.js'
 import { verifyLedger } from './kernel.js'
+import { judge } from './rulesets.js'
 
 export const ARCHIVE_FORMAT = 'wealth-os.ledger-archive'
 export const ARCHIVE2_VERSION = 2
@@ -86,7 +87,7 @@ function kernel(payload, phase03) {
 
 // ---- restore ----
 // Integrity (size, JSON, canonical form, checksum), fields, capabilities known to this build, kernel, then replay parity.
-// Returns what the engine's staging takes for an envelope: { snapshot, checksum, compiled }. Nothing is written here.
+// Returns what the engine's staging takes (see restore.js): { snapshot, checksum, compiled, rules, … }. Nothing is written here.
 export async function decodeArchive2(raw, digest = sha256, phase03 = null) {
   requireThat(typeof raw === 'string' && raw.length <= MAX_BACKUP_BYTES && new TextEncoder().encode(raw).length <= MAX_BACKUP_BYTES, 'BACKUP_SIZE')
   let envelope
@@ -133,27 +134,30 @@ export async function decodeArchive2(raw, digest = sha256, phase03 = null) {
   const { totals } = kernel(payload, phase03)
   requireThat(canonical(totals) === canonical(payload.totals), 'ARCHIVE_TOTALS_MISMATCH')
 
-  // Proof 2 — parity with the certified path: the same replay an envelope restore performs (D83 and every rule included).
+  // Proof 2 — parity with the frozen rules; then the current planner, which decides only `rules` (and D83).
   const snapshot = { datasetVersion: payload.datasetVersion, metricsVersion: VERSIONS.metrics, lineageId: payload.lineageId,
     timezone: payload.timezone, archive: payload.archive,
     log: payload.audit.map(({ command, clock, plan }) => ({ command, clock, ...(plan !== undefined ? { plan } : {}) })),
     ...(payload.datasetVersion === 3 ? { capabilities: payload.capabilities } : {}) }
-  if (snapshot.archive?.type === 'v4.2') {
-    const { validateRestoredMigration } = await import('../application/migration.js')
-    await validateRestoredMigration(snapshot, digest)
-  }
-  const compiled = await compileSnapshot(snapshot, phase03)
-  // The archive the replay rebuilds, serialized once and compared with the file's own payload (fast path); the parts
-  // that differ are named only when the comparison fails.
-  const rebuilt = { meta: compiled.meta, events: compiled.events, audit: compiled.audit, accounts: byId(compiled.accounts),
+  const verdict = await judge(snapshot, digest, phase03)
+  // The archive a replay rebuilds, serialized once and compared with the file's own payload.
+  const rebuild = compiled => ({ meta: compiled.meta, events: compiled.events, audit: compiled.audit, accounts: byId(compiled.accounts),
     claims: byClaim(compiled.claims), extras: Object.fromEntries(stores.map(store => [store, byId(compiled.extras[store] ?? [])])),
-    capabilities: compiled.capabilities, totals: viewTotals(compiled.totals) }
-  const expected = { ...payload, ...rebuilt }
-  if (v1) delete expected.capabilities
-  if (canonical(expected) !== body) {
+    capabilities: compiled.capabilities, totals: viewTotals(compiled.totals) })
+  const identical = compiled => {
+    const expected = { ...payload, ...rebuild(compiled) }
+    if (v1) delete expected.capabilities
+    return canonical(expected) === body
+  }
+  const compiled = verdict.historical ?? verdict.current
+  if (!identical(compiled)) {
+    // The parts that differ are named only when the comparison fails.
+    const rebuilt = rebuild(compiled)
     const differs = Object.keys(rebuilt).filter(part => part === 'extras'
       ? stores.some(store => canonical(extras[store]) !== canonical(rebuilt.extras[store])) : canonical(payload[part]) !== canonical(rebuilt[part]))
     fail('ARCHIVE_PARITY_MISMATCH', { parts: differs.length ? differs : ['payload'] })
   }
-  return { snapshot, checksum: envelope.checksum, compiled, format: envelope.formatVersion }
+  const current = verdict.historical === null || (verdict.current !== null && identical(verdict.current))
+  return { snapshot, checksum: envelope.checksum, compiled, format: envelope.formatVersion, rules: current ? 'current' : 'historical',
+    ruleset: verdict.ruleset, refusal: current ? null : verdict.refusal ?? 'REPLAY_MISMATCH' }
 }

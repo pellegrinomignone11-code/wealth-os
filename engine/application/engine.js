@@ -9,8 +9,9 @@ import { BOOK_STORES, STORE_NAMES } from '../persistence/schema.js'
 import { canonical, copyJSON, sha256 } from './canonical.js'
 import { exactBalance, overview, planCommand } from './journal.js'
 import { PLAN_ACTIONS, PLAN_LIMIT, planMarker, provesPlan } from './plan.js'
-import { compileSnapshot, decodeBackup, emptySnapshot, encodeBackup } from './snapshot.js'
-import { decodeArchive2, encodeArchive2, isArchive } from '../compat/archive2.js'
+import { compileSnapshot, emptySnapshot, encodeBackup } from './snapshot.js'
+import { encodeArchive2 } from '../compat/archive2.js'
+import { decodeRestore } from '../compat/restore.js'
 
 const CONTROL = 'active'
 const INITIAL = Object.freeze({ id: CONTROL, activeBookId: null, revision: 0, generation: 1, purge: null,
@@ -110,11 +111,6 @@ async function sourceMatches(tx, book, readLegacy) {
 function diagnostic(code) {
   return Object.assign(new Error(code), { code })
 }
-
-// Phase 07 M1 (D142, E1): a restore file is either a command-log envelope (backup 1–4, certified replay path) or a Ledger
-// Archive (format 1–2: kernel, then parity with the same replay). Both return { snapshot, checksum, compiled } and are
-// staged by the same stage(): no second staging path, nothing written before both proofs.
-const decodeRestore = (raw, digest, phase03) => isArchive(raw) ? decodeArchive2(raw, digest, phase03) : decodeBackup(raw, digest, phase03)
 
 export function createEngine(port, {
   clock = zone => clockIn(zone)(), digest = sha256, legacyReader = null, notify = () => {}, accountsEnabled = false,
@@ -296,7 +292,7 @@ export function createEngine(port, {
     try { notify(message) } catch { /* Notification does not affect a durable result. */ }
   }
 
-  async function stage(bookId, snapshot, compiled, checksum, expected, purpose) {
+  async function stage(bookId, snapshot, compiled, checksum, expected, purpose, rules = 'current') {
     identifier(bookId)
     requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
     return run(stores, WRITE, async tx => {
@@ -333,6 +329,9 @@ export function createEngine(port, {
       await addRows(tx, 'claims', bookId, compiled.claims)
       for (const store of EXTRA) await addRows(tx, store, bookId, compiled.extras[store] ?? [])
       if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
+      // V1-02 (D83): valid under its frozen rules only → it enters behind the FC-04 barrier, marked in this transaction:
+      // readable once activated, no write until the D83 guard has judged it (openForWrite, clearVerification).
+      if (rules === 'historical') await tx.put('control', { ...control, unverified: [...new Set([...unverified(control), bookId])].sort() })
       return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
     })
   }
@@ -385,6 +384,29 @@ export function createEngine(port, {
       claims: claimDifferences(differs.find(d => d.store === 'claims')) })
     passed = { bookId: data.book.id, activeBookId: data.control.activeBookId, generation: data.control.generation, revision: data.control.revision }
     return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
+  }
+
+  // Phase 07 M1 / V1-01 (D142): Ledger Archive 2 of the book, read in ONE read transaction, then READ BACK from the bytes to
+  // deliver by the same reader a restore uses. `kind`:
+  //   'backup'     a restore accepts these bytes (`rules` says whether this build could also write the restored book);
+  //   'diagnostic' the copy keeps what is stored, but a restore refuses it (`reason`): never to be presented as a backup.
+  // A book whose copy cannot be produced is refused (KERNEL_*, ARCHIVE_PROJECTION_MISMATCH). Nothing is written, repaired
+  // or marked verified. A write or a change of book meanwhile → STALE_CONTEXT: the copy would describe another revision.
+  async function prepareBackup(bookId) {
+    const data = await readSnapshot(bookId)
+    const raw = await encodeArchive2(data, { phase03: accountsEnabled ? phase03 : null, digest })
+    let proof = null, reason = null
+    try {
+      proof = await decodeRestore(raw, digest, phase03)
+      requireThat(accountsEnabled || proof.snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+    } catch (error) {
+      if (!error?.code) throw error
+      proof = null
+      reason = error.code
+    }
+    compare(data.control, await run(['control'], READ, readControl))
+    return { kind: proof ? 'backup' : 'diagnostic', raw, reason, rules: proof?.rules ?? null, events: data.events.length,
+      context: { bookId: data.book.id, activeBookId: data.control.activeBookId, generation: data.control.generation, revision: data.control.revision } }
   }
 
   async function inspectLegacy() {
@@ -456,7 +478,7 @@ export function createEngine(port, {
           id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled, snapshot } = await decodeRestore(raw, digest, phase03)
+      const { checksum, compiled, snapshot, rules, refusal } = await decodeRestore(raw, digest, phase03)
       requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
@@ -464,14 +486,16 @@ export function createEngine(port, {
       return { checksum, confirmation: await digest(canonical([checksum, expected.control])), expected: expected.control,
         counts: { accounts: compiled.accounts.length, events: compiled.events.length },
         before: expected.totals, totals, changes,
+        // V1-02: 'historical' → recoverable and readable, not writable by this build; `refusal` is the current rule that says so.
+        rules, refusal,
         // FC-06: derived dates this build rebuilds from the log differently from earlier builds (shown in the preview).
         ...(phase03?.reconstructions ? { reconstructions: phase03.reconstructions(compiled.claims) } : {}) }
     },
     async stageRestore({ bookId, raw, expected, confirmation }) {
       const context = copyJSON(expected)
-      const { snapshot, checksum, compiled } = await decodeRestore(raw, digest, phase03)
+      const { snapshot, checksum, compiled, rules } = await decodeRestore(raw, digest, phase03)
       requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
-      return stage(bookId, snapshot, compiled, checksum, context, 'restore')
+      return stage(bookId, snapshot, compiled, checksum, context, 'restore', rules)
     },
     async stageMigration({ bookId, snapshot, expected, confirmedChecksum }) {
       const context = copyJSON(expected)
@@ -718,12 +742,12 @@ export function createEngine(port, {
       const { snapshot } = await verifiedSnapshot(bookId)
       return encodeBackup(snapshot, digest, phase03)
     },
-    // Phase 07 M1 (D142): Ledger Archive 2, the principal backup. Read in ONE read transaction and checked by the kernel
-    // only (no planner): a later business rule never blocks the copy of a book already stored. It does not mark the book
-    // verified (D83 keeps requiring the full replay of verify()).
+    prepareBackup,
+    // The ordinary backup: the bytes, or an explicit refusal. A copy that would not restore is never returned as one.
     async exportArchive(bookId) {
-      const data = await readSnapshot(bookId)
-      return encodeArchive2(data, { phase03: accountsEnabled ? phase03 : null, digest })
+      const copy = await prepareBackup(bookId)
+      if (copy.kind !== 'backup') throw Object.assign(diagnostic('BACKUP_NOT_RECOVERABLE'), { reason: copy.reason })
+      return copy.raw
     },
     async discardCandidate(bookId, expected, checksum) {
       identifier(bookId)
@@ -737,7 +761,9 @@ export function createEngine(port, {
         await tx.remove('books', bookId)
         await tx.add('retired', { id: bookId })
         const revision = bump(control.revision)
-        await tx.put('control', { ...control, revision })
+        const { unverified: marks = [], ...plain } = control
+        const rest = marks.filter(id => id !== bookId)
+        await tx.put('control', { ...plain, ...(rest.length ? { unverified: rest } : {}), revision })
         return revision
       })
       signal({ type: 'candidate-discard', revision })

@@ -97,6 +97,7 @@ async function draw() {
     app.innerHTML = '<div class="phase02-host"></div>' + nav(ui.tab === 'backup' ? 'more' : ui.tab)
     await mountAccounts(app.firstElementChild, { engine: data.store.engine, route: ui.tab === 'backup' ? 'recovery' : 'accounts',
       qa: data.QA_BUILD, changed: data.invalidate,
+      activated: async () => { if (await data.checkActiveBook()) { ui.tab = 'home'; ui.sheet = { kind: 'protected' }; data.invalidate(); await render(); return true } },
       categories: kind => (kind === 'income' ? book().incomeCategories : book().expenseCategories).map(id => [id, book().categories[id]]),
       feeCategory: () => book().expenseCategories.find(id => id === 'fees') ?? null,
       navigate: (next, id) => {
@@ -252,7 +253,7 @@ const MESSAGES = {
   // D87: a confirmation belongs to the book it was prepared on; after a change of book nothing is written.
   BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato dopo l’apertura. Nulla è stato salvato: controlla i dati aggiornati e conferma di nuovo.',
   SCOPE_REQUIRED: 'Non registrata: riapri l’operazione e conferma di nuovo. Nulla è stato salvato.',
-  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato né ripristinato; se ne può scaricare solo una copia diagnostica. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
     BOOK_PROTECTED: 'Non registrata: questo libro è protetto e si consulta in sola lettura. Da Altro puoi creare un nuovo libro.' } : {})
 }
 function toast(code) {

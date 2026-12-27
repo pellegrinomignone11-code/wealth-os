@@ -129,7 +129,9 @@ async function futureEngine() {
   return { ...(await load('engine/application/engine.js')), ...(await load('engine/phase06/index.js')), ...(await load('engine/persistence/memory.js')) }
 }
 
-test('A2-05 F003-1 / ADR-001 A2: under a future planner the existing book still exports to Archive 2; restore under it is refused atomically', async () => {
+// V1-02 changed the last part: it asserted INVALID_DIVIDEND, i.e. that a valid book could not be recovered after a rule
+// change (the defect). The guarantee it protected, no write under rules that refuse the book, is asserted in v1-closure.test.js.
+test('A2-05 F003-1 / ADR-001 A2: under a future planner the existing book still exports to Archive 2 and is recovered under its own rules', async () => {
   const future = await futureEngine()
   const raw = read('demo-phase06.archive.json')
   // The book as stored by this build, opened by the future build (same storage).
@@ -138,11 +140,12 @@ test('A2-05 F003-1 / ADR-001 A2: under a future planner the existing book still 
   const later = future.createEngine(t.port, { accountsEnabled: true, clock: () => TODAY, phase03: future.PHASE06 })
   assert.equal(await code(() => later.exportBackup()), 'INVALID_DIVIDEND', 'the certified replay depends on the planner')
   assert.equal(await later.exportArchive(), raw, 'the archive does not: same bytes')
-  // The future build refuses to restore what its rules no longer accept: explicit, before anything is written.
+  // An empty device with the future build: recovered, identical, and declared as valid under its historical rules only.
   const other = future.memoryStore({ extraStores: future.PHASE06.stores })
   const engine = future.createEngine(other, { accountsEnabled: true, clock: () => TODAY, phase03: future.PHASE06 })
-  assert.equal(await code(() => engine.previewRestore(raw)), 'INVALID_DIVIDEND')
-  assert.equal((await engine.catalog()).books.length, 0)
+  const preview = await restore({ engine }, raw)
+  assert.deepEqual([preview.rules, preview.refusal], ['historical', 'INVALID_DIVIDEND'])
+  assert.deepEqual(await rowsOf({ port: other, engine }), await rowsOf(t))
 })
 
 test('A2-06 integrity: truncation, checksum, non-canonical form, unknown field, unknown projection, newer format or capability', async () => {
