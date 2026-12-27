@@ -23,7 +23,7 @@ export async function harness() {
   const dir = mkdtempSync(join(tmpdir(), 'p07-'))
   execFileSync(process.execPath, [join(root, 'app/build.mjs'), dir, '--qa', '--phase06'], { stdio: 'ignore' })
   const server = createServer((req, res) => {
-    const path = new URL(req.url, 'http://x').pathname
+    const path = new URL(req.url, 'http://127.0.0.1').pathname
     if (path === '/blank.html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><title>blank</title>') }
     try { const file = path === '/' ? 'index.html' : path; const body = readFileSync(join(dir, file)); res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' }); res.end(body) }
     catch { res.writeHead(404); res.end() }
