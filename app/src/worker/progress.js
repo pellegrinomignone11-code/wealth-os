@@ -29,6 +29,9 @@ export function begin(label) {
   timer ??= setInterval(draw, 200)
   return {
     update: progress => { const r = running.get(key); if (r) r.progress = progress },
-    end: () => { running.delete(key); if (!running.size) { clearInterval(timer); timer = null } draw() }
+    end: () => { const r = running.get(key); running.delete(key)
+      // For the QA Center of the test package only (qa/m7.js): how long, never what.
+      if (r && typeof document !== 'undefined') dispatchEvent(new CustomEvent('wealth:worked', { detail: { label: r.label, since: r.since, ms: performance.now() - r.since } }))
+      if (!running.size) { clearInterval(timer); timer = null } draw() }
   }
 }

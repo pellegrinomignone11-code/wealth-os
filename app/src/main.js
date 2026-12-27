@@ -17,6 +17,8 @@ import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, w
 import { switcher } from './p05/view.js'
 import { drawFailure, drawSecurity, failureSheet, installSecurity, securityActions } from './security/controller.js'
 import { installAccessibility } from './ui/a11y.js'
+import { hideAmounts } from './ui/privacy.js'
+import { begin } from './worker/progress.js'
 import { SAFETY_MESSAGES } from './security/messages.js'
 import { drawBanner, installUpdate } from './security/update.js'
 // Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
@@ -77,6 +79,8 @@ const retryView = error => `<main class="home"><div class="texture" aria-hidden=
   ${glyph('alert', ICON_LARGE, 'accent')}<p>Non riesco a leggere i dati</p>
   <p class="caption">${escape(MESSAGES[error?.code] ?? 'La lettura dall’archivio del dispositivo si è interrotta. Nessun dato è stato modificato.')}</p>
   <button class="primary" data-action="retry">Riprova</button></section></main>`
+// EB-40: a screen covered by the private mode is covered for the voice too.
+const shown = view => ui.privacy ? hideAmounts(view) : view
 async function draw() {
   const id = ++renders
   const s = ui.sheet
@@ -93,7 +97,7 @@ async function draw() {
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   if (__PHASE06__ && ui.tab === 'forecast') {
     const view = await forecastView()
-    if (id === renders) app.innerHTML = view + nav('wealth')
+    if (id === renders) app.innerHTML = shown(view) + nav('wealth')
     return
   }
   await data.fresh()
@@ -130,7 +134,7 @@ async function draw() {
   if (__PHASE05__ && ui.tab === 'wealth' && wealthMode() === 'patrimonio') {
     const view = await drawWealth()
     if (id !== renders) return
-    app.innerHTML = view + nav('wealth')
+    app.innerHTML = shown(view) + nav('wealth')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
@@ -153,7 +157,7 @@ async function draw() {
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (__PHASE04__ ? await homePlanning() : '') + (await homeRadar()) + (await homeAnalysis()) : null })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
-  app.innerHTML = view + nav(ui.tab)
+  app.innerHTML = (ui.tab === 'home' ? shown(view) : view) + nav(ui.tab)
   dispatchEvent(new Event('wealth:idle'))
 }
 
@@ -223,10 +227,14 @@ const actions = {
   'keep-hold': async s => { await data.keepHold(s.hold.id); ui.sheet = null }
 }
 
+// V3-M5-01: whatever a tap starts says so when it takes longer than 400 ms (worker/progress.js), until its screen is shown:
+// a confirmation on a large book above all. The forms already refuse a second confirmation while one is running.
+const WRITES = /^(?!security|recovery|history-filters).*(confirm|save|apply|undo|release|classify|settle|skip)$/
 app.addEventListener('click', async event => {
   const el = event.target.closest('[data-action],[data-tab],[data-key]')
   if (!el || el.disabled) return
   const s = ui.sheet
+  const work = begin(WRITES.test(el.dataset.action ?? '') ? 'Registro l’operazione' : 'Preparo la schermata')
   try {
     if (el.dataset.tab) { ui.tab = el.dataset.tab; ui.sheet = null; await render(); return }
     if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; await render(); return }
@@ -243,7 +251,7 @@ app.addEventListener('click', async event => {
     if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) { invalidateP04(); p04Reset() } if (__PHASE05__) { invalidateP05(); p05Reset() } }
     await render() // first the screen without the refused sheet, then the message about it (FLAKY-P07-01)
     toast(error.code ?? error.message)
-  }
+  } finally { work.end() }
 })
 app.addEventListener('input', event => {
   const s = ui.sheet

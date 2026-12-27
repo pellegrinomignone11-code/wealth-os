@@ -39,13 +39,15 @@ export function installAccessibility(app) {
     // An input keeps the caret where typing continues.
     if (el.matches('input[type=text], input:not([type])')) try { el.setSelectionRange(el.value.length, el.value.length) } catch { /* not a text field */ }
   }
+  // Only what a person who listens may hear: the figures covered by the private mode are not said either (EB-40).
+  const heard = el => { const copy = el.cloneNode(true); for (const hidden of copy.querySelectorAll('[aria-hidden=true]')) hidden.remove(); return copy.textContent }
   const say = text => { if (text !== said) { said = text; region.textContent = text } }
 
   function settle() {
     measure()
     // Behind an open choice (Quick Entry, filters) nothing can be reached.
     for (const inner of app.querySelectorAll('[role=dialog] [role=dialog], main ~ [role=dialog]')) for (const el of inner.parentElement.children) if (el !== inner && !el.classList.contains('scrim')) el.inert = true
-    say([app.querySelector('.quick > .entry[data-live]')?.textContent.replace('€', 'euro'), ...[...app.querySelectorAll('.ed-notice, .ed-error, .quick .warning')].map(el => el.textContent)]
+    say([app.querySelector('.quick > .entry[data-live]')?.textContent.replace('€', 'euro'), ...[...app.querySelectorAll('.ed-notice, .ed-error, .quick .warning')].map(heard)]
       .map(text => text?.replace(/\s+/g, ' ').trim()).filter(Boolean).join('. '))
     if (!held || (document.activeElement && document.activeElement !== document.body && document.activeElement !== app)) return
     const now = screen(), same = held.control && app.querySelector(held.control)

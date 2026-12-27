@@ -194,4 +194,5 @@ export const css = `
 .p06 .p06-table th,.p06 .p06-table td { padding:.65rem .25rem; border-bottom:1px solid var(--hairline); text-align:end; }
 .p06 .p06-table th:first-child { text-align:start; }
 .p06.private input[data-field^="p06-"] { -webkit-text-security:disc; }
+.p06.private input::placeholder { -webkit-text-security:none; }
 `

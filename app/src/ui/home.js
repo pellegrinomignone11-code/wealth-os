@@ -40,7 +40,7 @@ export function homeView(d, { privacy, open, holdLabel, radar = null }) {
           <p class="display">${money(d.netWorth.value)}</p>
           <p class="trend ${change > 0n ? 'up' : ''}">${d.change.percent === null ? '' : `${percent(d.change.percent)} · `}${money(d.change.minor, { sign: true })} <span>in 30 giorni</span></p>
         </div>
-        <div class="worth-chart" role="img" aria-label="${escape(chartText('Andamento del patrimonio negli ultimi 30 giorni', d.series))}">${sparkline(d.series)}</div>
+        <div class="worth-chart" role="img" aria-label="${privacy ? 'Andamento del patrimonio negli ultimi 30 giorni (importi nascosti)' : escape(chartText('Andamento del patrimonio negli ultimi 30 giorni', d.series))}">${sparkline(d.series)}</div>
       </div>
       ${figurePair([{ icon: 'coins', label: 'Liquidità', value: money(d.cash) }, { icon: 'accounts', label: 'Debiti', value: money(d.debts) }])}
     </section>

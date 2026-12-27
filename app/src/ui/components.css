@@ -101,6 +101,7 @@
 .stats + .disclosure { margin-top: var(--s2); }
 .footnote { margin-top: var(--section); text-align: center; color: var(--faint); font-size: var(--t-caption); }
 .home.private .money { filter: blur(9px); transition: filter var(--base) var(--ease); }
+.private .covered { filter: blur(9px); }
 .home > .hero .body-muted { margin-top: var(--s4); text-align: left; }
 
 /* ---------- Approved bottom navigation: symmetric ---------- */
