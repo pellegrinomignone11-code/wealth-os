@@ -64,3 +64,10 @@ test('P07-V4 · ogni campo manomesso è rifiutato; un file cifrato non è mai ac
   assert.notEqual(await code(() => t.engine.previewRestore(sealed)), 'OK')
   assert.equal((await t.engine.catalog()).books.length, 0)
 })
+
+test('P07-V5 · copia di un libro grande (20 MB): si cifra e si riapre identica; il base64 non canonico resta rifiutato', async () => {
+  const raw = '0123456789abcdefghij'.repeat(2 ** 20)
+  assert.equal(await openVault(await sealBackup(raw, PASS), PASS), raw)
+  const file = JSON.parse(await sealBackup('{}', PASS))
+  for (const data of ['A', 'AAA', 'A===', '=AAA', 'AA=A', 'AAAA=', 'AAAA====', 'AAA\n', 'AA A', 'AA-_', '====']) assert.equal(await code(() => openVault(JSON.stringify({ ...file, data }), PASS)), 'INVALID_VAULT', data)
+})

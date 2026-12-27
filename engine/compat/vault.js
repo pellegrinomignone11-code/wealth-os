@@ -14,7 +14,9 @@ const MAX_ITERATIONS = 5_000_000 // a hostile file cannot ask for hours of deriv
 export const MIN_PASSPHRASE = 12
 export const MAX_VAULT_BYTES = Math.ceil(MAX_BACKUP_BYTES / 3) * 4 + 4096
 const FIELDS = ['cipher', 'data', 'format', 'formatVersion', 'iterations', 'iv', 'kdf', 'salt']
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+// Canonical base64. One search for a character that does not belong: a pattern that repeats groups runs out of stack on
+// the copy of a large book (Phase 07 M5, 50,000 movements).
+const isBase64 = text => text.length % 4 === 0 && !/[^A-Za-z0-9+/]/.test(text.endsWith('==') ? text.slice(0, -2) : text.endsWith('=') ? text.slice(0, -1) : text)
 
 function toBase64(bytes) {
   const parts = []
@@ -22,7 +24,7 @@ function toBase64(bytes) {
   return parts.join('')
 }
 function fromBase64(text) {
-  requireThat(typeof text === 'string' && text.length % 4 === 0 && BASE64.test(text), 'INVALID_VAULT')
+  requireThat(typeof text === 'string' && isBase64(text), 'INVALID_VAULT')
   const binary = atob(text)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
