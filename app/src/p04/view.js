@@ -1,7 +1,7 @@
 // Phase 04 · Pianificazione — the eleven screens (Signature Editorial, P04-PLANNING.md § 5). Presentation only:
 // every figure arrives computed by engine/phase04/planning.js. One dominant figure per screen; details in second reading.
 import * as E from '../p03/editorial.js'
-import { listRow } from '../ui/components.js'
+import { chartText, listRow } from '../ui/components.js'
 
 const { money, plain, escape } = E
 const m = v => v === null || v === undefined ? '<span class="money nd">N/D</span>' : money(v)
@@ -36,7 +36,7 @@ function pathChart(s) {
   const x = i => left + i / (pts.length - 1) * (W - left - 4), y = v => top + (1 - (v - lo) / ((hi - lo) || 1)) * (Hh - top - bot)
   const line = vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')
   const ticks = []; for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(v)
-  return `<figure class="pl-chart" aria-label="Disponibilità libera giorno per giorno spendendo ${escape(plain(s.daily))} al giorno">
+  return `<div class="pl-chart" role="img" aria-label="${escape(chartText(`Disponibilità libera giorno per giorno spendendo ${plain(s.daily)} al giorno`, pts.map((p, i) => ({ label: i ? shortDate(p.date) : 'oggi', minor: p.minor }))))}">
     <div class="pl-chart-y" aria-hidden="true">${ticks.slice().reverse().map(v => `<span style="top:${(y(v) / Hh * 100).toFixed(2)}%">${fmtAxis(v)}</span>`).join('')}</div>
     <svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="pl-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C4A875" stop-opacity=".30"/><stop offset="1" stop-color="#C4A875" stop-opacity="0"/></linearGradient></defs>
@@ -44,7 +44,7 @@ function pathChart(s) {
       <path d="${line}L${x(pts.length - 1).toFixed(1)} ${y(lo).toFixed(1)}L${x(0)} ${y(lo).toFixed(1)}Z" fill="url(#pl-fill)"/>
       <path d="${line}" fill="none" stroke="#C4A875" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>
     <span class="pl-chart-end" style="top:${(y(vals.at(-1)) / Hh * 100).toFixed(2)}%" aria-hidden="true"></span>
-    <figcaption class="ed-axis"><span>Oggi</span><span>${escape(shortDate(pts.at(-1).date))}</span></figcaption></figure>`
+    <p class="ed-axis"><span>Oggi</span><span>${escape(shortDate(pts.at(-1).date))}</span></p></div>`
 }
 // Composition of the eligible liquidity: free · cards · commitments · reserves (proportional, ivory → gold → grey).
 function stackBar(parts) {
@@ -58,10 +58,10 @@ function ring(coveredTenths, targetMonths) {
   const r = 92, c = 2 * Math.PI * r
   const ticks = Array.from({ length: 8 }, (_, k) => { const a = k * Math.PI / 4, i = 104, o = k % 2 ? 110 : 114
     return `<line x1="${(120 + i * Math.sin(a)).toFixed(1)}" y1="${(120 - i * Math.cos(a)).toFixed(1)}" x2="${(120 + o * Math.sin(a)).toFixed(1)}" y2="${(120 - o * Math.cos(a)).toFixed(1)}"/>` }).join('')
-  return `<figure class="pl-ring" role="img" aria-label="${coveredTenths === null ? 'Copertura N/D' : `${months(coveredTenths)} mesi coperti su ${targetMonths}`}">
+  return `<div class="pl-ring" role="img" aria-label="${coveredTenths === null ? 'Copertura N/D' : `${months(coveredTenths)} mesi coperti su ${targetMonths}`}">
     <svg viewBox="0 0 240 240" aria-hidden="true"><g class="t">${ticks}</g><circle cx="120" cy="120" r="${r}" class="track"/>
       <circle cx="120" cy="120" r="${r}" class="arc" stroke-dasharray="${(share * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 120 120)"/></svg>
-    <figcaption><span class="ed-figure">${coveredTenths === null ? '<span class="money nd">N/D</span>' : `${coveredTenths % 10 ? months(coveredTenths) : coveredTenths / 10} ${coveredTenths === 10 ? 'mese' : 'mesi'}`}</span><span class="label">su ${targetMonths} mesi</span></figcaption></figure>`
+    <p><span class="ed-figure">${coveredTenths === null ? '<span class="money nd">N/D</span>' : `${coveredTenths % 10 ? months(coveredTenths) : coveredTenths / 10} ${coveredTenths === 10 ? 'mese' : 'mesi'}`}</span><span class="label">su ${targetMonths} mesi</span></p></div>`
 }
 // Goal cover: an original, discreet golden horizon drawn in SVG (no photograph, no third-party image), varied per goal.
 function cover(id) {
@@ -69,7 +69,7 @@ function cover(id) {
   const rnd = () => (h = (h * 1103515245 + 12345) >>> 0) / 4294967296
   const sx = 200 + Math.floor(rnd() * 100), ridge = (base, amp, n) => { let d = `M0 ${base}`; for (let i = 1; i <= n; i++) d += `L${(i * 480 / n).toFixed(0)} ${(base - rnd() * amp).toFixed(0)}`; return d + `L480 200L0 200Z` }
   const peak = 120 + Math.floor(rnd() * 240)
-  return `<figure class="pl-cover" aria-hidden="true"><svg viewBox="0 0 480 200" preserveAspectRatio="xMidYMid slice">
+  return `<div class="pl-cover" aria-hidden="true"><svg viewBox="0 0 480 200" preserveAspectRatio="xMidYMid slice">
     <defs><radialGradient id="pl-sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#E6CFA0"/><stop offset="1" stop-color="#C4A875"/></radialGradient>
       <linearGradient id="pl-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14120E"/><stop offset="1" stop-color="#080A0D"/></linearGradient>
       <linearGradient id="pl-water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C4A875" stop-opacity=".22"/><stop offset="1" stop-color="#C4A875" stop-opacity="0"/></linearGradient></defs>
@@ -79,7 +79,7 @@ function cover(id) {
     <path d="${ridge(150, 30, 9)}" fill="#0F0E0B"/><path d="${ridge(160, 14, 14)}" fill="#0B0B0A"/>
     <rect y="160" width="480" height="40" fill="#0A0A0A"/><rect y="160" width="480" height="40" fill="url(#pl-water)"/><line x1="0" x2="480" y1="160.5" y2="160.5" stroke="#C4A875" stroke-opacity=".35"/>
     ${Array.from({ length: 7 }, (_, k) => `<line x1="${sx - 34 + k * 4}" x2="${sx + 34 - k * 4}" y1="${166 + k * 4}" y2="${166 + k * 4}" stroke="#C4A875" stroke-opacity="${(0.5 - k * 0.06).toFixed(2)}" stroke-width="1.2"/>`).join('')}
-  </svg></figure>`
+  </svg></div>`
 }
 const monthNav = (st, month) => {
   const i = st.monthChoices.indexOf(month), prev = st.monthChoices[i - 1], next = st.monthChoices[i + 1]
@@ -164,10 +164,10 @@ export function budgetView(st) {
   const pace = b.pace ? `${E.status(PACE[b.pace.state])} al giorno ${b.elapsed} di ${b.days}${gap}` : month === cur && b.paceReason ? `Ritmo N/D: ${PACE_ND[b.paceReason]}` : ''
   const pj = b.projection
   const projection = month !== cur ? '' : pj?.available
-    ? E.note(`Stima di fine mese: ${plain(pj.minor)}${pj.versus === null ? '' : pj.versus > 0n ? `, ${plain(pj.versus)} oltre il budget` : `, ${plain(-pj.versus)} entro il budget`}. Speso ${plain(pj.spent)}${pj.coming > 0n ? ` + scadenze ancora da pagare ${plain(pj.coming)}` : ''} + spese variabili allo stesso ritmo dei ${pj.elapsed} giorni trascorsi (${plain(pj.extension)}). È una stima, non un dato del libro${b.incomplete > 0n ? `; incompleta: ${plain(b.incomplete)} di differenze ancora da classificare non sono incluse` : ''}.`, 'calendar')
+    ? E.note(`Stima di fine mese: ${plain(pj.minor)}${pj.versus === null ? '' : pj.versus > 0n ? `, ${plain(pj.versus)} oltre il budget` : `, ${plain(-pj.versus)} entro il budget`}. Speso ${plain(pj.spent)}${pj.coming > 0n ? ` + scadenze ancora da pagare ${plain(pj.coming)}` : ''} + spese variabili allo stesso ritmo dei ${pj.elapsed} giorni trascorsi (${plain(pj.extension)}). È una stima, non un dato del libro${b.incomplete > 0n ? `; incompleta: ${plain(b.incomplete)} di differenze ancora da classificare non sono incluse` : ''}.${st.pb.installmentsDue ? ' Le rate dei finanziamenti ancora da pagare questo mese non sono incluse.' : ''}`, 'calendar')
     : pj?.reason === 'days' ? `<p class="caption">Stima di fine mese dal ${pj.required}° giorno del mese.</p>` : ''
   const rowsHtml = b.rows.filter(r => r.topLevel).flatMap(r => [r, ...b.rows.filter(c => !c.topLevel && st.parentOf(c.target) === r.target)]).map(r => `
-    <button class="ed-row pl-cat ${r.topLevel ? '' : 'sub'}" data-action="p04-line" data-id="${escape(r.target)}" aria-label="${escape(st.label(r.target))}: ${escape(plain(r.spent))} spesi su ${escape(plain(r.limit))}">${E.icon(st.iconOf(r.target), 24)}
+    <button class="ed-row pl-cat ${r.topLevel ? '' : 'sub'}" data-action="p04-line" data-id="${escape(r.target)}" aria-label="${escape(`${st.label(r.target)} ${r.state !== 'ok' ? BUDGET_STATE[r.state] + ' ' : ''}${plain(r.spent)} ${pct(r.shareBp).replace(' ', '')}, spesi su ${plain(r.limit)}`)}">${E.icon(st.iconOf(r.target), 24)}
       <span class="pl-cat-main"><span class="pl-cat-name">${escape(st.label(r.target))}${r.state !== 'ok' ? ' ' + E.status(BUDGET_STATE[r.state]) : ''}</span>${bar(r.shareBp, r.state === 'ok' ? '' : 'warn')}</span>
       <span class="pl-cat-fig">${money(r.spent)}<span class="caption">${pct(r.shareBp).replace(' ', '')}</span></span></button>`).join('')
   return E.page({ cls: 'planning', title: 'Budget', back: 'p04-back', notice: st.notice ?? '', aside: month >= cur && !st.closed ? E.headAction('p04-budget-edit', 'Modifica') : '', body: `${nav}
@@ -406,7 +406,7 @@ export const P04_CSS = `
 .pl-ring .t line { stroke: var(--muted); stroke-width: 1.2; }
 .pl-ring .track { fill: none; stroke: #FFFFFF26; stroke-width: 1.2; }
 .pl-ring .arc { fill: none; stroke: var(--gold); stroke-width: 4; stroke-linecap: round; }
-.pl-ring figcaption { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; }
+.pl-ring > p { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; }
 .pl-ring .ed-figure { font-size: clamp(36px, 11vw, 48px); font-weight: 200; color: var(--money); }
 .pl-cover { margin: var(--s2) calc(-1 * var(--gutter)) 0; height: 172px; overflow: hidden; }
 .pl-cover svg { width: 100%; height: 100%; display: block; }

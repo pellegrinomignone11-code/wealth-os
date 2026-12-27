@@ -1,5 +1,7 @@
 # Phase 01 · iPhone hardware QA checklist
 
+> **Phase 07 (M7):** il protocollo corrente è `phase07/M7-GUIDA-COLLAUDO.md` con `phase07/M7-CHECKLIST.md`. Quanto segue è la lista storica della Phase 01.
+
 Record model, iOS version, Safari build, origin, foreground/standalone mode, archive size, fixture identifier, evidence and exact result. Use a dedicated test origin and synthetic files only. No target minimum iOS version is approved yet.
 
 - [ ] Safari HTTPS at project-style path `/wealth-os/`, install app to Home Screen; check scope, manifest and startup.

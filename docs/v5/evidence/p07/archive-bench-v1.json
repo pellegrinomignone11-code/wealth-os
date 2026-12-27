@@ -1,0 +1,40 @@
+{
+  "node": "v24.24.0",
+  "adapter": "memory",
+  "note": "Node, no storage adapter; export = archive encoding of the stored rows (kernel only); not an IndexedDB or iPhone measurement",
+  "rows": [
+    {
+      "events": 1000,
+      "envelopeMB": 0.3,
+      "archiveMB": 0.7,
+      "exportArchiveMs": 48,
+      "exportEnvelopeMs": 13,
+      "decodeArchiveMs": 109,
+      "decodeArchivePeakMB": 24,
+      "decodeEnvelopeMs": 53,
+      "decodeEnvelopePeakMB": 14
+    },
+    {
+      "events": 10000,
+      "envelopeMB": 3.1,
+      "archiveMB": 7.1,
+      "exportArchiveMs": 363,
+      "exportEnvelopeMs": 127,
+      "decodeArchiveMs": 895,
+      "decodeArchivePeakMB": 109,
+      "decodeEnvelopeMs": 383,
+      "decodeEnvelopePeakMB": 98
+    },
+    {
+      "events": 50000,
+      "envelopeMB": 15.6,
+      "archiveMB": 35.8,
+      "exportArchiveMs": 1927,
+      "exportEnvelopeMs": 649,
+      "decodeArchiveMs": 4376,
+      "decodeArchivePeakMB": 334,
+      "decodeEnvelopeMs": 1825,
+      "decodeEnvelopePeakMB": 251
+    }
+  ]
+}

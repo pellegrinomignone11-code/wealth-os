@@ -23,6 +23,9 @@
   --gutter: var(--s5);           /* same side margin on every screen and in the navigation */
   --section: 40px;               /* space between conceptually different sections (5 × 8) */
 
+  /* One pixel at the default text size; grows with the size chosen on the device, up to twice (scale.js) */
+  --u: min(1rem / 16, 2px);
+
   /* Type: one role per step, Manrope only, thin numbers */
   --t-display: clamp(32px, 9vw, 40px);   /* net worth: 200 */
   --t-entry: clamp(48px, 8vh, 64px);     /* amount being entered: 200 */
@@ -42,11 +45,14 @@
   --radius: 16px; --radius-small: 12px; --target: 44px;
   --nav-height: 64px; --ease: cubic-bezier(.2, .7, .2, 1); --fast: 140ms; --base: 220ms;
 }
+/* iOS: the size of Dynamic Type (17 px by default) */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) { html { font: -apple-system-body; } :root { --u: min(1rem / 17, 2px); } }
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--obsidian); color: var(--ivory); overflow-x: clip; }
 body { font: 400 var(--t-body)/1.45 Manrope, system-ui, sans-serif; font-variant-numeric: tabular-nums lining-nums; }
 p, h1, h2 { margin: 0; }
 button, input { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 button { cursor: pointer; }
+[tabindex="-1"]:focus { outline: none; }
 :focus-visible { outline: 1.5px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

@@ -6,9 +6,13 @@
 // - Home, Patrimonio, Nuovo and Altro belong to the app; the Phase 02 QA tools (performance, certification,
 //   diagnostics, sample data, Phase 01 fixture) are replaced by the QA Center and are not here;
 // - backup and restore cover the whole book; the QA-only parts of that screen exist only in the QA build.
+import { scaled } from '../ui/scale.js'
+import { SAFETY_MESSAGES } from '../security/messages.js'
 import { reconciliationToken } from '../../../engine/accounts/commands.js'
 import { button, cents, euro as phase02Euro, field, group, make, today } from '../../../engine/accounts/qa/forms.js'
 import { icon, informationLabel } from '../../../engine/accounts/qa/signature.js'
+import { MIN_PASSPHRASE, openVault, sealBackup } from '../../../engine/compat/vault.js'
+import { begin } from '../worker/progress.js'
 import phase02Css from '../../../engine/accounts/qa/qa.css'
 
 // ---------- Signature formatting (Design System § 9, § 12): the same figures and dates as Home and Quick Entry ----------
@@ -44,7 +48,9 @@ let engine
 let root
 let screen
 let status
-let hooks = { navigate: () => {}, changed: () => {}, qa: false, categories: () => [], feeCategory: () => null }
+// The screen on its own (Phase 02 shell): no reminder, no encrypted copy, no safety archive.
+const COPIES = { diagnostic: async () => null, downloaded: () => {}, missing: async () => ({ count: 0, rows: [] }), openCopy: async file => { if (file.size > 192 * 1024 * 1024) throw new Error('Seleziona una copia valida.'); return file.text() }, preloaded: () => null, archive: async () => {} }
+let hooks = { ...COPIES, navigate: () => {}, changed: () => {}, activated: async () => false, qa: false, categories: () => [], feeCategory: () => null }
 // The book's categories (UF2): Phase 02 offered the two generic test categories; the app's book has the Signature ones.
 const categoryField = (form, kind, label = 'Categoria') => {
   const options = hooks.categories(kind)
@@ -59,12 +65,13 @@ let detailId
 let busy = false
 let blocked = false
 let lastExportDigest
+let preview = null // the copy being previewed: a safety archive opened from «Sicurezza dei dati»
 let downloadURL
 const errors = {
   // FC Final Corrective: readable messages instead of codes (D83 protection, D87 book changed under a preview).
   ...(__PHASE03__ ? { BOOK_PROTECTED: 'Questo libro è protetto: si consulta ma non accetta nuove registrazioni. Nulla è stato modificato. Da Altro puoi creare un nuovo libro; quello protetto resta conservato.',
     BOOK_CHANGED: 'Il libro attivo è cambiato dopo l’anteprima: nulla è stato registrato. Controlla i dati aggiornati e conferma di nuovo.' } : {}),
-  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.' } : {}),
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato né ripristinato; se ne può scaricare solo una copia diagnostica. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.' } : {}),
   QUOTA: 'Spazio di salvataggio insufficiente. I dati precedenti sono conservati. Esporta una copia prima di riprovare.',
   CLOSED_CONNECTION: 'I dati sono aperti in un’altra versione. Riapri la pagina.',
   CONNECTION_CLOSED: 'I dati sono aperti in un’altra versione. Riapri la pagina.',
@@ -76,6 +83,19 @@ const errors = {
   CARD_HAS_COMMITMENTS: 'La carta ha ancora un importo da pagare o pagamenti in sospeso.',
   EXCESS_SETTLEMENT: 'L’importo supera quanto resta da pagare. Controlla il pagamento già eseguito.',
   HOLD_CONFIRMATION_REQUIRED: 'L’importo supera quello in sospeso o il pagamento in sospeso è scaduto.',
+  ARCHIVE_PARITY_MISMATCH: 'Questa copia non è coerente con il proprio registro: non può essere ripristinata. Nulla è stato modificato.',
+  ARCHIVE_PROJECTION_MISMATCH: 'La copia non può essere preparata: i saldi salvati non corrispondono ai movimenti. Nulla è stato modificato; il libro resta conservato.',
+  CHECKSUM_MISMATCH: 'Il file è danneggiato o modificato: non può essere ripristinato. Nulla è stato modificato.',
+  INVALID_JSON: 'Il file è incompleto o danneggiato: non può essere ripristinato. Nulla è stato modificato.',
+  BACKUP_FROM_NEWER_RELEASE: 'Questa copia viene da una versione più recente di Wealth OS. Aggiorna l’app per ripristinarla. Nulla è stato modificato.',
+  PASSPHRASE_TOO_SHORT: 'Scegli una passphrase più lunga: almeno ' + MIN_PASSPHRASE + ' caratteri. Quattro o più parole a caso funzionano bene.',
+  PASSPHRASE_REQUIRED: 'Questa copia è cifrata: inserisci la passphrase.',
+  VAULT_OPEN_FAILED: 'La passphrase non è corretta oppure il file è stato modificato. Nulla è stato modificato nel libro.',
+  INVALID_VAULT: 'Questa copia cifrata è danneggiata o non è valida. Nulla è stato modificato.',
+  ENCRYPTION_NOT_ENABLED: 'Le copie cifrate non sono ancora attive in questa versione.',
+  BACKUP_SIZE: 'Il file è troppo grande per essere una copia di Wealth OS.',
+  ...SAFETY_MESSAGES,
+  BOOK_UNVERIFIED: 'Libro non ancora verificato da questa versione: nessuna modifica è stata salvata. Riapri la pagina.',
   SENSITIVE_TEXT: 'Rimuovi le informazioni riservate e riprova.',
   INVALID_PARTIAL_IDENTIFIER: 'Inserisci solo le ultime quattro cifre.',
   REFUND_EXCEEDS_ORIGINAL: 'L’importo supera quanto resta da rimborsare.',
@@ -99,7 +119,7 @@ function feedback(text, error = false) {
 }
 
 function fail(error) {
-  feedback(errors[error.code] ?? (error.code ? 'Controlla i dati inseriti e riprova.' : error.message), true)
+  feedback(errors[error.code] ?? (error.code?.startsWith('KERNEL_') ? 'Il contenuto del libro non è coerente: l’operazione è stata rifiutata. Nulla è stato modificato.' : error.code ? 'Controlla i dati inseriti e riprova.' : error.message), true)
 }
 
 async function refresh() {
@@ -125,9 +145,11 @@ async function guarded(action) {
   busy = true
   screen.setAttribute('aria-busy', 'true')
   for (const control of navigation) control.disabled = true
+  const work = begin('Operazione in corso') // V3-M5-01: said only when it takes longer than 400 ms
   try { await action() }
   catch (error) { fail(error) }
   finally {
+    work.end()
     busy = false
     screen.setAttribute('aria-busy', 'false')
     for (const control of navigation) control.disabled = blocked
@@ -244,7 +266,6 @@ function accountList() {
     const tint = accountColor(visible.indexOf(account))
     const row = go('', 'account', account.id)
     row.className = 'account-row'
-    row.setAttribute('aria-label', label(account) + ' ' + euro(account.booked))
     const tile = make('span', undefined, 'account-type')
     const kind = account.profile?.type
     tile.style.setProperty('--account-color', tint)
@@ -358,8 +379,6 @@ function cardSurface(card, owner, funding, clickable = true) {
   const line = make('span', undefined, 'card-line')
   line.append(make('span', { debit: 'DEBIT', credit: 'CREDIT', prepaid: 'PREPAGATA' }[owner.type], 'card-kind'), icon('contactless'))
   const caption = owner.type === 'credit' && clickable ? 'Da pagare: ' + displayEuro(owner.due) : label(funding)
-  if (clickable) tile.setAttribute('aria-label', card.label + (card.lastFour ? ' · ' + digits : '') +
-    (owner.type === 'credit' ? ' Da pagare ' + euro(owner.due) : ' ' + label(funding)))
   const captionLine = make('span', owner.type === 'credit' && clickable ? 'Da pagare: ' : caption, 'card-caption')
   if (owner.type === 'credit' && clickable) captionLine.append(make('span', displayEuro(owner.due), 'money-value'))
   tile.append(line, make('span', digits, 'card-digits'), captionLine)
@@ -710,9 +729,48 @@ function refundForm(row, accountId) {
   })
 }
 
+// D148: the later operations a copy does not hold.
+function laterOperations({ same, count, rows }) {
+  const box = make('div')
+  box.dataset.later = String(count)
+  box.append(note((same ? 'Questa copia non contiene ' + (count === 1 ? 'un’operazione registrata' : count + ' operazioni registrate') + ' nel libro attuale' : 'Questa copia viene da un altro libro: non contiene ' + (count === 1 ? 'l’operazione' : 'le ' + count + ' operazioni') + ' del libro attuale') +
+    '. Il libro attuale resta conservato su questo dispositivo, non attivo.'))
+  const list = make('ul')
+  for (const row of rows) list.append(make('li', day(row.date) + ' · ' + row.label + (row.minor ? ' · ' + euro(row.minor) : '')))
+  if (count > rows.length) list.append(make('li', 'e altre ' + (count - rows.length)))
+  box.append(list)
+  return box
+}
+
 async function hash(raw) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
   return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')
+}
+// D145: optional, recommended, explicit. The file is opened again with the passphrase and read as a restore would read it
+// BEFORE it is offered. The passphrase lives in the two fields only and is cleared as soon as it has been used.
+function encryptForm(copy, outcome) {
+  const form = formFor()
+  form.dataset.vault = ''
+  form.append(note('Senza la passphrase questa copia non si apre più: nessuno può recuperarla, nemmeno Wealth OS. Conservala in un posto diverso dal file.'))
+  const first = field(form, 'passphrase', 'Passphrase (almeno ' + MIN_PASSPHRASE + ' caratteri)', { type: 'password', required: true, autocomplete: 'new-password' })
+  const second = field(form, 'passphrase2', 'Ripeti la passphrase', { type: 'password', required: true, autocomplete: 'new-password' })
+  configureForm(form, 'Crea copia cifrata', async () => {
+    if (first.value !== second.value) throw new Error('Le due passphrase non coincidono.')
+    const sealed = await sealBackup(copy.raw, first.value)
+    const opened = await openVault(sealed, first.value)
+    if (opened !== copy.raw) throw new Error('La prova di apertura non è riuscita: la copia cifrata non è stata creata.')
+    await engine.previewRestore(opened)
+    first.value = second.value = ''
+    if (downloadURL) URL.revokeObjectURL(downloadURL)
+    downloadURL = URL.createObjectURL(new Blob([sealed], { type: 'application/json' }))
+    const link = make('a', 'Scarica copia cifrata')
+    link.href = downloadURL
+    link.download = 'Wealth-OS-Copia-cifrata-' + today() + '.json'
+    link.addEventListener('click', () => hooks.downloaded({ bookId: copy.context.bookId, events: copy.events, encrypted: true }))
+    outcome.replaceChildren(note('Copia cifrata verificata: ' + copy.events + ' movimenti, aperta con la passphrase e riletta come in un ripristino.'), link)
+  })
+  outcome.append(form)
+  first.focus()
 }
 function recovery() {
   const qa = hooks.qa
@@ -720,25 +778,56 @@ function recovery() {
   const area = panel(qa ? 'Copia di prova' : 'Copia del libro', note(qa ? 'Usa solo dati inventati. Puoi ricaricare il file creato durante questa sessione.'
     : 'La copia contiene l’intero libro: conti, carte, movimenti, verifiche e storico.'))
   area.append(button('Prepara copia', () => void guarded(async () => {
-    const raw = await engine.exportBackup()
-    lastExportDigest = await hash(raw)
+    // Phase 07 M1 (D142): a Ledger Archive 2; any earlier copy still restores. V1-01: the engine has read these very bytes
+    // back as a restore would. Only a copy that passed is offered as a backup; the other kind is announced BEFORE any
+    // download and never counts as one (contract for the M3 reminders: only kind 'backup' may set «ultima copia»).
+    area.querySelector('[data-copy]')?.remove()
     if (downloadURL) URL.revokeObjectURL(downloadURL)
-    downloadURL = URL.createObjectURL(new Blob([raw], { type: 'application/json' }))
-    area.querySelector('a')?.remove()
-    const link = make('a', qa ? 'Scarica copia di prova' : 'Scarica copia')
-    link.href = downloadURL
-    link.download = qa ? 'Wealth-OS-Accounts-Dati-di-prova.json' : 'Wealth-OS-Copia-' + today() + '.json'
-    area.append(link)
+    downloadURL = undefined
+    const copy = await engine.prepareBackup().catch(async error => {
+      const rows = /^(KERNEL_|ARCHIVE_PROJECTION)/.test(error?.code ?? '') ? await hooks.diagnostic(error.code) : null
+      if (!rows) throw error
+      return rows
+    })
+    const outcome = make('div')
+    outcome.dataset.copy = copy.kind
+    const offer = (label, name) => {
+      downloadURL = URL.createObjectURL(new Blob([copy.raw], { type: 'application/json' }))
+      const link = make('a', label)
+      link.href = downloadURL
+      link.download = name
+      // D146: the download of a verified copy sets «ultima copia»; a diagnostic copy never does.
+      if (copy.kind === 'backup') link.addEventListener('click', () => hooks.downloaded({ bookId: copy.context.bookId, events: copy.events }))
+      outcome.append(link)
+    }
+    if (copy.kind === 'backup') {
+      lastExportDigest = await hash(copy.raw)
+      outcome.append(note('Copia verificata: ' + copy.events + ' movimenti, riletta come in un ripristino.' +
+        (copy.rules === 'historical' ? ' Il libro segue regole precedenti: dopo un ripristino si consulta in sola lettura.' : '')))
+      offer(qa ? 'Scarica copia di prova' : 'Scarica copia', qa ? 'Wealth-OS-Accounts-Dati-di-prova.json' : 'Wealth-OS-Copia-' + today() + '.json')
+      if (__QA_BUILD__ && qa) { // D145: not for real data before the independent technical verification
+        const protect = button('Proteggi con passphrase (consigliato)', () => { protect.remove(); encryptForm(copy, outcome) })
+        outcome.append(protect)
+      }
+    } else {
+      const warning = make('div')
+      warning.setAttribute('role', 'alert')
+      warning.append(make('h2', 'Questa copia non è un backup'), note('Il contenuto del libro non supera la verifica: Wealth OS non potrà ripristinare questo file. ' +
+        'Il libro resta su questo dispositivo, non modificato. Non cancellare i dati dell’app e conserva le copie precedenti.'), note('Codice: ' + copy.reason))
+      const accept = button('Prepara copia diagnostica', () => {
+        accept.remove()
+        offer('Scarica copia diagnostica', 'Wealth-OS-Diagnostica-NON-ripristinabile-' + today() + '.json')
+      })
+      outcome.append(warning, note('La copia diagnostica conserva i dati così come sono e serve solo per l’assistenza.'), accept)
+    }
+    area.append(outcome)
   })))
   const form = formFor()
   const file = field(form, 'backup', qa ? 'Seleziona copia di prova' : 'Seleziona una copia', { type: 'file', accept: '.json,application/json' })
-  configureForm(form, 'Mostra anteprima ripristino', async () => {
-    // QA build: only the copy made in this session (Phase 02 rule). Normal build: any copy; the engine verifies it.
-    if (!file.files[0] || file.files[0].size > 192 * 1024 * 1024 || (qa && !lastExportDigest))
-      throw new Error(qa ? 'Prepara una copia di prova in questa sessione e selezionala.' : 'Seleziona una copia valida.')
-    const raw = await file.files[0].text()
-    if (qa && await hash(raw) !== lastExportDigest) throw new Error('Scegli la copia di prova appena creata.')
+  let secret = null
+  const show_ = async raw => {
     const restore = await engine.previewRestore(raw)
+    const later = await hooks.missing(raw)
     form.querySelector('[data-restore]')?.remove()
     const details = make('div')
     details.dataset.restore = ''
@@ -746,6 +835,9 @@ function recovery() {
     const rebuilt = restore.reconstructions ?? []
     const day = date => date.split('-').reverse().slice(0, 2).join('/')
     details.append(named('Patrimonio nella copia', euro(restore.totals.netWorth)), note(restore.counts.events + ' movimenti nella copia.'),
+      // D148: what the current book holds and this copy does not, before any confirmation.
+      ...(later.count ? [laterOperations(later)] : []),
+      ...(restore.rules === 'historical' ? [note('Copia valida con le regole con cui è stata scritta, non con tutte quelle di questa versione. Dopo l’attivazione si consulta in sola lettura; il libro attuale resta conservato.')] : []),
       ...(rebuilt.length ? [note('Date ricostruite: ' + (rebuilt.length === 1 ? 'per una scadenza' : 'per ' + rebuilt.length + ' scadenze') +
         ' la data di pagamento sarà la più recente tra i pagamenti validi, non quella dell’ultimo pagamento registrato (' +
         rebuilt.slice(0, 3).map(r => 'scadenza ' + day(r.due) + ': ' + day(r.registered) + ' → ' + day(r.rebuilt)).join('; ') + (rebuilt.length > 3 ? '; …' : '') +
@@ -757,7 +849,27 @@ function recovery() {
         feedback('Copia preparata. I dati attivi sono ancora quelli precedenti.')
       }), true))
     form.append(details)
+  }
+  configureForm(form, 'Mostra anteprima ripristino', async () => {
+    // QA build: only the copy made in this session (Phase 02 rule). Normal build: any copy; the engine verifies it.
+    if (!file.files[0] || (qa && !lastExportDigest))
+      throw new Error(qa ? 'Prepara una copia di prova in questa sessione e selezionala.' : 'Seleziona una copia valida.')
+    let raw
+    try { raw = await hooks.openCopy(file.files[0], secret?.value ?? '') } catch (error) {
+      if (error.code === 'PASSPHRASE_REQUIRED' && !secret) secret = field(form, 'open-passphrase', 'Passphrase della copia', { type: 'password', autocomplete: 'current-password' })
+      throw error
+    }
+    if (secret) secret.value = ''
+    if (qa && await hash(raw) !== lastExportDigest) throw new Error('Scegli la copia di prova appena creata.')
+    await show_(raw)
   })
+  preview = hooks.preloaded() ?? preview
+  if (preview) { // a safety archive kept by this device: same preview, same confirmations
+    const { raw, label } = preview
+    preview = null
+    form.prepend(note(label))
+    void guarded(() => show_(raw))
+  }
   const prepared = catalog.books.filter(book => book.status === 'candidate')
   if (prepared.length && !catalog.control.purge) {
     const section = panel('Copie preparate', note('Quando attivi una copia, i dati attivi restano come copia precedente.'))
@@ -767,6 +879,7 @@ function recovery() {
         candidate.preparedGeneration === catalog.control.generation
       section.append(group(current ? button('Attiva copia preparata', () => void guarded(async () => {
         await engine.activate(candidate.id, catalog.control, candidate.checksum)
+        if (await hooks.activated()) return // protected (D83): the app shows it, read-only
         hooks.changed()
         await refresh()
         show('accounts')
@@ -783,6 +896,7 @@ function recovery() {
   if (catalog.control.datasetVersion === 1) {
     const section = panel('Copia della versione precedente', note('Puoi consultarla. Per registrare nuovi movimenti, prepara una copia compatibile.'))
     section.append(button('Prepara copia compatibile', () => void guarded(async () => {
+      await hooks.archive() // D147: verified copy first, otherwise nothing is prepared
       await engine.stagePromotion(newId(), catalog.control)
       await refresh()
       show('recovery')
@@ -871,6 +985,21 @@ const header = `<header class="signature-header">
 <div id="feedback" role="status" aria-live="polite"></div>
 <main id="screen" aria-busy="true"></main>`
 // qa.css written for a whole page: :root → :host, body → the wrapper that stands for it. Nothing leaves the shadow root.
+// Phase 07 M6 and V3-M6-01: contrast of the card texts, and large text (ui/a11y.js marks the host): one column, nothing cut.
+const ACCESSIBLE = `
+/* V3-M6-01, approved by the PO: on the bright strokes of the textures the card type is ivory and the amount to pay has a veil
+   behind it, for everyone (≥ 4.5:1). The textures and the rest of the screen approved in Phase 02 do not change. */
+.signature-card[data-type=debit] .card-kind, .signature-card[data-type=credit] .card-kind { color: var(--ivory); }
+.signature-card[data-type=credit]:not(.card-detail-banner)::before { content: ""; position: absolute; inset: 62% 0 0; background: linear-gradient(to top, #080A0D99, #080A0D80 55%, transparent); }
+.signature-card > * { position: relative; }
+:host([data-large]) .account-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+:host([data-large]) .account-row > .glyph:last-child { grid-column: 3; grid-row: 1; }
+:host([data-large]) .account-value { grid-column: 2; grid-row: 2; font-size: calc(15 * var(--u)); }
+:host([data-large]) .signature-cards { grid-template-columns: minmax(0, 1fr); }
+:host([data-large]) .title-row { flex-wrap: wrap; display: flex; }
+:host([data-large]) .kv { display: grid; gap: 2px; justify-items: start; }
+:host([data-large]) .intent-tabs { grid-template-columns: minmax(0, 1fr); }
+:host([data-large]) .amount { font-size: min(calc(34 * var(--u)), 12.5vw) !important; }`
 const scopedCss = phase02Css.replace(/:root\s*\{/, ':host {').replace(/(^|\n)body\s*\{/, '$1.phase02-body {')
   .replace(/url\("\.\/fonts\//g, 'url("./assets/')
   // rem in a shadow root is the APP's root size: Phase 02's root is 15px (qa.css :root font), so rem becomes 15px.
@@ -959,14 +1088,19 @@ $ #feedback[data-error=true] { color: var(--warn); border-color: #D6B07A33; }
 /* Cards: the surface stays the approved one; captions quiet */
 $ .signature-card { margin-bottom: 16px; }
 $ .archived-accounts summary { color: var(--muted); }
+/* V1-01: outcome of «Prepara copia» */
+$ [data-copy] { display: grid; gap: 12px; justify-items: start; margin-top: 16px; }
+$ [data-copy] p, $ [data-copy] h2 { margin: 0; }
+$ [data-copy] [role=alert] { display: grid; gap: 8px; }
 `.replaceAll('$ ', ':host(:not([data-route="accounts"])) ').replaceAll(', :host(:not([data-route="accounts"])) ', ', :host(:not([data-route="accounts"])) ')
-export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, qa = false, categories, feeCategory }) {
+export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, activated, diagnostic, downloaded, missing, openCopy, preloaded, archive, qa = false, categories, feeCategory }) {
   engine = shared
-  hooks = { navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
+  hooks = { diagnostic: diagnostic ?? COPIES.diagnostic, downloaded: downloaded ?? COPIES.downloaded, missing: missing ?? COPIES.missing, openCopy: openCopy ?? COPIES.openCopy, preloaded: preloaded ?? COPIES.preloaded, archive: archive ?? COPIES.archive,
+    navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), activated: activated ?? (async () => false), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
   if (!host.shadowRoot) {
     const shadow = host.attachShadow({ mode: 'open' })
     for (const type of ['input', 'change']) shadow.addEventListener(type, event => { if (event.target.closest?.('form')) dirty = true })
-    shadow.innerHTML = `<style>${scopedCss}${COMPACT_FLAT}</style><div class="phase02-body">${header}</div>`
+    shadow.innerHTML = `<style>${scaled(scopedCss + COMPACT_FLAT) + ACCESSIBLE}</style><div class="phase02-body">${header}</div>`
     for (const control of shadow.querySelectorAll('[data-icon]')) control.prepend(icon(control.dataset.icon))
     for (const nav of shadow.querySelectorAll('header [data-route]')) {
       nav.addEventListener('click', () => {

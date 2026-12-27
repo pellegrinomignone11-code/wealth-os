@@ -1,3 +1,4 @@
+import { scaled } from '../ui/scale.js'
 import { addMonthsToDate, monthEndDate, validDate } from '../../../engine/phase04/dates.js'
 import { decimal, decimalText } from '../../../engine/phase05/decimal.js'
 import { compare, sameScope } from '../../../engine/phase06/scenarios.js'
@@ -170,7 +171,7 @@ export function installForecast(app, ui, actions) {
     }
   })
   const style = document.createElement('style')
-  style.textContent = css
+  style.textContent = scaled(css.replace(/(\d*\.?\d+)rem/g, 'calc($1 * 16 * var(--u))'))
   document.head.append(style)
   return async () => {
     if (!st.input || !sameScope(snapshot(), await scope())) return unavailable(st.error)

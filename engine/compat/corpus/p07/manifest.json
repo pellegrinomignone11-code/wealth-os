@@ -1,0 +1,369 @@
+{
+  "description": "Ledger Archive 2 corpus (Phase 07 M1). Synthetic books only. Immutable.",
+  "generatedFrom": "engine test suites at claude/phase07 (see make-corpus.mjs) and the QA demo book",
+  "registry": [
+    "d36-plans",
+    "c1-metadata",
+    "c2-split",
+    "d65-refund-reversal",
+    "d71-period-adjustment",
+    "d72-reclassification",
+    "m3-radar",
+    "c3-import",
+    "m5-intelligence",
+    "d76-coverage",
+    "d77-association",
+    "d83-protection",
+    "p04-planning",
+    "p04-card-cycle",
+    "p05-wealth",
+    "p05-disbursement",
+    "p05-align",
+    "p05-correct",
+    "p05-bind",
+    "p05-split",
+    "p05-obligations",
+    "p06-scenario"
+  ],
+  "missing": [],
+  "members": [
+    {
+      "name": "cap-c1-metadata",
+      "source": "phase03/phase03.test.js#6",
+      "capabilities": [
+        "c1-metadata"
+      ],
+      "expected": "ok",
+      "archive": "344d45d7829616d1be047a6b2c93e78abc727c6e6657f832fc50f0334a226a68",
+      "envelope": "17db78288447e3caa8de4aa14d7f98e3b45288caf012b60a7b98526e65beff56",
+      "bytes": 6823,
+      "events": 2
+    },
+    {
+      "name": "cap-c2-split",
+      "source": "phase03/phase03.test.js#10",
+      "capabilities": [
+        "c2-split"
+      ],
+      "expected": "ok",
+      "archive": "d911d93da50a8c6c01e6b9a7f25a9d1dd9e8ff55054ba8d0246417583be8ab9c",
+      "envelope": "8e6923a99b4c7f9c7d5eaa6c99520ec889b92a893edfce69fe39b00d475e2c51",
+      "bytes": 9018,
+      "events": 5
+    },
+    {
+      "name": "cap-d65-refund-reversal",
+      "source": "phase04/integrity.test.js#3",
+      "capabilities": [
+        "d65-refund-reversal",
+        "p04-planning"
+      ],
+      "expected": "ok",
+      "archive": "c1e51df2f004aeeb9b534662c00131a4c9a1a6d44bba13f0e5a48c98a2d39d26",
+      "envelope": "a3db900457de3642568bd666b97a897f8df373c9186d9e21ab8ad02d9b4ba5ee",
+      "bytes": 8286,
+      "events": 4
+    },
+    {
+      "name": "cap-d71-period-adjustment",
+      "source": "phase03/phase03.test.js#18",
+      "capabilities": [
+        "d71-period-adjustment"
+      ],
+      "expected": "ok",
+      "archive": "fa888210e593d6ef88cd584d3886061829dda6d83fc1567e9f8d6e5908329279",
+      "envelope": "51ea8307a9ae3f5712b2871a82dee9e4743917e972a1e34cbee12f1ac7232229",
+      "bytes": 7301,
+      "events": 3
+    },
+    {
+      "name": "cap-d72-reclassification",
+      "source": "phase03/phase03.test.js#20",
+      "capabilities": [
+        "c2-split",
+        "d65-refund-reversal",
+        "d72-reclassification"
+      ],
+      "expected": "ok",
+      "archive": "7df46ec36a31f0c9ef8e1fbe581e33f8b5d79ef1a2f848b5d2e5953dd6009beb",
+      "envelope": "caa34e1299c08ff7bd6147c07e86698b488e315b0cab1e472971f26d6558208d",
+      "bytes": 12125,
+      "events": 9
+    },
+    {
+      "name": "cap-m3-radar",
+      "source": "phase03/sh.test.js#13",
+      "capabilities": [
+        "m3-radar"
+      ],
+      "expected": "ok",
+      "archive": "000aa6a128f3c1afcf62ab8b397832f60ee4d3ed5651888f471c79f6929815ae",
+      "envelope": "29b555564f1a9cc2fce88af6fd9d856649717f1c79421cc304dd2b4802f03c45",
+      "bytes": 6247,
+      "events": 1
+    },
+    {
+      "name": "cap-c3-import",
+      "source": "phase03/radar-import.test.js#2",
+      "capabilities": [
+        "c3-import"
+      ],
+      "expected": "ok",
+      "archive": "a2fa63f591b9ed8338c11e21def348a7b47b2215148df9eb1f79acb13db8e960",
+      "envelope": "cca228bb8adade0a29c2a1f4fce2373cdc953de64c4a49fec22258e5e0277519",
+      "bytes": 8035,
+      "events": 3
+    },
+    {
+      "name": "cap-m5-intelligence",
+      "source": "phase03/insights.test.js#3",
+      "capabilities": [
+        "c1-metadata",
+        "c2-split",
+        "d71-period-adjustment",
+        "d72-reclassification",
+        "m3-radar",
+        "c3-import",
+        "m5-intelligence",
+        "d77-association"
+      ],
+      "expected": "ok",
+      "archive": "574a9a406abfa992a8f42366e92017abfd0c7ca61be222d4bf6c857a1451c7ef",
+      "envelope": "2392fdfdb8cee83e16fc4bcec918c697a4cd726c5956f4568645b68d8476dfde",
+      "bytes": 30414,
+      "events": 20
+    },
+    {
+      "name": "cap-d76-coverage",
+      "source": "phase03/fd.test.js#2",
+      "capabilities": [
+        "d76-coverage"
+      ],
+      "expected": "ok",
+      "archive": "6de77353f6476b29cb3d5996731e95f9834d8841bbe1d8607b0b76aa1faf87af",
+      "envelope": "537f73e9fb753782dd59287ee03e99a3c5f22a9d76863bd7891b248e7de8cc37",
+      "bytes": 7298,
+      "events": 1
+    },
+    {
+      "name": "cap-d77-association",
+      "source": "phase03/sh.test.js#5",
+      "capabilities": [
+        "m3-radar",
+        "d77-association"
+      ],
+      "expected": "ok",
+      "archive": "753eab26346dae5414cdfb4e1120d307f99441f1a40b2798a9cf96f87f3f9b2f",
+      "envelope": "54a030aa8cfd4ae279396417da1a3e15b40014ba11d679f84bc401edc4bd754a",
+      "bytes": 6746,
+      "events": 1
+    },
+    {
+      "name": "cap-d83-protection",
+      "source": "phase05/commands.test.js#12",
+      "capabilities": [
+        "d83-protection",
+        "p05-wealth"
+      ],
+      "expected": "ok",
+      "archive": "66e417b09b88a7465ca009ee3dcbcb1eb18bafc61933e5ca30b823495bd1a4e9",
+      "envelope": "3ba480383cd5b226b365448b004b374afde0644d35bd1660cc87edd5c6cf57c5",
+      "bytes": 10207,
+      "events": 2
+    },
+    {
+      "name": "cap-p04-planning",
+      "source": "phase04/commands.test.js#0",
+      "capabilities": [
+        "p04-planning"
+      ],
+      "expected": "ok",
+      "archive": "5ba7fdebf445cabda149e43d068dbfcfbe1ddfdeedcb1c0d7c549a46e62e4997",
+      "envelope": "00a372198b9a39c6a597d85b1a2d38ae8fff0dce77726f181a682f1e2469e816",
+      "bytes": 4428,
+      "events": 1
+    },
+    {
+      "name": "cap-p05-wealth",
+      "source": "phase05/obligations.test.js#10",
+      "capabilities": [
+        "p05-wealth"
+      ],
+      "expected": "ok",
+      "archive": "7e0e14c2a7480dc6bab7dad63225bec0c75116340a3d00ea631e4581c1ae04ae",
+      "envelope": "cb0a676d53403a24b76ce26fb133d5acf951e6515f6c23eccadd5d5fc4c98071",
+      "bytes": 5863,
+      "events": 2
+    },
+    {
+      "name": "cap-p05-disbursement",
+      "source": "phase05/core.test.js#0",
+      "capabilities": [
+        "p05-wealth",
+        "p05-disbursement"
+      ],
+      "expected": "ok",
+      "archive": "ef464b6b12331a1d95d0d20114892736b2a49bacd723aa6c7bfddafdaae7f669",
+      "envelope": "6f436617d9626db5417f8ad918c70d20827b4531368bca4558bfbdcd93267fdb",
+      "bytes": 10028,
+      "events": 2
+    },
+    {
+      "name": "cap-p05-align",
+      "source": "phase05/core.test.js#4",
+      "capabilities": [
+        "p05-wealth",
+        "p05-align"
+      ],
+      "expected": "ok",
+      "archive": "27f70ee5c90d5192ecabba4738a4f75b7f449b2f58aa0fa68fa877aeb17a7490",
+      "envelope": "d1e1002446ebaeb980f83f2c716b061770f6b122bf43d845aadf044c0b930b8e",
+      "bytes": 12570,
+      "events": 5
+    },
+    {
+      "name": "cap-p05-correct",
+      "source": "phase05/core.test.js#18",
+      "capabilities": [
+        "p05-wealth",
+        "p05-correct"
+      ],
+      "expected": "ok",
+      "archive": "97173fbb57c6659884557fa9fb333fb5343e59dad2575b9d80a630bceca5e445",
+      "envelope": "2ca57acb55ee0725cdd2f7bb4df5fb772ce8addbf6d08298c9d0790e02c3210d",
+      "bytes": 13124,
+      "events": 6
+    },
+    {
+      "name": "cap-p05-bind",
+      "source": "phase05/obligations.test.js#80",
+      "capabilities": [
+        "m3-radar",
+        "p05-wealth",
+        "p05-bind"
+      ],
+      "expected": "ok",
+      "archive": "e57894361987f011d957f2bdf7545e990f3af32a62da1ae7bef5d9bcb647b2ff",
+      "envelope": "05faaef6623ae7fbfcea5c47c32f4019931ddca47701e1f5ef8e37a8a2088e5e",
+      "bytes": 7735,
+      "events": 2
+    },
+    {
+      "name": "cap-p05-split",
+      "source": "phase05/core.test.js#55",
+      "capabilities": [
+        "p05-wealth",
+        "p05-split"
+      ],
+      "expected": "ok",
+      "archive": "42fbb7fd9f3eb91e25b5e0e55bb35c87b2158e91cf133daf10cf6e3f747e3637",
+      "envelope": "9e83b3950d192943eef58989dca500cd70b70a087fd7fac97b7ee7d4ba2f658c",
+      "bytes": 13651,
+      "events": 3
+    },
+    {
+      "name": "cap-p05-obligations",
+      "source": "phase05/obligations.test.js#37",
+      "capabilities": [
+        "m3-radar",
+        "p05-wealth",
+        "p05-bind",
+        "p05-obligations"
+      ],
+      "expected": "ok",
+      "archive": "2bfb85ef387f9dbaef51ceaaa41ebbe8839b601b2b69c33554391657d79ba45a",
+      "envelope": "cd6ecfd3310e0529673ab703276ae9eace0a0ca8ea197a729026620d84b5a1f5",
+      "bytes": 9077,
+      "events": 2
+    },
+    {
+      "name": "cap-p06-scenario",
+      "source": "phase06/integration.test.js#0",
+      "capabilities": [
+        "p06-scenario"
+      ],
+      "expected": "ok",
+      "archive": "304fdd179fbf5cd0d7ba1d53ea8f31fcc8e5515eaefe10e1431b75dd6267d260",
+      "envelope": "dfc9ca42a2e8fd820af7b1162212128b5405278ddebb4ead7058b7728a6c9f84",
+      "bytes": 5345,
+      "events": 1
+    },
+    {
+      "name": "dataset-1",
+      "source": "accounts/accounts.test.js#9",
+      "capabilities": [],
+      "expected": "ok",
+      "archive": "51e47f92d5434ce986e45814ebde3ceb0fea3c144d3352346b74635ccdaa628c",
+      "envelope": "e60a2eb6e045876b70b8862528157d65f813dd1fe0bac3dc4bd3473dfdc98035",
+      "bytes": 6273,
+      "events": 2
+    },
+    {
+      "name": "dataset-2",
+      "source": "phase03/sh.test.js#18",
+      "capabilities": [],
+      "expected": "ok",
+      "archive": "7f47c5d058d8b7cb11620759cad217ee8a731bb36367b169267ff92547e73162",
+      "envelope": "f5328086d3e63139b967f3e9d85637f035be29c640fc1606d70a3a3027bf3375",
+      "bytes": 1046,
+      "events": 0
+    },
+    {
+      "name": "refused-book_contract_incompatible",
+      "source": "phase03/fc.test.js#38",
+      "capabilities": [
+        "m3-radar",
+        "d77-association",
+        "d83-protection"
+      ],
+      "expected": "BOOK_CONTRACT_INCOMPATIBLE",
+      "archive": "bc66ce14e1bbe4af0f18692393a641876abcdd3cbb00bdbb6896dd2fb7115ef2",
+      "bytes": 10582,
+      "events": 6
+    },
+    {
+      "name": "refused-archive_parity_mismatch",
+      "source": "phase03/fc.test.js#37",
+      "capabilities": [
+        "m3-radar",
+        "d77-association",
+        "d83-protection"
+      ],
+      "expected": "ARCHIVE_PARITY_MISMATCH",
+      "archive": "a2ff1936cb3dab6165ce4d955625ef50b2ff5da86ab25a6bbdd53783bf8de9bc",
+      "bytes": 9340,
+      "events": 4
+    },
+    {
+      "name": "refused-reserve_use_exceeds_expense",
+      "source": "phase04/integrity.test.js#8",
+      "capabilities": [
+        "d83-protection",
+        "p04-planning"
+      ],
+      "expected": "RESERVE_USE_EXCEEDS_EXPENSE",
+      "archive": "a01cb1e13560df5b090bf564aa45416a2bc368c01896616abe81262934093ae9",
+      "bytes": 7186,
+      "events": 2
+    },
+    {
+      "name": "demo-phase06",
+      "source": "scripts/probes/p07/demo-book.mjs",
+      "capabilities": [
+        "d36-plans",
+        "m3-radar",
+        "m5-intelligence",
+        "d76-coverage",
+        "d77-association",
+        "p04-planning",
+        "p04-card-cycle",
+        "p05-wealth"
+      ],
+      "expected": "ok",
+      "archive": "af560679a668f4ae6dbdfbb9e861623efd415764db0f6129da222d6fa8433dfe",
+      "envelope": "9606243096417e22a66d8f53327b02593009a275f27bdb01af8f0ca1bb45ab78",
+      "bytes": 302981,
+      "events": 298
+    }
+  ]
+}

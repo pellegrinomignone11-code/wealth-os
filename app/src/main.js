@@ -15,6 +15,12 @@ import { drawAnalysis, drawCatalog, homeAnalysis, installM5, invalidateM5, m5Act
 import { drawPlanning, homePlanning, installP04, invalidateP04, p04Actions, p04Idle, p04Reset } from './p04/controller.js'
 import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, wealthMode } from './p05/controller.js'
 import { switcher } from './p05/view.js'
+import { drawFailure, drawSecurity, failureSheet, installSecurity, securityActions } from './security/controller.js'
+import { installAccessibility } from './ui/a11y.js'
+import { hideAmounts } from './ui/privacy.js'
+import { begin } from './worker/progress.js'
+import { SAFETY_MESSAGES } from './security/messages.js'
+import { drawBanner, installUpdate } from './security/update.js'
 // Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
 const P03_TABS = ['movements', 'radar', 'import', 'analysis', 'catalog']
 
@@ -65,16 +71,20 @@ async function render() {
   try { await draw() }
   catch (error) {
     app.innerHTML = retryView(error) + nav(ui.tab === 'backup' ? 'more' : (__PHASE03__ && P03_TABS.includes(ui.tab)) ? 'home' : ui.tab)
-    console.error(error)
+    console.error(error?.code ?? error?.name ?? 'ERROR') // the code only: an engine error can carry figures of the book
   }
+  drawBanner()
 }
 const retryView = error => `<main class="home"><div class="texture" aria-hidden="true"></div><section class="block empty-state" role="alert">
   ${glyph('alert', ICON_LARGE, 'accent')}<p>Non riesco a leggere i dati</p>
   <p class="caption">${escape(MESSAGES[error?.code] ?? 'La lettura dall’archivio del dispositivo si è interrotta. Nessun dato è stato modificato.')}</p>
   <button class="primary" data-action="retry">Riprova</button></section></main>`
+// EB-40: a screen covered by the private mode is covered for the voice too.
+const shown = view => ui.privacy ? hideAmounts(view) : view
 async function draw() {
   const id = ++renders
   const s = ui.sheet
+  if (s?.kind === 'failure') { app.innerHTML = drawFailure(s); return }
   if (s?.kind === 'quick') { const ctx = data.quickContext(s.mode); app.innerHTML = quickView(s, { categories: ctx.categories, methods: methodsFor(s.mode), today: ctx.t.date }); return }
   if (s?.kind === 'done') { app.innerHTML = doneView(s, methodsFor(s.item.kind)); return }
   if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
@@ -87,16 +97,24 @@ async function draw() {
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   if (__PHASE06__ && ui.tab === 'forecast') {
     const view = await forecastView()
-    if (id === renders) app.innerHTML = view + nav('wealth')
+    if (id === renders) app.innerHTML = shown(view) + nav('wealth')
     return
   }
   await data.fresh()
   if (id !== renders) return
+  if (ui.tab === 'security') {
+    const view = await drawSecurity()
+    if (id !== renders) return
+    app.innerHTML = view + nav('more')
+    dispatchEvent(new Event('wealth:idle'))
+    return
+  }
   // Conti e Carte (Phase 02, approved) and backup/restore: same engine, same book, their own Shadow DOM.
   if (ui.tab === 'accounts' || ui.tab === 'backup') {
     app.innerHTML = '<div class="phase02-host"></div>' + nav(ui.tab === 'backup' ? 'more' : ui.tab)
     await mountAccounts(app.firstElementChild, { engine: data.store.engine, route: ui.tab === 'backup' ? 'recovery' : 'accounts',
-      qa: data.QA_BUILD, changed: data.invalidate,
+      qa: data.QA_BUILD, changed: data.invalidate, downloaded: data.backupDownloaded, missing: data.missingFrom, diagnostic: data.diagnosticCopy, openCopy: data.openCopy, preloaded: data.takePreloaded, archive: data.archiveBeforePromotion,
+      activated: async () => { if (await data.checkActiveBook()) { ui.tab = 'home'; ui.sheet = { kind: 'protected' }; data.invalidate(); await render(); return true } },
       categories: kind => (kind === 'income' ? book().incomeCategories : book().expenseCategories).map(id => [id, book().categories[id]]),
       feeCategory: () => book().expenseCategories.find(id => id === 'fees') ?? null,
       navigate: (next, id) => {
@@ -116,7 +134,7 @@ async function draw() {
   if (__PHASE05__ && ui.tab === 'wealth' && wealthMode() === 'patrimonio') {
     const view = await drawWealth()
     if (id !== renders) return
-    app.innerHTML = view + nav('wealth')
+    app.innerHTML = shown(view) + nav('wealth')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
@@ -139,7 +157,7 @@ async function draw() {
   const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (__PHASE04__ ? await homePlanning() : '') + (await homeRadar()) + (await homeAnalysis()) : null })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
-  app.innerHTML = view + nav(ui.tab)
+  app.innerHTML = (ui.tab === 'home' ? shown(view) : view) + nav(ui.tab)
   dispatchEvent(new Event('wealth:idle'))
 }
 
@@ -175,7 +193,8 @@ async function confirm(s) {
 
 const actions = {
   quick: () => openQuick(),
-  backup: () => { ui.tab = 'backup' },
+  backup: () => { ui.sheet = null; ui.tab = 'backup' },
+  ...securityActions,
   close: () => { ui.sheet = null },
   'legacy-ok': () => { data.acknowledgeLegacy(); ui.sheet = null },
   // D83: the protected book stays as it is; a new one is created only on this explicit request.
@@ -208,10 +227,14 @@ const actions = {
   'keep-hold': async s => { await data.keepHold(s.hold.id); ui.sheet = null }
 }
 
+// V3-M5-01: whatever a tap starts says so when it takes longer than 400 ms (worker/progress.js), until its screen is shown:
+// a confirmation on a large book above all. The forms already refuse a second confirmation while one is running.
+const WRITES = /^(?!security|recovery|history-filters).*(confirm|save|apply|undo|release|classify|settle|skip)$/
 app.addEventListener('click', async event => {
   const el = event.target.closest('[data-action],[data-tab],[data-key]')
   if (!el || el.disabled) return
   const s = ui.sheet
+  const work = begin(WRITES.test(el.dataset.action ?? '') ? 'Registro l’operazione' : 'Preparo la schermata')
   try {
     if (el.dataset.tab) { ui.tab = el.dataset.tab; ui.sheet = null; await render(); return }
     if (el.dataset.key && s?.kind === 'quick') { typeKey(s, el.dataset.key); s.warning = null; await render(); return }
@@ -226,9 +249,9 @@ app.addEventListener('click', async event => {
     // D87: the sheet belonged to another book or activation: it closes, the screens are read again from the active book,
     // and the operation needs a new, explicit confirmation there.
     if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) { invalidateP04(); p04Reset() } if (__PHASE05__) { invalidateP05(); p05Reset() } }
+    await render() // first the screen without the refused sheet, then the message about it (FLAKY-P07-01)
     toast(error.code ?? error.message)
-    await render()
-  }
+  } finally { work.end() }
 })
 app.addEventListener('input', event => {
   const s = ui.sheet
@@ -246,13 +269,29 @@ const MESSAGES = {
   STORAGE_DENIED: 'L’archivio del dispositivo non è accessibile. Nulla è stato salvato.',
   CONNECTION_CLOSED: 'Wealth OS è stato aggiornato in un’altra scheda. Riapri la pagina.',
   UPGRADE_BLOCKED: 'Aggiornamento in attesa: Wealth OS è aperto in un’altra scheda con una versione precedente. Chiudi quella scheda; nulla è stato modificato.',
+  ...SAFETY_MESSAGES,
+  INCOMPATIBLE_DATABASE: 'L’archivio di questo dispositivo è stato aggiornato da una versione più recente.',
+  INCOMPATIBLE_DATASET: 'Il libro ha un formato più recente di quello che questa versione conosce.',
+  PROMOTION_REQUIRED: 'Questo libro ha un formato precedente. Per usarlo serve una copia compatibile: i dati restano gli stessi.',
+  INTEGRITY_ERROR: 'Il contenuto dell’archivio non è coerente.',
+  BACKUP_FROM_NEWER_RELEASE: 'Questa copia viene da una versione più recente di Wealth OS. Nulla è stato modificato.',
+  ARCHIVE_PARITY_MISMATCH: 'Questa copia non è coerente con il proprio registro: non può essere ripristinata. Nulla è stato modificato.',
+  CHECKSUM_MISMATCH: 'Il file è danneggiato o modificato: non può essere ripristinato. Nulla è stato modificato.',
+  INVALID_VAULT: 'Questa copia cifrata è danneggiata o non è valida. Nulla è stato modificato.',
+  RECOVERY_IN_PROGRESS: 'Un recupero è già in corso in un’altra scheda. Qui nulla è stato modificato: quando finisce, premi Riprova.',
+  RECOVERY_SUPERSEDED: 'Il libro è già stato recuperato in un’altra scheda. Questa copia non è stata attivata e quel libro non è cambiato: premi Riprova per aprirlo.',
+  BACKUP_SIZE: 'Il file è troppo grande per essere una copia di Wealth OS.',
+  INVALID_JSON: 'Il file è incompleto o danneggiato: non può essere ripristinato. Nulla è stato modificato.',
+  PASSPHRASE_REQUIRED: 'Questa copia è cifrata: inserisci la passphrase.',
+  VAULT_OPEN_FAILED: 'La passphrase non è corretta oppure il file è stato modificato. Nulla è stato modificato.',
+  ENCRYPTION_NOT_ENABLED: 'Le copie cifrate non sono ancora attive in questa versione.',
   BOOK_UNVERIFIED: 'Libro non ancora verificato da questa versione: nessuna modifica è stata salvata. Riapri la pagina.',
   STALE_CONTEXT: 'I dati sono cambiati nel frattempo. Riprova.',
   RECONCILIATION_INTERRUPTED: 'La verifica è stata interrotta. Riprova: riprende da dove si era fermata.',
   // D87: a confirmation belongs to the book it was prepared on; after a change of book nothing is written.
   BOOK_CHANGED: 'Non registrata: il libro attivo è cambiato dopo l’apertura. Nulla è stato salvato: controlla i dati aggiornati e conferma di nuovo.',
   SCOPE_REQUIRED: 'Non registrata: riapri l’operazione e conferma di nuovo. Nulla è stato salvato.',
-  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato, copiato né ripristinato. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
+  ...(__PHASE03__ ? { BOOK_CONTRACT_INCOMPATIBLE: 'Questo libro di prova è stato scritto con una regola di associazione delle scadenze poi corretta (D83): non può essere verificato né ripristinato; se ne può scaricare solo una copia diagnostica. Nulla è stato modificato. Nella build QA puoi ricreare i dati dimostrativi da Altro; il libro attuale resta conservato.',
     BOOK_PROTECTED: 'Non registrata: questo libro è protetto e si consulta in sola lettura. Da Altro puoi creare un nuovo libro.' } : {})
 }
 function toast(code) {
@@ -260,7 +299,7 @@ function toast(code) {
   box.textContent = MESSAGES[code] ?? 'Operazione non completata: ' + code
   document.body.append(box); setTimeout(() => box.remove(), 4000)
 }
-const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">${__QA_BUILD__ ? 'Preparo il libro dimostrativo…' : 'Apro il libro…'}</p></div>`
+const bootScreen = () => `<main class="boot"><h1 class="visually-hidden">Wealth OS</h1><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">${__QA_BUILD__ ? 'Preparo il libro dimostrativo…' : 'Apro il libro…'}</p></main>`
 // F004-4: the normal build opens a real book and never speaks of demonstration data.
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
@@ -284,9 +323,22 @@ if (__PHASE05__) {
 
 const forecastView = __PHASE06__ ? (await import('./p06/controller.js')).installForecast(app, ui, actions) : null
 
-app.innerHTML = bootScreen()
-data.boot(progress, {
-  // FC-04: a tab of an earlier build keeps the database open: the upgrade waits, and says so (never reported as done).
-  onBlocked: () => { const boot = document.querySelector('#boot'); if (boot) boot.textContent = MESSAGES.UPGRADE_BLOCKED; else toast('UPGRADE_BLOCKED') },
-  onVersionChange: () => toast('CONNECTION_CLOSED')
-}).then(() => { if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }; else if (__PHASE03__ && data.protectedBook()) ui.sheet = { kind: 'protected' }; return render() }, error => { app.innerHTML = bootScreen(); document.querySelector('#boot').textContent = MESSAGES[error.code] ?? 'Archivio non disponibile: ' + (error.code ?? error.message) })
+installSecurity({ ui, render, boot: () => start(), messages: MESSAGES })
+installUpdate(() => globalThis.wealthIdle())
+installAccessibility(app)
+
+async function start() {
+  ui.sheet = null
+  app.innerHTML = bootScreen()
+  try {
+    await data.boot(progress, {
+      // FC-04: a tab of an earlier build keeps the database open: the upgrade waits, and says so (never reported as done).
+      onBlocked: () => { const boot = document.querySelector('#boot'); if (boot) boot.textContent = MESSAGES.UPGRADE_BLOCKED; else toast('UPGRADE_BLOCKED') },
+      onVersionChange: () => toast('CONNECTION_CLOSED')
+    })
+    if (data.legacyNoticeDue()) ui.sheet = { kind: 'legacy' }
+    else if (__PHASE03__ && data.protectedBook()) ui.sheet = { kind: 'protected' }
+  } catch (error) { ui.sheet = await failureSheet(error) } // M3: guided recovery, nothing written
+  return render()
+}
+void start()

@@ -1,0 +1,121 @@
+{
+ "movements": 1002,
+ "commands": 1070,
+ "backupMB": 0.3,
+ "cpuSlowdown": 4,
+ "environment": {
+  "browser": "Chromium 158.0.8127.88",
+  "node": "v24.24.0",
+  "cpu": "Intel(R) Xeon(R) Processor",
+  "cpus": 4,
+  "memoryGB": 16,
+  "storage": "IndexedDB",
+  "note": "PC, not an iPhone; workers are not slowed by cpuSlowdown"
+ },
+ "pageHeapMB": 23,
+ "errors": [],
+ "results": {
+  "ripristino: anteprima": {
+   "samples": 1,
+   "ms": 603,
+   "blockMs": 0,
+   "said": false
+  },
+  "ripristino: preparazione": {
+   "samples": 1,
+   "ms": 329,
+   "blockMs": 0,
+   "said": false
+  },
+  "ripristino: attivazione e verifica": {
+   "samples": 1,
+   "ms": 343,
+   "blockMs": 0,
+   "said": false
+  },
+  "avvio": {
+   "samples": 1,
+   "ms": 1519,
+   "blockMs": 0,
+   "said": false
+  },
+  "Movimenti": {
+   "samples": 1,
+   "ms": 225,
+   "blockMs": 0,
+   "said": false
+  },
+  "Movimenti (di nuovo)": {
+   "samples": 1,
+   "ms": 209,
+   "blockMs": 0,
+   "said": false
+  },
+  "Analisi": {
+   "samples": 1,
+   "ms": 125,
+   "blockMs": 57,
+   "said": false
+  },
+  "Radar": {
+   "samples": 1,
+   "ms": 87,
+   "blockMs": 0,
+   "said": false
+  },
+  "Conti": {
+   "samples": 1,
+   "ms": 98,
+   "blockMs": 0,
+   "said": false
+  },
+  "Budget": {
+   "samples": 1,
+   "ms": 84,
+   "blockMs": 0,
+   "said": false
+  },
+  "Piano": {
+   "samples": 1,
+   "ms": 216,
+   "blockMs": 0,
+   "said": false
+  },
+  "Patrimonio": {
+   "samples": 1,
+   "ms": 75,
+   "blockMs": 0,
+   "said": false
+  },
+  "Previsioni": {
+   "samples": 1,
+   "ms": 816,
+   "blockMs": 0,
+   "said": false
+  },
+  "conferma spesa": {
+   "samples": 1,
+   "ms": 482,
+   "blockMs": 0,
+   "said": false
+  },
+  "conferma retrodatata": {
+   "samples": 1,
+   "ms": 464,
+   "blockMs": 0,
+   "said": false
+  },
+  "Movimenti dopo una scrittura": {
+   "samples": 1,
+   "ms": 231,
+   "blockMs": 0,
+   "said": false
+  },
+  "esportazione verificata": {
+   "samples": 1,
+   "ms": 869,
+   "blockMs": 0,
+   "said": false
+  }
+ }
+}

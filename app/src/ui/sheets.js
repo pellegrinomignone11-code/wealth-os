@@ -52,6 +52,7 @@ export function protectedView(p) {
       : p?.kind === 'corruption' ? `<p class="body-muted" data-protection="corruption">L’archivio non corrisponde al registro dei movimenti: non è una differenza di regole.</p>` : ''}
     <p class="body-muted">Resta sul dispositivo così com’è: niente viene cancellato o modificato. ${QA_BUILD ? 'Per continuare, crea un nuovo libro dimostrativo con dati sintetici.' : 'Per continuare, crea un nuovo libro.'}</p>
     <button class="primary" data-action="protected-new" ${p?.busy ? 'disabled' : ''}>${glyph('repeat', ICON)}<span>${QA_BUILD ? 'Crea un nuovo libro dimostrativo' : 'Crea un nuovo libro'}</span></button>
+    ${p?.kind === 'corruption' ? '<button class="secondary" data-action="backup">Recupera da una copia</button>' : ''}
     <button class="secondary" data-action="protected-read">Consulta in sola lettura</button></div>`
 }
 
@@ -68,6 +69,7 @@ export function placeholder(tab, timings) {
       listRow({ icon: 'percent', label: 'Esercenti e regole', detail: 'Alias, categoria predefinita, regole apprese', action: 'catalog', id: 'merchants' })] : []),
     ...(typeof __PHASE06__ !== 'undefined' && __PHASE06__ ? [listRow({ icon: 'wealth', label: 'Previsioni', action: 'p06-open' })] : []),
     listRow({ icon: 'shield', label: 'Backup e ripristino', detail: 'Copia dell’intero libro, ripristino da una copia', action: 'backup' }),
+    listRow({ icon: 'eye', label: 'Sicurezza dei dati', detail: 'Ultima copia, archivi di sicurezza, limiti noti', action: 'security' }),
     ...(__QA_BUILD__ ? [listRow({ icon: 'repeat', label: 'Ricrea i dati dimostrativi', detail: 'Solo nella build QA', action: 'reset' })] : []),
     ...(typeof __PHASE03__ !== 'undefined' && __PHASE03__ && protectedBook() ? [listRow({ icon: 'shield', label: 'Libro protetto', detail: 'Sola lettura: crea un nuovo libro per continuare', action: 'protected-open' })] : []),
     ...(globalThis.WEALTH_QA_CENTER ? [listRow({ icon: 'check', label: 'QA Center', detail: 'Test automatici e checkpoint', action: 'qa-center' })] : [])]

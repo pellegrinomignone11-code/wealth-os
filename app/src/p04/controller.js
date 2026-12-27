@@ -1,6 +1,7 @@
 // Phase 04 · Pianificazione (tab «wealth», shown as «Piano», R-01): navigation stack, state and actions. Wired by
 // main.js in Phase 04 QA builds only (D64, D89). Every page is bound (`bound`, D87) to the book and activation it was
 // read on: its writes go only there. Every figure comes from one planning snapshot (source.js → planning.js).
+import { scaled } from '../ui/scale.js'
 import * as data from '../app/data.js'
 import { history } from '../history/controller.js'
 import { EMPTY_FILTERS } from '../history/model.js'
@@ -36,7 +37,7 @@ const italianDate = text => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(S
 export function installP04(h) {
   hooks = h // { app, ui, render, actions }
   installCards()
-  const style = document.createElement('style'); style.textContent = V.P04_CSS; document.head.append(style)
+  const style = document.createElement('style'); style.textContent = scaled(V.P04_CSS); document.head.append(style)
   h.app.addEventListener('input', event => {
     const field = event.target.dataset?.field
     const p = top()

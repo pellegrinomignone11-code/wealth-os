@@ -86,6 +86,12 @@ function openDatabase({
     }
     db.onclose = () => { closed = true }
     const prefixRange = (prefix) => range.bound(prefix, [...prefix, []], false, true)
+    // Phase 07 M2 (D144, E2): every write transaction asks for `strict` durability: the browser reports `complete` only
+    // after the data is flushed to persistent storage, not merely handed to the operating system. What the browser did
+    // is recorded as it reports it (IDBTransaction.durability) and never assumed: a browser that does not expose the
+    // attribute is "unobservable", and the guarantee is then not claimed (QA Center, report). The version-change
+    // transaction of an upgrade cannot take options and keeps the browser default.
+    let durability = null
     return {
       close,
       async diagnostics() {
@@ -96,12 +102,13 @@ function openDatabase({
           const estimate = await storage?.estimate()
           if (estimate) capacity = { usage: estimate.usage ?? null, quota: estimate.quota ?? null }
         } catch { /* Estimates are optional. */ }
-        return { connection: closed ? 'closed' : 'open', persisted, capacity }
+        return { connection: closed ? 'closed' : 'open', persisted, capacity, durability: { requested: 'strict', observed: durability } }
       },
       async transaction(stores, mode, operation) {
         requireThat(!closed, 'CONNECTION_CLOSED')
         let tx
-        try { tx = db.transaction(stores, mode) } catch (error) { throw storageError(error) }
+        try { tx = mode === 'readwrite' ? db.transaction(stores, mode, { durability: 'strict' }) : db.transaction(stores, mode) } catch (error) { throw storageError(error) }
+        if (mode === 'readwrite') durability = typeof tx.durability === 'string' ? tx.durability : 'unobservable'
         const complete = new Promise((resolve, reject) => {
           tx.oncomplete = resolve
           tx.onabort = () => reject(storageError(tx.error ?? { name: 'AbortError' }))

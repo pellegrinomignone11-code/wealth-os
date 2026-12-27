@@ -9,7 +9,9 @@ import { BOOK_STORES, STORE_NAMES } from '../persistence/schema.js'
 import { canonical, copyJSON, sha256 } from './canonical.js'
 import { exactBalance, overview, planCommand } from './journal.js'
 import { PLAN_ACTIONS, PLAN_LIMIT, planMarker, provesPlan } from './plan.js'
-import { compileSnapshot, decodeBackup, emptySnapshot, encodeBackup } from './snapshot.js'
+import { compileSnapshot, emptySnapshot, encodeBackup } from './snapshot.js'
+import { encodeArchive2 } from '../compat/archive2.js'
+import { decodeRestore } from '../compat/restore.js'
 
 const CONTROL = 'active'
 const INITIAL = Object.freeze({ id: CONTROL, activeBookId: null, revision: 0, generation: 1, purge: null,
@@ -290,10 +292,18 @@ export function createEngine(port, {
     try { notify(message) } catch { /* Notification does not affect a durable result. */ }
   }
 
-  async function stage(bookId, snapshot, compiled, checksum, expected, purpose) {
+  // V1-02-R: prepared copies whose restore THIS engine has judged. One prepared by another build (or before a reload) is
+  // activated behind the barrier: the verdict of the rules of that time does not authorize a write today.
+  const judged = new Map()
+  // Phase 07 M5 (E1, EB-04): the copy just previewed, as fully verified from these very bytes, kept for the staging that
+  // follows. Used once, only for identical bytes; the confirmation, the context and every write check stay where they were.
+  let previewed = null
+  const barrier = (tx, control, bookId) => tx.put('control', { ...control, unverified: [...new Set([...unverified(control), bookId])].sort() })
+
+  async function stage(bookId, snapshot, compiled, checksum, expected, purpose, rules = 'current') {
     identifier(bookId)
     requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
-    return run(stores, WRITE, async tx => {
+    const staged = await run(stores, WRITE, async tx => {
       const control = await readControl(tx)
       compare(expected, control)
       requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', snapshot.lineageId))?.lineage, 'RETIRED_BOOK')
@@ -302,6 +312,9 @@ export function createEngine(port, {
       if (previous) {
         requireThat(previous.checksum === checksum && previous.status === 'candidate' && previous.purpose === purpose &&
           previous.preparedGeneration === control.generation && previous.preparedRevision === control.revision, 'BOOK_EXISTS')
+        // V1-02-R: the copy may have been prepared by a build whose rules accepted it. What counts is today's verdict: the
+        // same barrier as a new staging, in this transaction. A mark already there is never removed here.
+        if (rules === 'historical') await barrier(tx, control, bookId)
         return { bookId, checksum, resumed: true, totals: viewTotals(compiled.totals) }
       }
       if (purpose === 'migration') {
@@ -327,8 +340,13 @@ export function createEngine(port, {
       await addRows(tx, 'claims', bookId, compiled.claims)
       for (const store of EXTRA) await addRows(tx, store, bookId, compiled.extras[store] ?? [])
       if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
+      // V1-02 (D83): valid under its frozen rules only → it enters behind the FC-04 barrier, marked in this transaction:
+      // readable once activated, no write until the D83 guard has judged it (openForWrite, clearVerification).
+      if (rules === 'historical') await barrier(tx, control, bookId)
       return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
     })
+    judged.set(bookId, checksum)
+    return staged
   }
 
   async function readSnapshot(bookId) {
@@ -381,6 +399,29 @@ export function createEngine(port, {
     return { snapshot: data.snapshot, totals: viewTotals(compiled.totals), events: compiled.events.length }
   }
 
+  // Phase 07 M1 / V1-01 (D142): Ledger Archive 2 of the book, read in ONE read transaction, then READ BACK from the bytes to
+  // deliver by the same reader a restore uses. `kind`:
+  //   'backup'     a restore accepts these bytes (`rules` says whether this build could also write the restored book);
+  //   'diagnostic' the copy keeps what is stored, but a restore refuses it (`reason`): never to be presented as a backup.
+  // A book whose copy cannot be produced is refused (KERNEL_*, ARCHIVE_PROJECTION_MISMATCH). Nothing is written, repaired
+  // or marked verified. A write or a change of book meanwhile → STALE_CONTEXT: the copy would describe another revision.
+  async function prepareBackup(bookId) {
+    const data = await readSnapshot(bookId)
+    const raw = await encodeArchive2(data, { phase03: accountsEnabled ? phase03 : null, digest })
+    let proof = null, reason = null
+    try {
+      proof = await decodeRestore(raw, digest, phase03)
+      requireThat(accountsEnabled || proof.snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+    } catch (error) {
+      if (!error?.code) throw error
+      proof = null
+      reason = error.code
+    }
+    compare(data.control, await run(['control'], READ, readControl))
+    return { kind: proof ? 'backup' : 'diagnostic', raw, reason, rules: proof?.rules ?? null, events: data.events.length,
+      context: { bookId: data.book.id, activeBookId: data.control.activeBookId, generation: data.control.generation, revision: data.control.revision } }
+  }
+
   async function inspectLegacy() {
     const result = await run(['control', 'books', 'archives'], WRITE, async tx => {
       const control = await readControl(tx)
@@ -402,21 +443,21 @@ export function createEngine(port, {
     context: () => run(['control'], READ, readControl),
     // FC-04 (D83): the guard lifts the barrier mark of the active book only with a proof checked here, in the write
     // transaction, on the context it read (another book, generation or revision → STALE_CONTEXT): the book is protected
-    // (nothing more can be written to it), it holds no d77 association (nothing the earlier rules could have written), or
-    // this engine replayed it with a full match on this very book, generation and revision. Otherwise
+    // (nothing more can be written to it), or
+    // this engine replayed it with a full match on this very book, generation and revision. V1-02-R: no
+    // exemption by capability, a book recovered from history may carry none that the guard knows. Otherwise
     // BOOK_VERIFICATION_REQUIRED and the mark stays.
     async clearVerification(expected) {
       const context = copyJSON(expected)
-      return run(['control', 'books', ...(EXTRA.includes('records') ? ['records'] : [])], WRITE, async tx => {
+      return run(['control', ...(EXTRA.includes('records') ? ['records'] : [])], WRITE, async tx => {
         const control = await readControl(tx)
         compare(context, control)
         const marked = unverified(control)
         if (!marked.includes(control.activeBookId)) return false
-        const book = await tx.get('books', control.activeBookId)
         const protection = EXTRA.includes('records') ? await tx.get('records', [control.activeBookId, 'protection:book']) : null
         const replayed = passed !== null && passed.bookId === control.activeBookId && passed.activeBookId === control.activeBookId &&
           passed.generation === control.generation && passed.revision === control.revision
-        requireThat(protection?.state === 'active' || !(book?.capabilities ?? []).includes('d77-association') || replayed, 'BOOK_VERIFICATION_REQUIRED')
+        requireThat(protection?.state === 'active' || replayed, 'BOOK_VERIFICATION_REQUIRED')
         const rest = marked.filter(id => id !== control.activeBookId)
         const { unverified: _, ...plain } = control
         await tx.put('control', rest.length ? { ...plain, unverified: rest } : plain)
@@ -450,22 +491,29 @@ export function createEngine(port, {
           id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled, snapshot } = await decodeBackup(raw, digest, phase03)
+      previewed = null
+      const decoded = await decodeRestore(raw, digest, phase03)
+      const { checksum, compiled, snapshot, rules, refusal } = decoded
       requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+      previewed = { raw, decoded }
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
         [field, (BigInt(amount) - BigInt(expected.totals[field])).toString()]))
       return { checksum, confirmation: await digest(canonical([checksum, expected.control])), expected: expected.control,
         counts: { accounts: compiled.accounts.length, events: compiled.events.length },
         before: expected.totals, totals, changes,
+        // V1-02: 'historical' → recoverable and readable, not writable by this build; `refusal` is the current rule that says so.
+        rules, refusal,
         // FC-06: derived dates this build rebuilds from the log differently from earlier builds (shown in the preview).
         ...(phase03?.reconstructions ? { reconstructions: phase03.reconstructions(compiled.claims) } : {}) }
     },
     async stageRestore({ bookId, raw, expected, confirmation }) {
       const context = copyJSON(expected)
-      const { snapshot, checksum, compiled } = await decodeBackup(raw, digest, phase03)
+      const kept = previewed?.raw === raw ? previewed.decoded : null
+      previewed = null
+      const { snapshot, checksum, compiled, rules } = kept ?? await decodeRestore(raw, digest, phase03)
       requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
-      return stage(bookId, snapshot, compiled, checksum, context, 'restore')
+      return stage(bookId, snapshot, compiled, checksum, context, 'restore', rules)
     },
     async stageMigration({ bookId, snapshot, expected, confirmedChecksum }) {
       const context = copyJSON(expected)
@@ -496,6 +544,7 @@ export function createEngine(port, {
         }
         await tx.put('books', { ...book, status: 'active' })
         const next = { ...current, activeBookId: bookId, ...(accountsEnabled ? { datasetVersion: book.datasetVersion ?? VERSIONS.dataset } : {}), generation: bump(current.generation), revision: bump(current.revision) }
+        if (phase03 !== null && judged.get(bookId) !== checksum) next.unverified = [...new Set([...unverified(current), bookId])].sort()
         await tx.put('control', next)
         return next
       })
@@ -712,6 +761,13 @@ export function createEngine(port, {
       const { snapshot } = await verifiedSnapshot(bookId)
       return encodeBackup(snapshot, digest, phase03)
     },
+    prepareBackup,
+    // The ordinary backup: the bytes, or an explicit refusal. A copy that would not restore is never returned as one.
+    async exportArchive(bookId) {
+      const copy = await prepareBackup(bookId)
+      if (copy.kind !== 'backup') throw Object.assign(diagnostic('BACKUP_NOT_RECOVERABLE'), { reason: copy.reason })
+      return copy.raw
+    },
     async discardCandidate(bookId, expected, checksum) {
       identifier(bookId)
       const context = copyJSON(expected)
@@ -724,7 +780,9 @@ export function createEngine(port, {
         await tx.remove('books', bookId)
         await tx.add('retired', { id: bookId })
         const revision = bump(control.revision)
-        await tx.put('control', { ...control, revision })
+        const { unverified: marks = [], ...plain } = control
+        const rest = marks.filter(id => id !== bookId)
+        await tx.put('control', { ...plain, ...(rest.length ? { unverified: rest } : {}), revision })
         return revision
       })
       signal({ type: 'candidate-discard', revision })

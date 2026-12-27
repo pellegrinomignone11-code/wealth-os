@@ -1,0 +1,175 @@
+# f8300a2 · app/p07.v2.test.mjs · Chromium, IndexedDB nativo · Node v24.24.0
+✖ P07-V201 · due recuperi simultanei: quello che fallisce non tocca quello riuscito né la spesa registrata dopo (5674.775355ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:69:38
+✖ P07-V201 · due recuperi simultanei: quello che fallisce non tocca quello riuscito né la spesa registrata dopo (5674.775355ms)
+  AssertionError [ERR_ASSERTION]: the completed recovery is still there
+  + actual - expected
+  
+    {
+      databases: [
+        'wealth-os-p06-qa',
+  -     'wealth-os-p06-qa-recupero-1'
+      ],
+  +   operations: 0
+  -   operations: 368
+    }
+  
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { databases: [ 'wealth-os-p06-qa' ], operations: 0 },
+    expected: { databases: [ 'wealth-os-p06-qa', 'wealth-os-p06-qa-recupero-1' ], operations: 368 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+✖ P07-V201 · due recuperi simultanei senza Web Locks: quello che fallisce non tocca quello riuscito né la spesa registrata dopo (5226.019715ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:69:38
+✖ P07-V201 · due recuperi simultanei senza Web Locks: quello che fallisce non tocca quello riuscito né la spesa registrata dopo (5226.019715ms)
+  AssertionError [ERR_ASSERTION]: the completed recovery is still there
+  + actual - expected
+  
+    {
+      databases: [
+        'wealth-os-p06-qa',
+  -     'wealth-os-p06-qa-recupero-1'
+      ],
+  +   operations: 0
+  -   operations: 368
+    }
+  
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { databases: [ 'wealth-os-p06-qa' ], operations: 0 },
+    expected: { databases: [ 'wealth-os-p06-qa', 'wealth-os-p06-qa-recupero-1' ], operations: 368 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+✖ P07-V201 · scheda rimasta indietro: una conferma tardiva non sostituisce il libro già recuperato; Riprova lo apre (5715.705984ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:92:1
+✖ P07-V201 · scheda rimasta indietro: una conferma tardiva non sostituisce il libro già recuperato; Riprova lo apre (5715.705984ms)
+  AssertionError [ERR_ASSERTION]: no second book takes its place
+  + actual - expected
+  
+    [
+      'wealth-os-p06-qa',
+      'wealth-os-p06-qa-recupero-1',
+  +   'wealth-os-p06-qa-recupero-2'
+    ]
+  
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ 'wealth-os-p06-qa', 'wealth-os-p06-qa-recupero-1', 'wealth-os-p06-qa-recupero-2' ],
+    expected: [ 'wealth-os-p06-qa', 'wealth-os-p06-qa-recupero-1' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+✖ P07-V202 · primo uso di una capacità con archivio già presente ma illeggibile: viene rifatto e riletto prima di scrivere (831.055672ms)
+✖ P07-V202 · primo uso di una capacità con archivio già presente ma troncato: viene rifatto e riletto prima di scrivere (710.010049ms)
+✖ P07-V202 · primo uso di una capacità con archivio già presente ma alterato: viene rifatto e riletto prima di scrivere (687.958445ms)
+ℹ tests 3
+ℹ pass 0
+ℹ fail 3
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:136:54
+✖ P07-V202 · primo uso di una capacità con archivio già presente ma illeggibile: viene rifatto e riletto prima di scrivere (831.055672ms)
+  TypeError [Error]: Cannot read properties of undefined (reading 'audit')
+
+test at app/p07.v2.test.mjs:136:54
+✖ P07-V202 · primo uso di una capacità con archivio già presente ma troncato: viene rifatto e riletto prima di scrivere (710.010049ms)
+  SyntaxError [Error]: Expected double-quoted property name in JSON at position 6706 (line 1 column 6707)
+
+test at app/p07.v2.test.mjs:136:54
+✖ P07-V202 · primo uso di una capacità con archivio già presente ma alterato: viene rifatto e riletto prima di scrivere (687.958445ms)
+  AssertionError [ERR_ASSERTION]: the bytes on the device are the book of that revision
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      'technical-equity',
+      'technical-expense',
+      'technical-income',
+      'open-bank',
+  ...
+      'd1',
+  -   'setup-fees'
+    ]
+  
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ 'technical-equity', 'technical-expense', 'technical-income', 'open-bank', 'open-saving', 'open-prepaid', 'cat-subs', 'rec-dup', 'd1' ],
+    expected: [ 'technical-equity', 'technical-expense', 'technical-income', 'open-bank', 'open-saving', 'open-prepaid', 'cat-subs', 'rec-dup', 'd1', 'setup-fees' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+✖ P07-V202 · archivio presente ma danneggiato che non si può rifare (spazio esaurito): rifiuto, nessuna modifica al libro (30727.014556ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:150:1
+✖ P07-V202 · archivio presente ma danneggiato che non si può rifare (spazio esaurito): rifiuto, nessuna modifica al libro (30727.014556ms)
+  locator.waitFor: Timeout 30000ms exceeded.
+  Call log:
+  [2m  - waiting for locator('.toast, .ed-error:not(:empty)').first() to be visible[22m
+  
+    name: 'TimeoutError',
+    log: [ "  - waiting for locator('.toast, .ed-error:not(:empty)').first() to be visible" ]
+  }
+✖ P07-V202 · migrazione e promozione: stesso controllo dell’archivio già presente (493.23112ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:164:1
+✖ P07-V202 · migrazione e promozione: stesso controllo dell’archivio già presente (493.23112ms)
+  SyntaxError [Error]: Expected double-quoted property name in JSON at position 6706 (line 1 column 6707)
+✖ P07-V202 · archivio eliminato fra due tentativi sulla stessa revisione: viene rifatto (907.815767ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+ℹ skipped 0
+
+✖ failing tests:
+
+test at app/p07.v2.test.mjs:178:1
+✖ P07-V202 · archivio eliminato fra due tentativi sulla stessa revisione: viene rifatto (907.815767ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

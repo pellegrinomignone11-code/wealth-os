@@ -119,6 +119,12 @@ export async function planningBase() {
   // D101: the payments linked to dues by their decisions (every recurrence, every due), for the recorded recurring part.
   const payments = new Set()
   for (const byDue of Object.values(base.plans.decisions ?? {})) for (const d of Object.values(byDue ?? {})) if (d) for (const p of paymentsOf(d)) payments.add(p.eventId)
+  // M0-01: a payment recorded on a financing (its installment, fee, early repayment or disbursement costs) is a due too,
+  // whether or not the financing is linked to the Radar: its interest and costs happened once, they set no daily pace.
+  for (const r of records) {
+    if (r.kind === 'p5-installment') payments.add(r.value.eventId)
+    else if (r.kind === 'p5-financing' && r.value.disbursement) payments.add(r.value.disbursement.eventId)
+  }
   const recurringOf = month => target => {
     const inLine = i => { const c = recs.get(i.recurrenceId)?.categoryId; return target === null || c === target || base.parentOf(c) === target }
     const list = monthDues(month).filter(inLine)
@@ -131,10 +137,14 @@ export async function planningBase() {
       recorded: recordedRecurring(base.all, payments, month, target, base.parentOf), open: month === cur ? openDues(cal, monthEndDate(month), spending) : 0n }
   }
   const loans = dueHook ? await dueHook(today, addDays(today, 44)) : []
+  // D101 leaves the installments still to pay out of the estimate (their split between principal and cost is known only
+  // when they are paid): the Budget says so whenever there is one by the end of the month (M0-01).
+  const installmentsDue = loans.some(i => i.date <= monthEndDate(cur)) ||
+    openDues(cal, monthEndDate(cur), i => FINANCING.has(i.kind)) > 0n
   const input = horizon => ({ today, horizon, salaryDate: salary?.date ?? null, L: liquidity.minor, complete: liquidity.complete, items: [...dues, ...cards, ...loans], reserves,
     monthConfirmed, budget: { value: budgets.get(cur)?.value ?? null, lines: base.all, parentOf: base.parentOf, recurring: recurringOf(cur), fromReserves: fromReservesOf(cur), paceAvailable: daysDeclared, paceReason, incomplete: monthRange.gap },
     autonomy: { months: usable, unclassified, expenses, essential } })
-  cache = { key, scope: base.scope, base, view, today, liquidity, ledger, reserves, records, dues, cards, salary, months: usable, budgets, input, fromReservesOf, recurringOf, monthConfirmed, monthRange, paceReason,
+  cache = { key, scope: base.scope, base, view, today, liquidity, ledger, reserves, records, dues, cards, salary, months: usable, budgets, input, fromReservesOf, recurringOf, monthConfirmed, monthRange, paceReason, installmentsDue,
     cycles: cyclesOf(records), essentialOf }
   return cache
 }

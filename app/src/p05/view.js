@@ -35,7 +35,7 @@ const stack = (parts, label) => { const pos = parts.filter(p => p.v > 0n), total
 // Real series (history): a line of the effective points, gaps where nothing was known, estimated points dotted.
 function series(points, privacy) {
   const pts = points.map(p => ({ label: p.date ? E.day(p.date).replace(/ \d{4}$/, '') : '', minor: p.netWorth, estimated: p.state === 'estimated' }))
-  return E.lineChart(pts, { height: 110, label: privacy ? 'Andamento del patrimonio netto (importi nascosti)' : 'Andamento del patrimonio netto: valori nella tabella Storico' })
+  return E.lineChart(pts, { height: 110, values: !privacy, label: privacy ? 'Andamento del patrimonio netto (importi nascosti)' : 'Andamento del patrimonio netto: valori nella tabella Storico' })
 }
 
 // ---------- 01 · Overview ----------
@@ -49,7 +49,7 @@ export function overviewView(st) {
     ${series(st.series, st.privacy)}
     ${E.segmented('p5-range', [['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['1A', '1A'], ['ALL', 'Tutto']], id => id === st.range, 'Periodo')}
     ${E.pair([{ label: 'Attività', value: money(n.assets) }, { label: 'Passività', value: money(n.liabilities) }])}
-    ${stack([{ v: n.netWorth > 0n ? n.netWorth : 0n, tone: 'a' }, { v: n.liabilities, tone: 'd' }], 'Quota delle attività coperta da passività')}
+    ${stack([{ v: n.netWorth > 0n ? n.netWorth : 0n, tone: 'a' }, { v: n.liabilities, tone: 'd' }], 'Quota delle attività coperta da passività: ' + (n.netWorth > 0n ? Number(n.liabilities * 100n / (n.netWorth + n.liabilities)) : 100) + ' per cento')}
     ${E.rows([
       ...(typeof __PHASE06__ !== 'undefined' && __PHASE06__ ? [E.row({ icon: 'trend', label: 'Previsioni', action: 'p06-open' })] : []),
       ...assetsRows.map(([k, v]) => E.row({ icon: k === 'investments' ? 'trend' : k === 'property' ? 'home' : k === 'liquidity' ? 'accounts' : 'coins', label: GROUP[k], trailing: money(v),

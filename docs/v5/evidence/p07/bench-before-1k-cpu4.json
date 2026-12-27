@@ -1,0 +1,121 @@
+{
+ "movements": 1002,
+ "commands": 1070,
+ "backupMB": 0.3,
+ "cpuSlowdown": 4,
+ "environment": {
+  "browser": "Chromium 158.0.8127.88",
+  "node": "v24.24.0",
+  "cpu": "Intel(R) Xeon(R) Processor",
+  "cpus": 4,
+  "memoryGB": 16,
+  "storage": "IndexedDB",
+  "note": "PC, not an iPhone; workers are not slowed by cpuSlowdown"
+ },
+ "pageHeapMB": 14,
+ "errors": [],
+ "results": {
+  "ripristino: anteprima": {
+   "samples": 1,
+   "ms": 923,
+   "blockMs": 444,
+   "said": false
+  },
+  "ripristino: preparazione": {
+   "samples": 1,
+   "ms": 1296,
+   "blockMs": 373,
+   "said": false
+  },
+  "ripristino: attivazione e verifica": {
+   "samples": 1,
+   "ms": 1053,
+   "blockMs": 304,
+   "said": false
+  },
+  "avvio": {
+   "samples": 1,
+   "ms": 2794,
+   "blockMs": 396,
+   "said": false
+  },
+  "Movimenti": {
+   "samples": 1,
+   "ms": 870,
+   "blockMs": 0,
+   "said": false
+  },
+  "Movimenti (di nuovo)": {
+   "samples": 1,
+   "ms": 236,
+   "blockMs": 0,
+   "said": false
+  },
+  "Analisi": {
+   "samples": 1,
+   "ms": 71,
+   "blockMs": 0,
+   "said": false
+  },
+  "Radar": {
+   "samples": 1,
+   "ms": 89,
+   "blockMs": 0,
+   "said": false
+  },
+  "Conti": {
+   "samples": 1,
+   "ms": 90,
+   "blockMs": 0,
+   "said": false
+  },
+  "Budget": {
+   "samples": 1,
+   "ms": 84,
+   "blockMs": 0,
+   "said": false
+  },
+  "Piano": {
+   "samples": 1,
+   "ms": 212,
+   "blockMs": 0,
+   "said": false
+  },
+  "Patrimonio": {
+   "samples": 1,
+   "ms": 77,
+   "blockMs": 0,
+   "said": false
+  },
+  "Previsioni": {
+   "samples": 1,
+   "ms": 1046,
+   "blockMs": 324,
+   "said": false
+  },
+  "conferma spesa": {
+   "samples": 1,
+   "ms": 577,
+   "blockMs": 180,
+   "said": false
+  },
+  "conferma retrodatata": {
+   "samples": 1,
+   "ms": 582,
+   "blockMs": 170,
+   "said": false
+  },
+  "Movimenti dopo una scrittura": {
+   "samples": 1,
+   "ms": 340,
+   "blockMs": 0,
+   "said": false
+  },
+  "esportazione verificata": {
+   "samples": 1,
+   "ms": 1224,
+   "blockMs": 859,
+   "said": false
+  }
+ }
+}

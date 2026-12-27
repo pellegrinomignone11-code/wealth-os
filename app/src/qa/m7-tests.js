@@ -1,0 +1,68 @@
+// Phase 07 · M7 — the physical tests, in the order they are done. One source for the QA Center (outcomes on the phone), for
+// the guide and for the checklist (scripts/m7-docs.mjs). Everything starts as NOT RUN; only a person changes it.
+// device: 'entrambi' | 'meno recente' (mandatory on the older iPhone, useful on the other one too).
+export const PARTS = [
+  ['A', 'Installazione e aggiornamento', 'Si parte dalla build precedente e si passa a quella nuova, come farà un utente.'],
+  ['B', 'Durabilità', 'Ciò che l’app dichiara registrato deve esserci dopo una chiusura brutale, un riavvio o un aggiornamento.'],
+  ['C', 'Copie, spazio esaurito e recupero', 'Uscire dal telefono con una copia valida e tornare indietro senza perdere nulla.'],
+  ['D', 'Accessibilità', 'VoiceOver, testo grande, movimento ridotto e importi nascosti sui flussi principali.'],
+  ['E', 'Prestazioni', 'Il registratore misura da solo tempi e blocchi mentre usi l’app con libri grandi.'],
+  ['F', 'Ritorno alla versione precedente e recupero', 'Per ultime: cambiano la build pubblicata o danneggiano apposta il libro di prova.']
+]
+export const TESTS = [
+  { id: 'M7-01', part: 'A', gate: 'G4', device: 'entrambi', title: 'Installare la build precedente', minutes: 10,
+    steps: ['Con la build precedente (V3) pubblicata, apri l’indirizzo QA in Safari.', 'Tocca Condividi → Aggiungi alla schermata Home → Aggiungi.', 'Chiudi Safari e apri l’app dall’icona appena aggiunta («WOS QA» o «WOS P06»).', 'Registra una spesa di 1 € (Nuovo → 1 → Registra).', 'Altro → QA Center → Checkpoint → Prepara C03. Aspetta che compaia IN ATTESA.'],
+    expected: 'L’app si apre a tutto schermo con il libro dimostrativo; la spesa compare in Movimenti; C03 è IN ATTESA.' },
+  { id: 'M7-02', part: 'A', gate: 'G4', device: 'entrambi', title: 'Aggiornare alla build nuova senza perdere ciò che stai scrivendo (C03)', minutes: 10,
+    steps: ['Pubblica la build nuova nello stesso progetto (guida, passo 3).', 'Sul telefono apri l’app, tocca Nuovo e digita 2 senza registrare.', 'Aspetta un minuto: la finestra non deve chiudersi né ricaricarsi.', 'Tocca Registra e chiudi la conferma.', 'Quando compare «Aggiornamento pronto», tocca Aggiorna.', 'Altro → QA Center: controlla la nuova versione e il checkpoint C03.'],
+    expected: 'La spesa da 2 € e quella da 1 € ci sono entrambe; la versione è quella nuova; C03 diventa PASS.' },
+  { id: 'M7-03', part: 'A', gate: 'G7', device: 'entrambi', title: 'Collaudo automatico completo', minutes: 15,
+    steps: ['Altro → QA Center → Full. Lascia lo schermo acceso fino alla fine.', 'Leggi «Esito della sessione».', 'Altro → Sicurezza dei dati → Questo dispositivo: annota che cosa dice «Scrittura rigorosa».'],
+    expected: 'Esito della sessione: PASS. Isolamento del libro attivo: PASS. La scrittura rigorosa è riportata così come la dichiara il browser.' },
+  { id: 'P01', part: 'B', gate: 'G2', device: 'entrambi', title: 'Venti conferme seguite da chiusura forzata o spegnimento', minutes: 40, auto: true,
+    steps: ['QA Center → P01 → «Registra e poi chiudo l’app».', 'Appena leggi CONFERMATA con il numero, chiudi subito l’app: apri il selettore delle app e scorrila via.', 'Riapri l’app e torna nel QA Center: la prova si valuta da sola.', 'Ripeti fino a 18.', 'Per le ultime due usa «Registra e poi spengo»: appena leggi CONFERMATA, forza il riavvio (volume su, volume giù, tasto laterale premuto finché compare la mela).'],
+    expected: '20 prove riuscite e 0 perse. Una sola prova persa è un FAIL.' },
+  { id: 'C01', part: 'B', gate: 'G7', device: 'entrambi', title: 'Chiusura completa e riapertura', minutes: 3,
+    steps: ['QA Center → Checkpoint → Prepara C01. Aspetta che compaia IN ATTESA.', 'Chiudi l’app dal selettore, riaprila e torna nel QA Center.'], expected: 'C01 diventa PASS da solo.' },
+  { id: 'C02', part: 'B', gate: 'G7', device: 'entrambi', title: 'Riapertura senza rete', minutes: 5,
+    steps: ['QA Center → Checkpoint → Prepara C02. Aspetta che compaia IN ATTESA.', 'Attiva la modalità aereo e chiudi l’app dal selettore.', 'Riapri l’app, registra una spesa, poi torna nel QA Center.', 'Disattiva la modalità aereo.'], expected: 'L’app funziona offline e C02 diventa PASS da solo.' },
+  { id: 'P05', part: 'B', gate: 'G7', device: 'entrambi', title: 'Riavvio del telefono', minutes: 8,
+    steps: ['Registra una spesa di 3 € e annota il patrimonio netto della Home.', 'Spegni il telefono, riaccendilo, sbloccalo e apri l’app.'], expected: 'Stessa cifra e spesa da 3 € presente.' },
+  { id: 'P03', part: 'B', gate: 'G7', device: 'entrambi', title: 'Due schede di Safari sullo stesso libro', minutes: 10,
+    steps: ['In Safari (non nell’app installata) apri l’indirizzo QA in due schede.', 'Nella scheda 1 tocca Nuovo e digita 4, senza registrare.', 'Nella scheda 2 registra una spesa di 5 €.', 'Torna nella scheda 1 e tocca Registra.', 'Apri Movimenti in entrambe le schede.'],
+    expected: 'Nelle due schede ci sono la spesa da 4 € e quella da 5 €, una volta sola. In caso di rifiuto l’app lo dice e nulla è registrato a metà.' },
+  { id: 'M7-04', part: 'C', gate: 'G3', device: 'entrambi', title: 'Copia fuori dal telefono e ripristino', minutes: 10,
+    steps: ['Altro → Sicurezza dei dati → Backup e ripristino → Prepara copia → Scarica copia di prova; salvala in File e poi su un altro dispositivo.', 'Registra una spesa di 6 €.', 'Nella stessa pagina seleziona la copia da File → Mostra anteprima ripristino.', 'Leggi l’elenco delle operazioni successive alla copia, poi Prepara ripristino → Attiva copia preparata.'],
+    expected: 'Prima della conferma l’app dice che la spesa da 6 € non è nella copia. Dopo l’attivazione la Home torna alle cifre della copia.' },
+  { id: 'M7-05', part: 'C', gate: 'G3', device: 'entrambi', title: 'Copia cifrata', minutes: 8,
+    steps: ['Prepara copia → Proteggi con passphrase: scegli una passphrase inventata, non una che usi davvero.', 'Scarica la copia cifrata.', 'Selezionala per il ripristino e scrivi una passphrase sbagliata; poi quella giusta.'],
+    expected: 'Con la passphrase sbagliata: rifiuto e nessuna modifica. Con quella giusta: anteprima con le stesse cifre.' },
+  { id: 'P02', part: 'C', gate: 'G7', device: 'entrambi', title: 'Spazio esaurito', minutes: 20, auto: true,
+    steps: ['QA Center → P02 → Riempi lo spazio. Aspetta «Spazio esaurito». Se si ferma prima, l’esito è BLOCKED.', 'Senza svuotare, chiudi il QA Center e prova a registrare una spesa di 7 €.', 'Torna nel QA Center → Svuota.', 'Registra di nuovo la spesa di 7 €.'],
+    expected: 'Con lo spazio esaurito: «Non registrata… Nulla è stato salvato» e nessuna spesa. Dopo Svuota la spesa si registra una volta sola.' },
+  ...[
+    ['M7-06', 'Home e barra in basso', ['Apri l’app e scorri tutta la Home.', 'Scorri i cinque comandi della barra.'], 'Patrimonio con «euro»; il grafico è un solo elemento con valori e date; ogni comando ha nome e stato.'],
+    ['M7-07', 'Nuovo movimento', ['Nuovo → digita un importo → apri categoria e conto → Registra.'], 'Ogni cifra è annunciata; le finestre dicono il titolo e lo sfondo non si raggiunge; la conferma è annunciata e «Annulla» si raggiunge.'],
+    ['M7-08', 'Movimenti', ['Cerca un movimento, aprilo, torna indietro.'], 'Nome, data e importo con «meno» per le uscite; al ritorno la lettura riparte da quel movimento.'],
+    ['M7-09', 'Conti e carte', ['Conti → un conto → indietro → una carta.'], 'Nome, tipo e saldo; ultime quattro cifre e importo da pagare. Sulle carte «DEBIT», «CREDIT» e l’importo si leggono bene anche a schermo poco luminoso.'],
+    ['M7-10', 'Piano, Budget e Previsioni', ['Piano → Budget → indietro → Previsioni.'], 'Percentuali e stati a parole; i grafici dicono partenza, arrivo, minimo e massimo.'],
+    ['M7-11', 'Copia e ripristino', ['Ripeti M7-04 con VoiceOver fino all’anteprima.'], 'Avanzamento, esito e collegamento per scaricare sono annunciati.'],
+    ['M7-12', 'Importi nascosti', ['Home → Nascondi gli importi.', 'Scorri Home, Patrimonio e Previsioni.', 'Tocca Mostra gli importi.'], 'Si sente «importo nascosto» e mai una cifra in euro; dopo «Mostra gli importi» tutto torna leggibile.']
+  ].map(([id, title, steps, expected]) => ({ id, part: 'D', gate: 'G6', device: 'entrambi', title: 'VoiceOver · ' + title, minutes: 6, steps, expected })),
+  { id: 'M7-13', part: 'D', gate: 'G6', device: 'entrambi', title: 'Testo grande e movimento ridotto', minutes: 12,
+    steps: ['Impostazioni → Accessibilità → Schermo e dimensioni testo → Testo più grande: porta il cursore al massimo.', 'Ripercorri Home, Nuovo, Movimenti, Conti, Piano e Altro.', 'Attiva Accessibilità → Movimento → Riduci movimento e apri tre schermate.'],
+    expected: 'Nessun testo tagliato o sovrapposto; tutti i pulsanti si raggiungono; nessuna animazione.' },
+  { id: 'M7-14', part: 'E', gate: 'G5', device: 'meno recente', title: 'Uso con 10.000 movimenti', minutes: 25, auto: true,
+    steps: ['QA Center → Libri di prova → Carica 10.000.', 'Altro → Sicurezza dei dati → Archivi di sicurezza → Anteprima del ripristino → Prepara ripristino → Attiva copia preparata.', 'QA Center → Registratore → Avvia, poi chiudi e riapri l’app.', 'Tre volte: Home, Movimenti, Radar, Analisi, Conti, Piano, Budget, Patrimonio, Previsioni; registra una spesa di oggi e una con data di un mese fa (con questo libro esercente e categoria vanno scelti).', 'QA Center → Registratore: leggi il riepilogo.'],
+    expected: 'Nessun blocco oltre 2 secondi; ogni attesa oltre 2 secondi mostra l’avanzamento.' },
+  { id: 'M7-15', part: 'E', gate: 'G5', device: 'meno recente', title: 'Verifica, copia e ripristino con 50.000 movimenti', minutes: 30, auto: true,
+    steps: ['Con il registratore attivo: QA Center → Libri di prova → Carica 50.000.', 'Ripristina il libro come in M7-14.', 'Prepara copia e scaricala.', 'Selezionala e arriva all’anteprima del ripristino.', 'Chiudi e riapri l’app; registra una spesa.'],
+    expected: 'Tutto termina, l’app non si ricarica da sola e non compare «interrotta» nel registratore. I tempi restano nel report.' },
+  { id: 'M7-16', part: 'F', gate: 'G4', device: 'entrambi', title: 'Tornare alla build precedente e di nuovo alla nuova', minutes: 15,
+    steps: ['Altro → Ricrea i dati dimostrativi, se hai ancora un libro grande.', 'Registra una spesa di 8 € e annota patrimonio netto e numero di movimenti.', 'Ripubblica la build precedente (guida, passo 5), riapri l’app e conferma l’aggiornamento.', 'Controlla le cifre e registra una spesa di 9 €.', 'Ripubblica la build nuova, conferma e controlla di nuovo.'],
+    expected: 'Le stesse cifre in ogni passaggio, le spese da 8 € e 9 € presenti, nessuna operazione persa.' },
+  { id: 'M7-17', part: 'F', gate: 'G3', device: 'entrambi', title: 'Recupero guidato con una copia arrivata da fuori', minutes: 10, auto: true,
+    steps: ['Prepara e scarica una copia; meglio se usi quella dell’altro iPhone, passata da File.', 'QA Center → Guasto di prova → Danneggia il libro di prova, e conferma.', 'L’app riaperta dice «Il libro non si apre»: scegli la copia → Controlla la copia → Recupera da questa copia.'],
+    expected: 'Nessuna cancellazione; il libro della copia si apre con le sue cifre; in Sicurezza dei dati compare l’archivio messo da parte.' }
+]
+export const OUTCOMES = ['NOT RUN', 'PASS', 'FAIL', 'BLOCKED']
