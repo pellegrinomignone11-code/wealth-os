@@ -406,7 +406,7 @@ export const P04_CSS = `
 .pl-ring .t line { stroke: var(--muted); stroke-width: 1.2; }
 .pl-ring .track { fill: none; stroke: #FFFFFF26; stroke-width: 1.2; }
 .pl-ring .arc { fill: none; stroke: var(--gold); stroke-width: 4; stroke-linecap: round; }
-.pl-ring figcaption { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; }
+.pl-ring > p { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; }
 .pl-ring .ed-figure { font-size: clamp(36px, 11vw, 48px); font-weight: 200; color: var(--money); }
 .pl-cover { margin: var(--s2) calc(-1 * var(--gutter)) 0; height: 172px; overflow: hidden; }
 .pl-cover svg { width: 100%; height: 100%; display: block; }

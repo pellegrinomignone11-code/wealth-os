@@ -43,6 +43,8 @@ Limite di V2-01: senza Web Locks due recuperi possono completarsi entrambi. Rest
 | Movimento ridotto | Nessuna animazione, anche in Conti e carte | A11Y8 |
 | Contrasto | Colori Signature invariati, tutti ≥ 4,5:1 sul nero. **Tre testi delle carte sotto soglia, v. sotto** | A11Y6 |
 
+**Identità Signature:** nell'aspetto predefinito 17 schermate sono identiche alla baseline, 0 pixel diversi (`default-look.md`).
+
 **Contrasto delle carte: requisito non soddisfatto nell'aspetto predefinito.** Misurati sui pixel: «164,39 €» 2,52:1, «CREDIT» 3,03:1, «DEBIT» 4,39:1. axe non li vede, perché stanno sopra un'immagine. Il ritocco è pronto (testo Ivory e una velatura scura sotto l'ultima riga: minimo 5,22:1), ma il test `conti.test.mjs` impone la schermata Phase 02 approvata pixel per pixel. Modificarlo è una condizione di stop della specifica. Perciò il ritocco si attiva solo con «Aumenta contrasto» del dispositivo; **estenderlo a tutti è una decisione del PO**.
 
 Lista VoiceOver pronta in `P07-VOICEOVER-CHECKLIST.md`: **NOT RUN**, da firmare in M7.
