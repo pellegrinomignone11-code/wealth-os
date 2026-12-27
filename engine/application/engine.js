@@ -292,10 +292,15 @@ export function createEngine(port, {
     try { notify(message) } catch { /* Notification does not affect a durable result. */ }
   }
 
+  // V1-02-R: prepared copies whose restore THIS engine has judged. One prepared by another build (or before a reload) is
+  // activated behind the barrier: the verdict of the rules of that time does not authorize a write today.
+  const judged = new Map()
+  const barrier = (tx, control, bookId) => tx.put('control', { ...control, unverified: [...new Set([...unverified(control), bookId])].sort() })
+
   async function stage(bookId, snapshot, compiled, checksum, expected, purpose, rules = 'current') {
     identifier(bookId)
     requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
-    return run(stores, WRITE, async tx => {
+    const staged = await run(stores, WRITE, async tx => {
       const control = await readControl(tx)
       compare(expected, control)
       requireThat(!await tx.get('retired', bookId) && !(await tx.get('retired', snapshot.lineageId))?.lineage, 'RETIRED_BOOK')
@@ -304,6 +309,9 @@ export function createEngine(port, {
       if (previous) {
         requireThat(previous.checksum === checksum && previous.status === 'candidate' && previous.purpose === purpose &&
           previous.preparedGeneration === control.generation && previous.preparedRevision === control.revision, 'BOOK_EXISTS')
+        // V1-02-R: the copy may have been prepared by a build whose rules accepted it. What counts is today's verdict: the
+        // same barrier as a new staging, in this transaction. A mark already there is never removed here.
+        if (rules === 'historical') await barrier(tx, control, bookId)
         return { bookId, checksum, resumed: true, totals: viewTotals(compiled.totals) }
       }
       if (purpose === 'migration') {
@@ -331,9 +339,11 @@ export function createEngine(port, {
       if (snapshot.archive !== null) await tx.add('archives', { bookId, id: 'source', value: snapshot.archive })
       // V1-02 (D83): valid under its frozen rules only → it enters behind the FC-04 barrier, marked in this transaction:
       // readable once activated, no write until the D83 guard has judged it (openForWrite, clearVerification).
-      if (rules === 'historical') await tx.put('control', { ...control, unverified: [...new Set([...unverified(control), bookId])].sort() })
+      if (rules === 'historical') await barrier(tx, control, bookId)
       return { bookId, checksum, resumed: false, totals: viewTotals(compiled.totals) }
     })
+    judged.set(bookId, checksum)
+    return staged
   }
 
   async function readSnapshot(bookId) {
@@ -430,21 +440,21 @@ export function createEngine(port, {
     context: () => run(['control'], READ, readControl),
     // FC-04 (D83): the guard lifts the barrier mark of the active book only with a proof checked here, in the write
     // transaction, on the context it read (another book, generation or revision → STALE_CONTEXT): the book is protected
-    // (nothing more can be written to it), it holds no d77 association (nothing the earlier rules could have written), or
-    // this engine replayed it with a full match on this very book, generation and revision. Otherwise
+    // (nothing more can be written to it), or
+    // this engine replayed it with a full match on this very book, generation and revision. V1-02-R: no
+    // exemption by capability, a book recovered from history may carry none that the guard knows. Otherwise
     // BOOK_VERIFICATION_REQUIRED and the mark stays.
     async clearVerification(expected) {
       const context = copyJSON(expected)
-      return run(['control', 'books', ...(EXTRA.includes('records') ? ['records'] : [])], WRITE, async tx => {
+      return run(['control', ...(EXTRA.includes('records') ? ['records'] : [])], WRITE, async tx => {
         const control = await readControl(tx)
         compare(context, control)
         const marked = unverified(control)
         if (!marked.includes(control.activeBookId)) return false
-        const book = await tx.get('books', control.activeBookId)
         const protection = EXTRA.includes('records') ? await tx.get('records', [control.activeBookId, 'protection:book']) : null
         const replayed = passed !== null && passed.bookId === control.activeBookId && passed.activeBookId === control.activeBookId &&
           passed.generation === control.generation && passed.revision === control.revision
-        requireThat(protection?.state === 'active' || !(book?.capabilities ?? []).includes('d77-association') || replayed, 'BOOK_VERIFICATION_REQUIRED')
+        requireThat(protection?.state === 'active' || replayed, 'BOOK_VERIFICATION_REQUIRED')
         const rest = marked.filter(id => id !== control.activeBookId)
         const { unverified: _, ...plain } = control
         await tx.put('control', rest.length ? { ...plain, unverified: rest } : plain)
@@ -526,6 +536,7 @@ export function createEngine(port, {
         }
         await tx.put('books', { ...book, status: 'active' })
         const next = { ...current, activeBookId: bookId, ...(accountsEnabled ? { datasetVersion: book.datasetVersion ?? VERSIONS.dataset } : {}), generation: bump(current.generation), revision: bump(current.revision) }
+        if (phase03 !== null && judged.get(bookId) !== checksum) next.unverified = [...new Set([...unverified(current), bookId])].sort()
         await tx.put('control', next)
         return next
       })
