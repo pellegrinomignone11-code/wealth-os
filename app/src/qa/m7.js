@@ -142,12 +142,15 @@ function startRecorder() {
     const el = event.composedPath().find(e => e.dataset && (e.dataset.action || e.dataset.tab || e.dataset.route))
     if (!el || event.composedPath().some(e => e.dataset?.qa)) return
     recorder.action = { name: el.dataset.action ? el.dataset.action + (el.dataset.action.endsWith('-go') && el.dataset.id ? ' ' + el.dataset.id : '') : 'barra ' + (el.dataset.tab ?? el.dataset.route), at: performance.now() }
-    write(s => { (s.recorder ??= { rows: {} }).open = { name: recorder.action.name, movements: recorder.size, at: now() } })
   }, true)
+  // The tap itself has its name; a step inside it (the verification, a copy) has its own label.
+  const nameOf = detail => /^(Registro l|Preparo la schermata)/.test(detail.label) && recorder.action && Math.abs(recorder.action.at - detail.since) < 1000 ? recorder.action.name : detail.label
+  // Kept until it ends: what is still here at the next opening was interrupted by the phone or by the person.
+  addEventListener('wealth:working', ({ detail }) => write(s => { ((s.recorder ??= { rows: {} }).open ??= {})[detail.since] = { name: nameOf(detail), movements: recorder.size, at: now() } }))
   addEventListener('wealth:worked', ({ detail }) => {
-    const tap = recorder.action && Math.abs(recorder.action.at - detail.since) < 1000 && /^(Registro|Preparo la schermata)/.test(detail.label) ? recorder.action.name : detail.label
+    const tap = nameOf(detail)
     note_(tap, detail.ms, blockSince(detail.since), (recorder.said ?? 0) >= detail.since)
-    write(s => { if (s.recorder) delete s.recorder.open })
+    write(s => { if (s.recorder?.open) delete s.recorder.open[detail.since] })
     void movements().then(n => { recorder.size = n })
   })
   // The opening of the app: from the navigation to the Home.
@@ -161,7 +164,7 @@ function startRecorder() {
 }
 { // An operation still open at the opening of the app: the app was closed or reloaded by the phone in the middle of it.
   const s = read()
-  if (s.recorder?.open) write(x => { (x.recorder.interrupted ??= []).push(x.recorder.open); delete x.recorder.open })
+  if (s.recorder?.open) write(x => { (x.recorder.interrupted ??= []).push(...Object.values(x.recorder.open)); delete x.recorder.open })
   if (s.recorder?.enabled) startRecorder()
 }
 const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]

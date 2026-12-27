@@ -12,7 +12,12 @@ after(() => h?.close())
 
 const act = (action, id) => `[data-action=${action}]${id === undefined ? '' : `[data-id="${id}"]`}`
 const tab = id => `nav [data-tab=${id}]`
-const press = async (page, ...selectors) => { for (const s of selectors) { await page.locator(s).first().click(); await page.waitForTimeout(250) } }
+// A tap is over when the app says so (worker/progress.js), however slow the computer is: a fixed wait read the screen before.
+const press = async (page, ...selectors) => { for (const s of selectors) {
+  await page.evaluate(() => { globalThis.tapDone = new Promise(ok => addEventListener('wealth:worked', e => { if (/^(Registro l|Preparo la schermata)/.test(e.detail.label)) ok(true) })) }) // not a step inside it
+  await page.locator(s).first().click()
+  assert.ok(await Promise.race([page.evaluate(() => tapDone), new Promise(ok => setTimeout(ok, 30000, false))]), s + ': the tap never ended')
+} }
 // Everything the browser hands to a screen reader: names, values, descriptions.
 async function heard(page) {
   const cdp = page.cdp ??= await page.context().newCDPSession(page)

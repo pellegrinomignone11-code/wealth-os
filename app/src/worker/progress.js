@@ -24,14 +24,15 @@ function draw() {
   detail.textContent = rows ? number(rows) + ' righe scritte' : total && commands >= total ? 'Ultimi controlli' : commands ? number(commands) + (total ? ' di ' + number(total) : '') + ' operazioni rilette' : ''
 }
 export function begin(label) {
-  const key = {}
-  running.set(key, { label, since: performance.now(), progress: null })
+  const key = {}, since = performance.now()
+  running.set(key, { label, since, progress: null })
+  // For the QA Center of the test package only (qa/m7.js): what runs and how long, never the figures.
+  const tell = (name, detail) => { if (typeof document !== 'undefined') dispatchEvent(new CustomEvent(name, { detail: { label, since, ...detail } })) }
+  tell('wealth:working')
   timer ??= setInterval(draw, 200)
   return {
     update: progress => { const r = running.get(key); if (r) r.progress = progress },
-    end: () => { const r = running.get(key); running.delete(key)
-      // For the QA Center of the test package only (qa/m7.js): how long, never what.
-      if (r && typeof document !== 'undefined') dispatchEvent(new CustomEvent('wealth:worked', { detail: { label: r.label, since: r.since, ms: performance.now() - r.since } }))
+    end: () => { if (running.delete(key)) tell('wealth:worked', { ms: performance.now() - since })
       if (!running.size) { clearInterval(timer); timer = null } draw() }
   }
 }
