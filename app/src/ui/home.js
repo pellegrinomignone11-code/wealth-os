@@ -3,6 +3,7 @@
 import { brand, disclosure, escape, figurePair, ICON, ICON_LARGE, listRow, money, plain, sectionHead, sparkline } from './components.js'
 import { glyph } from './glyphs.js'
 import { QA_BUILD } from '../app/data.js'
+import { reminderRow } from '../security/view.js'
 
 const longDate = date => new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
 const monthName = date => new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { month: 'long', timeZone: 'UTC' }).replace(/^./, c => c.toUpperCase())
@@ -44,6 +45,7 @@ export function homeView(d, { privacy, open, holdLabel, radar = null }) {
       ${figurePair([{ icon: 'coins', label: 'Liquidità', value: money(d.cash) }, { icon: 'accounts', label: 'Debiti', value: money(d.debts) }])}
     </section>
 
+    ${reminderRow(d.backup)}
     <section class="block">
       <div class="dominant">
         <div class="dominant-head">${glyph('shield', ICON_LARGE, 'accent')}<p class="label">Disponibilità prudenziale</p></div>

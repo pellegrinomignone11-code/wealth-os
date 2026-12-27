@@ -57,6 +57,8 @@ Corretto subito, secondo il principio 3: il controllo D68 rileggeva l'intero lib
 | EB-32 | Aperto · bassa (Phase 05, C4) | Il collegamento finanziamento ↔ ricorrenza non si scioglie da interfaccia; i due calendari possono avere date diverse (vale quello della ricorrenza) | Le rate collegate pagano le scadenze della ricorrenza; nessuna doppia scadenza | `core.test.js` | Scollegamento datato con anteprima | Decisione del PO |
 | EB-33 | Aperto · bassa (Phase 05, C5) | La scomposizione crea solo strumenti (non beni) dall'interfaccia; il motore accetta anche beni | — | `core.test.js` | Scelta del tipo di posizione nella vista | — |
 | EB-34 | Aperto · bassa (Phase 05, C1) | Un'erogazione registrata con importi errati si corregge annullando e registrando di nuovo (solo prima della prima rata) | Annullamento tracciato, nessuna cancellazione | `core.test.js` | Correzione tipizzata dell'erogazione | — |
+| EB-35 | Aperto · bassa (Phase 07, M4) | Gli archivi di sicurezza non hanno una politica di conservazione automatica | Una riga per capacità nuova o migrazione; ognuna vale quanto un backup del libro | `p07.update.test.mjs` AG4 (un solo archivio per primo uso) | Limite di numero o età, con conferma | Decisione del PO |
+| EB-36 | Aperto · media (Phase 07, M3–M4) | Costo della cifratura e dell'archivio di sicurezza su libri grandi | Libro dimostrativo (303 movimenti): giro cifrato completo sotto 1 s (Node); 10.000 movimenti NOT RUN | `p07.vault.test.js` | Misura e soglie in M5 | M5 |
 
 ## 3. Regole del registro
 

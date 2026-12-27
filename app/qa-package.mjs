@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build as bundle } from 'esbuild'
+import { withPolicy } from './csp.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const output = process.argv[2]
@@ -74,7 +75,7 @@ writeFileSync(join(dir, 'sw.js'), `// Experience QA service worker (F002-3).
 // - Precache of this build, canonical URLs only, fetched past the HTTP cache; any non-OK answer fails the install.
 // - A redirected answer is stored as a clean copy under its canonical URL (Safari refuses redirected responses for
 //   navigations); every navigation inside the scope is answered with the cached './'.
-// - The new worker WAITS: the page tells it to take over only when no sheet is open, so no draft is ever lost.
+// - The new worker WAITS: the page tells it when to take over, never while a draft is open, so no draft is ever lost.
 // - The page can ask which build controls it ('VERSION').
 const VERSION = ${JSON.stringify(version)}
 const CACHE = ${JSON.stringify(CACHE_PREFIX)} + VERSION
@@ -134,12 +135,31 @@ const tail = `<p class="qa-mark" aria-hidden="true">QA</p>
     const version = await new Promise(resolve => { channel.port1.onmessage = event => resolve(event.data); sw.controller.postMessage('VERSION', [channel.port2]); setTimeout(() => resolve(null), 3000) })
     qa.worker = { state: version === qa.version ? 'attivo' : version ? 'versione diversa' : 'non risponde', version }
   }
-  const apply = registration => { if (registration.waiting && sw.controller) whenIdle(() => registration.waiting?.postMessage('SKIP_WAITING')) }
+${PHASE06 ? `  // Phase 07 M4 (D147): the new build waits. It takes over when the person confirms in the app (wealthUpdate, which first
+  // waits for every write in progress) or at the next opening, once every tab is closed. Never by itself.
+  let taken = null
+  let controlled = hadController // also the tab that installed the first worker receives the following updates
+  const apply = registration => {
+    if (!registration.waiting || !sw.controller) return
+    const offer = () => window.wealthUpdate.ready(() => new Promise((resolve, reject) => {
+      if (!registration.waiting) return reject(new Error('NO_UPDATE'))
+      const late = setTimeout(() => { taken = null; reject(new Error('UPDATE_TIMEOUT')) }, 15000)
+      taken = () => { clearTimeout(late); resolve() }
+      registration.waiting.postMessage('SKIP_WAITING')
+    }))
+    if (window.wealthUpdate) offer()
+    else addEventListener('wealth:update', offer, { once: true })
+  }
+  sw.addEventListener('controllerchange', () => {
+    if (!controlled) { controlled = true; check(); return } // first install: nothing to reload
+    if (taken) taken() // the tab that confirmed: the app reloads itself
+    else window.wealthUpdate?.outdated() // another tab confirmed: this one becomes read-only
+  })` : `  const apply = registration => { if (registration.waiting && sw.controller) whenIdle(() => registration.waiting?.postMessage('SKIP_WAITING')) }
   let reloading = false
   sw.addEventListener('controllerchange', () => {
     if (!hadController) { check(); return } // first install: nothing to reload
     whenIdle(() => { if (!reloading) { reloading = true; location.reload() } })
-  })
+  })`}
   addEventListener('load', async () => {
     try {
       const registration = await sw.register('sw.js')
@@ -155,7 +175,9 @@ const tail = `<p class="qa-mark" aria-hidden="true">QA</p>
 </script>`
 let html = readFileSync(join(dir, 'index.html'), 'utf8')
 html = html.replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="icon.svg" type="image/svg+xml">').replace(/<title>[^<]*<\/title>/, `<title>${NAME}</title>`).replace('</head>', head + '\n</head>').replace('</body>', tail + '\n</body>')
-writeFileSync(join(dir, 'index.html'), html)
+writeFileSync(join(dir, 'index.html'), PHASE06 ? withPolicy(html) : html)
+// The header adds what a meta policy cannot say (no framing) and keeps the answers from leaking or being reinterpreted.
+if (PHASE06) writeFileSync(join(stage, '_headers'), `/${SCOPE}/*\n  Content-Security-Policy: frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n`)
 writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>${NAME}</title><a href="/${SCOPE}/">Apri ${NAME}</a>`)
 
 // BUILD.json: exact commit and SHA-256 of every file, for the check between sources and artifact (verify-qa-package.mjs).

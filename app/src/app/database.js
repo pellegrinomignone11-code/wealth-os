@@ -17,6 +17,8 @@ export const ENGINE_EXTENSION = typeof __PHASE06__ !== 'undefined' && __PHASE06_
 if (typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true) await import('../../../engine/compat/rules-p06.js')
 else if (typeof __PHASE05__ !== 'undefined' && __PHASE05__ === true) await import('../../../engine/compat/rules-p05.js')
 else if (typeof __PHASE04__ !== 'undefined' && __PHASE04__ === true) await import('../../../engine/compat/rules-p04.js')
+// Phase 07 M4 (D22): copies for an earlier release, checked by its frozen decoder; only in the build that carries them.
+export const LEGACY_EXPORT = typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true ? await import('../../../engine/compat/legacy-export.js') : null
 export const DATABASE_VERSION = typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true ? PHASE03.versions.database : ACCOUNT_VERSIONS.database
 export const openBookDatabase = options => typeof __PHASE03__ !== 'undefined' && __PHASE03__ === true
   ? openPhase03IndexedDB(options, ENGINE_EXTENSION) : openAccountsIndexedDB(options)

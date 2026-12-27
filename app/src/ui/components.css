@@ -208,3 +208,14 @@
 .empty-state svg { width: 32px; height: 32px; margin-bottom: var(--s2); }
 .empty-state p:not(.caption) { font-size: var(--t-heading); color: var(--ivory); }
 .more-measure { margin-top: var(--s5); }
+
+/* Phase 07 M3–M4: «Sicurezza dei dati», guided recovery, update banner. */
+.security .body-muted, .flow .details .body-muted { text-align: left; }
+.security .details + .details { border-top: 1px solid var(--line); }
+.security a.secondary, .flow a.secondary { text-decoration: none; }
+.security .line > span:last-child { flex: none; text-align: right; }
+.plain-list { margin: 0; padding-left: 1.1em; display: grid; gap: var(--s2); color: var(--muted); font-size: var(--t-body); }
+.update-banner { position: fixed; left: var(--gutter); right: var(--gutter); bottom: calc(env(safe-area-inset-bottom) + 96px); z-index: 8; max-width: 472px; margin: 0 auto;
+  display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--radius); background: #11151A; border: 1px solid var(--line); color: var(--ivory); font-size: var(--t-body); }
+.update-banner.outdated { top: calc(env(safe-area-inset-top) + 56px); bottom: auto; }
+.update-banner p { margin: 0; }

@@ -5,6 +5,7 @@ import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withPolicy } from './csp.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -21,7 +22,9 @@ const result = await build({ entryPoints: [join(here, 'src/main.js')], bundle: t
   loader: { '.css': 'text' } }) // qa.css of Conti e Carte goes into its Shadow DOM as text
 const code = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 const css = ['tokens.css', 'components.css'].map(file => readFileSync(join(here, 'src/ui', file), 'utf8')).join('\n')
-const page = readFileSync(join(here, 'template.html'), 'utf8').replace('/*CSS*/', () => css).replace('/*BUNDLE*/', () => code)
+const plain = readFileSync(join(here, 'template.html'), 'utf8').replace('/*CSS*/', () => css).replace('/*BUNDLE*/', () => code)
+// The QA packages of the closed phases (Foundation, 03, 04, 05) stay as they were accepted: no policy added to them.
+const page = !qa || phase06 ? withPolicy(plain) : plain
 mkdirSync(join(out, 'assets'), { recursive: true })
 writeFileSync(join(out, 'index.html'), page)
 copyFileSync(join(root, 'engine/accounts/qa/fonts/Manrope-Variable.woff2'), join(out, 'assets/Manrope-Variable.woff2'))

@@ -1,5 +1,6 @@
 // Phase 03 · M1 Smart Transaction History — state and actions, wired into the app by main.js in Phase 03 builds only.
 // Writes only through existing engine contracts (money.reverse, refund); every other interaction is read-only.
+import { SAFETY_MESSAGES } from '../security/messages.js'
 import * as data from '../app/data.js'
 import { applyFilters, EMPTY_FILTERS, euroToMinor, filterProblems, monthSummary, PROBLEM_TEXT, toCsv } from './model.js'
 import { availableOf, effectiveOf, readHistory, reclassifyMovement, refundMovement, refundPreview, reverseMovement, saveMetadata, splitMovement } from './source.js'
@@ -214,6 +215,7 @@ function validateRefund(s) {
 }
 // Engine refusals as the person reads them; any other code is shown as is by the app.
 const MESSAGES = {
+  ...SAFETY_MESSAGES,
   REFUND_EXCEEDS_RESIDUAL: 'Supera il residuo rimborsabile.', REFUND_EXCEEDS_CATEGORY: 'Supera il residuo di una categoria.',
   REFUND_CATEGORY_NOT_IN_ORIGINAL: 'Categoria non presente nel movimento.', REFUND_ALLOCATION_INVALID: 'Controlla gli importi per categoria.',
   REFUND_RESIDUALS_CHANGED: 'I residui sono cambiati: controlla la nuova ripartizione e conferma di nuovo.',
@@ -275,7 +277,7 @@ const csvDownload = (movements, h) => {
 const commandId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
 const say = error => error?.code ?? 'Operazione non completata'
-const BULK_MESSAGES = { STALE_CONTEXT: 'Qualcosa è cambiato dopo l’anteprima: nulla è stato registrato. Rifai l’anteprima.', INVALID_PLAN: 'Selezione troppo ampia o non valida.',
+const BULK_MESSAGES = { ...SAFETY_MESSAGES, STALE_CONTEXT: 'Qualcosa è cambiato dopo l’anteprima: nulla è stato registrato. Rifai l’anteprima.', INVALID_PLAN: 'Selezione troppo ampia o non valida.',
   CATEGORY_ARCHIVED: 'La categoria è archiviata.', BOOK_CHANGED: 'Il libro attivo è cambiato: nulla è stato registrato.' }
 export const historyActions = {
   // P03-T4: multiple operations on the selection, with a preview and one atomic plan.

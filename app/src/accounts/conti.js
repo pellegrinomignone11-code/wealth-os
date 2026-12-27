@@ -6,9 +6,11 @@
 // - Home, Patrimonio, Nuovo and Altro belong to the app; the Phase 02 QA tools (performance, certification,
 //   diagnostics, sample data, Phase 01 fixture) are replaced by the QA Center and are not here;
 // - backup and restore cover the whole book; the QA-only parts of that screen exist only in the QA build.
+import { SAFETY_MESSAGES } from '../security/messages.js'
 import { reconciliationToken } from '../../../engine/accounts/commands.js'
 import { button, cents, euro as phase02Euro, field, group, make, today } from '../../../engine/accounts/qa/forms.js'
 import { icon, informationLabel } from '../../../engine/accounts/qa/signature.js'
+import { MIN_PASSPHRASE, openVault, sealBackup } from '../../../engine/compat/vault.js'
 import phase02Css from '../../../engine/accounts/qa/qa.css'
 
 // ---------- Signature formatting (Design System § 9, § 12): the same figures and dates as Home and Quick Entry ----------
@@ -44,7 +46,9 @@ let engine
 let root
 let screen
 let status
-let hooks = { navigate: () => {}, changed: () => {}, activated: async () => false, qa: false, categories: () => [], feeCategory: () => null }
+// The screen on its own (Phase 02 shell): no reminder, no encrypted copy, no safety archive.
+const COPIES = { diagnostic: async () => null, downloaded: () => {}, missing: async () => ({ count: 0, rows: [] }), openCopy: async file => { if (file.size > 192 * 1024 * 1024) throw new Error('Seleziona una copia valida.'); return file.text() }, preloaded: () => null, archive: async () => {} }
+let hooks = { ...COPIES, navigate: () => {}, changed: () => {}, activated: async () => false, qa: false, categories: () => [], feeCategory: () => null }
 // The book's categories (UF2): Phase 02 offered the two generic test categories; the app's book has the Signature ones.
 const categoryField = (form, kind, label = 'Categoria') => {
   const options = hooks.categories(kind)
@@ -59,6 +63,7 @@ let detailId
 let busy = false
 let blocked = false
 let lastExportDigest
+let preview = null // the copy being previewed: a safety archive opened from «Sicurezza dei dati»
 let downloadURL
 const errors = {
   // FC Final Corrective: readable messages instead of codes (D83 protection, D87 book changed under a preview).
@@ -81,6 +86,13 @@ const errors = {
   CHECKSUM_MISMATCH: 'Il file è danneggiato o modificato: non può essere ripristinato. Nulla è stato modificato.',
   INVALID_JSON: 'Il file è incompleto o danneggiato: non può essere ripristinato. Nulla è stato modificato.',
   BACKUP_FROM_NEWER_RELEASE: 'Questa copia viene da una versione più recente di Wealth OS. Aggiorna l’app per ripristinarla. Nulla è stato modificato.',
+  PASSPHRASE_TOO_SHORT: 'Scegli una passphrase più lunga: almeno ' + MIN_PASSPHRASE + ' caratteri. Quattro o più parole a caso funzionano bene.',
+  PASSPHRASE_REQUIRED: 'Questa copia è cifrata: inserisci la passphrase.',
+  VAULT_OPEN_FAILED: 'La passphrase non è corretta oppure il file è stato modificato. Nulla è stato modificato nel libro.',
+  INVALID_VAULT: 'Questa copia cifrata è danneggiata o non è valida. Nulla è stato modificato.',
+  ENCRYPTION_NOT_ENABLED: 'Le copie cifrate non sono ancora attive in questa versione.',
+  BACKUP_SIZE: 'Il file è troppo grande per essere una copia di Wealth OS.',
+  ...SAFETY_MESSAGES,
   BOOK_UNVERIFIED: 'Libro non ancora verificato da questa versione: nessuna modifica è stata salvata. Riapri la pagina.',
   SENSITIVE_TEXT: 'Rimuovi le informazioni riservate e riprova.',
   INVALID_PARTIAL_IDENTIFIER: 'Inserisci solo le ultime quattro cifre.',
@@ -716,9 +728,48 @@ function refundForm(row, accountId) {
   })
 }
 
+// D148: the later operations a copy does not hold.
+function laterOperations({ same, count, rows }) {
+  const box = make('div')
+  box.dataset.later = String(count)
+  box.append(note((same ? 'Questa copia non contiene ' + (count === 1 ? 'un’operazione registrata' : count + ' operazioni registrate') + ' nel libro attuale' : 'Questa copia viene da un altro libro: non contiene ' + (count === 1 ? 'l’operazione' : 'le ' + count + ' operazioni') + ' del libro attuale') +
+    '. Il libro attuale resta conservato su questo dispositivo, non attivo.'))
+  const list = make('ul')
+  for (const row of rows) list.append(make('li', day(row.date) + ' · ' + row.label + (row.minor ? ' · ' + euro(row.minor) : '')))
+  if (count > rows.length) list.append(make('li', 'e altre ' + (count - rows.length)))
+  box.append(list)
+  return box
+}
+
 async function hash(raw) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
   return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')
+}
+// D145: optional, recommended, explicit. The file is opened again with the passphrase and read as a restore would read it
+// BEFORE it is offered. The passphrase lives in the two fields only and is cleared as soon as it has been used.
+function encryptForm(copy, outcome) {
+  const form = formFor()
+  form.dataset.vault = ''
+  form.append(note('Senza la passphrase questa copia non si apre più: nessuno può recuperarla, nemmeno Wealth OS. Conservala in un posto diverso dal file.'))
+  const first = field(form, 'passphrase', 'Passphrase (almeno ' + MIN_PASSPHRASE + ' caratteri)', { type: 'password', required: true, autocomplete: 'new-password' })
+  const second = field(form, 'passphrase2', 'Ripeti la passphrase', { type: 'password', required: true, autocomplete: 'new-password' })
+  configureForm(form, 'Crea copia cifrata', async () => {
+    if (first.value !== second.value) throw new Error('Le due passphrase non coincidono.')
+    const sealed = await sealBackup(copy.raw, first.value)
+    const opened = await openVault(sealed, first.value)
+    if (opened !== copy.raw) throw new Error('La prova di apertura non è riuscita: la copia cifrata non è stata creata.')
+    await engine.previewRestore(opened)
+    first.value = second.value = ''
+    if (downloadURL) URL.revokeObjectURL(downloadURL)
+    downloadURL = URL.createObjectURL(new Blob([sealed], { type: 'application/json' }))
+    const link = make('a', 'Scarica copia cifrata')
+    link.href = downloadURL
+    link.download = 'Wealth-OS-Copia-cifrata-' + today() + '.json'
+    link.addEventListener('click', () => hooks.downloaded({ bookId: copy.context.bookId, events: copy.events, encrypted: true }))
+    outcome.replaceChildren(note('Copia cifrata verificata: ' + copy.events + ' movimenti, aperta con la passphrase e riletta come in un ripristino.'), link)
+  })
+  outcome.append(form)
+  first.focus()
 }
 function recovery() {
   const qa = hooks.qa
@@ -732,7 +783,11 @@ function recovery() {
     area.querySelector('[data-copy]')?.remove()
     if (downloadURL) URL.revokeObjectURL(downloadURL)
     downloadURL = undefined
-    const copy = await engine.prepareBackup()
+    const copy = await engine.prepareBackup().catch(async error => {
+      const rows = /^(KERNEL_|ARCHIVE_PROJECTION)/.test(error?.code ?? '') ? await hooks.diagnostic(error.code) : null
+      if (!rows) throw error
+      return rows
+    })
     const outcome = make('div')
     outcome.dataset.copy = copy.kind
     const offer = (label, name) => {
@@ -740,6 +795,8 @@ function recovery() {
       const link = make('a', label)
       link.href = downloadURL
       link.download = name
+      // D146: the download of a verified copy sets «ultima copia»; a diagnostic copy never does.
+      if (copy.kind === 'backup') link.addEventListener('click', () => hooks.downloaded({ bookId: copy.context.bookId, events: copy.events }))
       outcome.append(link)
     }
     if (copy.kind === 'backup') {
@@ -747,6 +804,10 @@ function recovery() {
       outcome.append(note('Copia verificata: ' + copy.events + ' movimenti, riletta come in un ripristino.' +
         (copy.rules === 'historical' ? ' Il libro segue regole precedenti: dopo un ripristino si consulta in sola lettura.' : '')))
       offer(qa ? 'Scarica copia di prova' : 'Scarica copia', qa ? 'Wealth-OS-Accounts-Dati-di-prova.json' : 'Wealth-OS-Copia-' + today() + '.json')
+      if (__QA_BUILD__ && qa) { // D145: not for real data before the independent technical verification
+        const protect = button('Proteggi con passphrase (consigliato)', () => { protect.remove(); encryptForm(copy, outcome) })
+        outcome.append(protect)
+      }
     } else {
       const warning = make('div')
       warning.setAttribute('role', 'alert')
@@ -762,13 +823,10 @@ function recovery() {
   })))
   const form = formFor()
   const file = field(form, 'backup', qa ? 'Seleziona copia di prova' : 'Seleziona una copia', { type: 'file', accept: '.json,application/json' })
-  configureForm(form, 'Mostra anteprima ripristino', async () => {
-    // QA build: only the copy made in this session (Phase 02 rule). Normal build: any copy; the engine verifies it.
-    if (!file.files[0] || file.files[0].size > 192 * 1024 * 1024 || (qa && !lastExportDigest))
-      throw new Error(qa ? 'Prepara una copia di prova in questa sessione e selezionala.' : 'Seleziona una copia valida.')
-    const raw = await file.files[0].text()
-    if (qa && await hash(raw) !== lastExportDigest) throw new Error('Scegli la copia di prova appena creata.')
+  let secret = null
+  const show_ = async raw => {
     const restore = await engine.previewRestore(raw)
+    const later = await hooks.missing(raw)
     form.querySelector('[data-restore]')?.remove()
     const details = make('div')
     details.dataset.restore = ''
@@ -776,6 +834,8 @@ function recovery() {
     const rebuilt = restore.reconstructions ?? []
     const day = date => date.split('-').reverse().slice(0, 2).join('/')
     details.append(named('Patrimonio nella copia', euro(restore.totals.netWorth)), note(restore.counts.events + ' movimenti nella copia.'),
+      // D148: what the current book holds and this copy does not, before any confirmation.
+      ...(later.count ? [laterOperations(later)] : []),
       ...(restore.rules === 'historical' ? [note('Copia valida con le regole con cui è stata scritta, non con tutte quelle di questa versione. Dopo l’attivazione si consulta in sola lettura; il libro attuale resta conservato.')] : []),
       ...(rebuilt.length ? [note('Date ricostruite: ' + (rebuilt.length === 1 ? 'per una scadenza' : 'per ' + rebuilt.length + ' scadenze') +
         ' la data di pagamento sarà la più recente tra i pagamenti validi, non quella dell’ultimo pagamento registrato (' +
@@ -788,7 +848,27 @@ function recovery() {
         feedback('Copia preparata. I dati attivi sono ancora quelli precedenti.')
       }), true))
     form.append(details)
+  }
+  configureForm(form, 'Mostra anteprima ripristino', async () => {
+    // QA build: only the copy made in this session (Phase 02 rule). Normal build: any copy; the engine verifies it.
+    if (!file.files[0] || (qa && !lastExportDigest))
+      throw new Error(qa ? 'Prepara una copia di prova in questa sessione e selezionala.' : 'Seleziona una copia valida.')
+    let raw
+    try { raw = await hooks.openCopy(file.files[0], secret?.value ?? '') } catch (error) {
+      if (error.code === 'PASSPHRASE_REQUIRED' && !secret) secret = field(form, 'open-passphrase', 'Passphrase della copia', { type: 'password', autocomplete: 'current-password' })
+      throw error
+    }
+    if (secret) secret.value = ''
+    if (qa && await hash(raw) !== lastExportDigest) throw new Error('Scegli la copia di prova appena creata.')
+    await show_(raw)
   })
+  preview = hooks.preloaded() ?? preview
+  if (preview) { // a safety archive kept by this device: same preview, same confirmations
+    const { raw, label } = preview
+    preview = null
+    form.prepend(note(label))
+    void guarded(() => show_(raw))
+  }
   const prepared = catalog.books.filter(book => book.status === 'candidate')
   if (prepared.length && !catalog.control.purge) {
     const section = panel('Copie preparate', note('Quando attivi una copia, i dati attivi restano come copia precedente.'))
@@ -815,6 +895,7 @@ function recovery() {
   if (catalog.control.datasetVersion === 1) {
     const section = panel('Copia della versione precedente', note('Puoi consultarla. Per registrare nuovi movimenti, prepara una copia compatibile.'))
     section.append(button('Prepara copia compatibile', () => void guarded(async () => {
+      await hooks.archive() // D147: verified copy first, otherwise nothing is prepared
       await engine.stagePromotion(newId(), catalog.control)
       await refresh()
       show('recovery')
@@ -996,9 +1077,10 @@ $ [data-copy] { display: grid; gap: 12px; justify-items: start; margin-top: 16px
 $ [data-copy] p, $ [data-copy] h2 { margin: 0; }
 $ [data-copy] [role=alert] { display: grid; gap: 8px; }
 `.replaceAll('$ ', ':host(:not([data-route="accounts"])) ').replaceAll(', :host(:not([data-route="accounts"])) ', ', :host(:not([data-route="accounts"])) ')
-export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, activated, qa = false, categories, feeCategory }) {
+export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, activated, diagnostic, downloaded, missing, openCopy, preloaded, archive, qa = false, categories, feeCategory }) {
   engine = shared
-  hooks = { navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), activated: activated ?? (async () => false), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
+  hooks = { diagnostic: diagnostic ?? COPIES.diagnostic, downloaded: downloaded ?? COPIES.downloaded, missing: missing ?? COPIES.missing, openCopy: openCopy ?? COPIES.openCopy, preloaded: preloaded ?? COPIES.preloaded, archive: archive ?? COPIES.archive,
+    navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), activated: activated ?? (async () => false), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
   if (!host.shadowRoot) {
     const shadow = host.attachShadow({ mode: 'open' })
     for (const type of ['input', 'change']) shadow.addEventListener(type, event => { if (event.target.closest?.('form')) dirty = true })

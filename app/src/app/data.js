@@ -24,11 +24,15 @@ import { setCategoryIcons } from '../ui/glyphs.js'
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
 export { DATABASE } from './database.js'
 import { DATABASE, ENGINE_EXTENSION, openBookDatabase } from './database.js'
+import { archiveBeforeUpgrade, copyOf, currentDatabase, dropDatabase, isCompanion, nextRecovery, saveSafetyArchive } from '../security/archives.js'
+import { refuseNewerBook, safeguard, verifiedCopy } from '../security/safeguard.js'
+import { lockedPort } from '../security/update.js'
+import { isVault, MAX_VAULT_BYTES, openVault } from '../../../engine/compat/vault.js'
 // Build variant (app/build.mjs --qa): only QA builds prepare the synthetic demo book and carry the QA Center.
 export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
 const PREFERENCES = 'wealth-os-experience-ui-v1' // interface preferences only, never financial data
 const zone = 'Europe/Rome'
-export const store = { choices: { methods: {}, expense: [], income: [], categories: {}, expenseCategories: [], incomeCategories: [] }, engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {}, legacy: [], legacyAcknowledged: null }
+export const store = { choices: { methods: {}, expense: [], income: [], categories: {}, expenseCategories: [], incomeCategories: [] }, engine: null, port: null, index: [], holds: {}, timings: [], dismissed: [], linked: {}, legacy: [], legacyAcknowledged: null, backups: {}, database: DATABASE }
 const ctx = () => ({ engine: store.engine, port: store.port })
 
 export function now() {
@@ -53,7 +57,7 @@ function readPreferences() {
   try { return JSON.parse(globalThis.localStorage?.getItem(PREFERENCES) ?? 'null') ?? {} } catch { return {} }
 }
 function savePreferences() {
-  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ dismissed: store.dismissed, linked: store.linked, timings: store.timings, legacyAcknowledged: store.legacyAcknowledged })) }
+  try { globalThis.localStorage?.setItem(PREFERENCES, JSON.stringify({ dismissed: store.dismissed, linked: store.linked, timings: store.timings, legacyAcknowledged: store.legacyAcknowledged, backups: store.backups })) }
   catch { /* preferences only: a failure changes no figure */ }
 }
 
@@ -150,7 +154,7 @@ function connectTabs() {
   }
 }
 const pick = p => ({ holds: p.holds ?? store.holds, dismissed: p.dismissed ?? store.dismissed, linked: p.linked ?? store.linked, timings: p.timings ?? store.timings,
-  legacyAcknowledged: p.legacyAcknowledged ?? store.legacyAcknowledged })
+  legacyAcknowledged: p.legacyAcknowledged ?? store.legacyAcknowledged, backups: p.backups ?? store.backups })
 
 // ---------- Legacy archives (F002-2) ----------
 // Data of an earlier Wealth OS build on this origin: the pre-D35 Signature record in localStorage, or another Wealth OS
@@ -164,7 +168,7 @@ async function detectLegacy() {
   try {
     // The QA runner's synthetic databases (wealth-os-qa-runner-v1-<uuid>) are not archives of an earlier build.
     for (const { name } of await globalThis.indexedDB?.databases?.() ?? []) {
-      if (name && name !== DATABASE && /wealth/i.test(name) && !name.startsWith('wealth-os-qa-runner-')) found.push('archivio IndexedDB ' + name)
+      if (name && name !== DATABASE && /wealth/i.test(name) && !name.startsWith('wealth-os-qa-runner-') && !isCompanion(name)) found.push('archivio IndexedDB ' + name)
     }
   } catch { /* databases() unsupported: only the localStorage check applies */ }
   return found
@@ -213,20 +217,35 @@ async function seedDurably(progress) {
   savePreferences()
 }
 
-export async function boot(progress, { open = options => openBookDatabase(options), onBlocked = () => {}, onVersionChange = () => {} } = {}) {
-  store.port = await open({ name: DATABASE, onBlocked, onVersionChange })
-  store.engine = createEngine(store.port, { accountsEnabled: true, phase03: ENGINE_EXTENSION, notify: message => { if (message.type === 'commit') { stale = true; announce() } } })
+const build = () => globalThis.WEALTH_QA?.version ?? null
+const engineOn = port => {
+  const safe = safeguard(ENGINE_EXTENSION) // D147: a verified archive before the first use of a new capability
+  return safe.protect(createEngine(port, { accountsEnabled: true, phase03: safe.extension, notify: message => { if (message.type === 'commit') { stale = true; announce() } } }), port, build())
+}
+// The database of the book: the main one, or the last completed recovery (M3). An upgrade is preceded by its archive.
+async function openBook(options) {
+  store.database = await currentDatabase()
+  await archiveBeforeUpgrade(store.database, build())
+  return openBookDatabase({ ...options, name: store.database })
+}
+export async function boot(progress, { open = openBook, onBlocked = () => {}, onVersionChange = () => {} } = {}) {
+  store.port?.close?.() // a retry after a failed opening
+  store.port = null
+  store.port = lockedPort(await open({ name: DATABASE, onBlocked, onVersionChange }))
+  store.engine = engineOn(store.port)
   try { await globalThis.navigator?.storage?.persist?.() } catch { /* best effort: the browser decides */ }
   Object.assign(store, pick(readPreferences()))
   store.legacy = await detectLegacy()
+  await refuseNewer()
   // D83: the active book is checked before anything else writes to it (structure, fees, screens).
   await guard()
-  if (!(await store.engine.context()).activeBookId) await (QA_BUILD ? seedDurably(progress) : createEmptyBook(store.engine))
+  if (!(await store.engine.context()).activeBookId) { await (QA_BUILD ? seedDurably(progress) : createEmptyBook(store.engine)); await startBackupClock() }
   await rebuildIndex()
   connectTabs()
 }
 export async function reset(progress) {
   await seedDurably(progress)
+  await startBackupClock()
   await guard()
   await rebuildIndex()
   announce()
@@ -234,17 +253,119 @@ export async function reset(progress) {
 // ---------- D83 · protected book ----------
 // A Phase 03 QA book written under earlier rules that this build cannot replay is protected (engine/phase03/guard.js):
 // readable, never written again. The way out is explicit: a new book; the protected one stays on the device, retained.
-async function guard() { store.protection = ENGINE_EXTENSION !== null ? await ENGINE_EXTENSION.guard(store.engine, store.port) : null }
+async function guard() {
+  store.protection = null
+  if (ENGINE_EXTENSION === null) return
+  const { activeBookId, unverified = [] } = await store.engine.context()
+  // V1-02-R: a marked book is replayed whatever its capabilities: only a replay that passes lifts the barrier.
+  if (unverified.includes(activeBookId)) await store.engine.verify(activeBookId).catch(error => { if (!error?.code) throw error })
+  try { store.protection = await ENGINE_EXTENSION.guard(store.engine, store.port) } catch (error) {
+    if (error.code !== 'BOOK_VERIFICATION_REQUIRED') throw error
+    store.protection = { state: 'protected', kind: 'barrier', bookId: activeBookId } // a book without capabilities: the engine's barrier itself keeps it read-only
+  }
+}
+// D148: a book that a newer release has written is refused before anything is written, the guard's protection included.
+async function refuseNewer() {
+  const { activeBookId } = await store.engine.context()
+  if (!activeBookId) return
+  const book = await store.port.transaction(['books'], 'readonly', tx => tx.get('books', activeBookId))
+  refuseNewerBook(book, ENGINE_EXTENSION)
+}
 // V1-02: a restored book becomes active without a new boot: the same check runs before the screens or any write use it.
-export async function checkActiveBook() { await guard(); return protectedBook() }
+export async function checkActiveBook() { await guard(); await startBackupClock(); return protectedBook() }
 export const protectedBook = () => store.protection?.state === 'protected'
 export const protection = () => store.protection
 export async function leaveProtectedBook(progress) {
   if (QA_BUILD) return reset(progress)
   await createEmptyBook(store.engine)
+  await startBackupClock()
   await guard()
   await rebuildIndex()
   announce()
+}
+
+// ---------- Phase 07 M3 · backup reminder (D146) and copies ----------
+// Interface preferences hold a date and a count of movements, no amount and no description. Only the DOWNLOAD of a copy of
+// kind 'backup' counts as an export (V1-01 contract). If the record is lost the reminder comes earlier, never later.
+export const REMINDER = Object.freeze({ days: 14, moves: 200 })
+const activeRow = async () => {
+  const { activeBookId } = await store.engine.context()
+  return activeBookId ? store.port.transaction(['books'], 'readonly', tx => tx.get('books', activeBookId)) : null
+}
+async function startBackupClock() {
+  const book = await activeRow()
+  if (!book || store.backups[book.id]) return
+  store.backups = { ...store.backups, [book.id]: { kind: 'start', at: new Date().toISOString(), events: book.meta.events } }
+  savePreferences()
+}
+export function backupDownloaded({ bookId, events, encrypted = false }) {
+  store.backups = { ...store.backups, [bookId]: { kind: 'export', at: new Date().toISOString(), events, encrypted } }
+  savePreferences()
+}
+export async function backupStatus() {
+  const book = await activeRow()
+  const last = book ? store.backups[book.id] : null
+  if (!book || !last) return { kind: null, due: (book?.meta.events ?? 0) > 0, days: null, moves: null }
+  const from = new Date(last.at).toLocaleDateString('sv-SE', { timeZone: zone })
+  const days = Math.round((Date.parse(now().date) - Date.parse(from)) / 86400000)
+  const moves = book.meta.events - last.events
+  return { ...last, days, moves, due: days >= REMINDER.days || days < 0 || moves >= REMINDER.moves } // days < 0: the clock went back
+}
+// Reads a copy chosen by the person: plain, or encrypted with its passphrase (D145).
+export async function openCopy(file, passphrase = '') {
+  if (!file || file.size > MAX_VAULT_BYTES) throw Object.assign(new Error('BACKUP_SIZE'), { code: 'BACKUP_SIZE' })
+  const raw = await file.text()
+  if (!isVault(raw)) return raw
+  if (!QA_BUILD) throw Object.assign(new Error('ENCRYPTION_NOT_ENABLED'), { code: 'ENCRYPTION_NOT_ENABLED' })
+  return openVault(raw, passphrase)
+}
+// What the active book holds and a copy does not (D148): by command id, never by count alone.
+const ACTION = { 'money.record': 'Movimento', 'money.reverse': 'Annullamento', 'reconcile.record': 'Verifica saldo', account: 'Conto o categoria',
+  'plan.budget': 'Budget', 'plan.occurrence': 'Scadenza', 'money.correct': 'Correzione', 'money.reclassify': 'Riclassificazione', 'period.close': 'Chiusura del mese', 'import.batch': 'Importazione' }
+const AREA = { plan: 'Pianificazione', wealth: 'Patrimonio', account: 'Conto', card: 'Carta', hold: 'Preautorizzazione', meta: 'Categorie e schede' }
+export async function missingFrom(raw) {
+  const book = await activeRow()
+  if (!book) return { same: false, count: 0, rows: [] }
+  const { payload } = JSON.parse(raw)
+  const ids = new Set((payload.audit ?? payload.log).map(row => row.command.id))
+  const audit = await store.port.transaction(['audit'], 'readonly', tx => tx.list('audit', [book.id]))
+  const missing = audit.filter(row => !ids.has(row.command.id)).reverse()
+  return { same: payload.lineageId === book.lineageId, count: missing.length, rows: missing.slice(0, 8).map(({ command, clock }) => ({
+    label: ACTION[command.action] ?? AREA[command.action.split('.')[0]] ?? 'Altra operazione', date: clock.today ?? clock.timestamp.slice(0, 10), minor: command.movement?.minor ?? null })) }
+}
+let preloaded = null
+export const preload = copy => { preloaded = copy }
+export const takePreloaded = () => { const copy = preloaded; preloaded = null; return copy }
+// D147: before the copy of a dataset 1 book is promoted.
+export async function archiveBeforePromotion() {
+  await saveSafetyArchive({ copy: await verifiedCopy(store.engine), reason: 'promozione', build: build() })
+}
+// D147: a dataset 1 book stops the opening (PROMOTION_REQUIRED). On request: archive, compatible copy, activation; the
+// original book stays on the device, retained.
+export async function promoteBook() {
+  const { engine } = store, expected = await engine.context()
+  await archiveBeforePromotion()
+  const bookId = 'compatibile-' + crypto.randomUUID()
+  const staged = await engine.stagePromotion(bookId, expected)
+  await engine.activate(bookId, expected, staged.checksum)
+}
+// A book too damaged even for the archive format: the rows as they are, never offered as a backup.
+export const diagnosticCopy = code => copyOf(store.database, code)
+// Guided recovery: the copy is judged on an empty book in memory; the device is written only after the confirmation,
+// in a new database. A recovery that fails removes the database it had just created, and nothing else.
+export const previewCopy = raw => createEngine(memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} }), { accountsEnabled: true, phase03: ENGINE_EXTENSION }).previewRestore(raw)
+export async function recoverInto(raw) {
+  const name = await nextRecovery()
+  let port = null
+  try {
+    port = await openBookDatabase({ name })
+    const engine = createEngine(port, { accountsEnabled: true, phase03: ENGINE_EXTENSION })
+    const p = await engine.previewRestore(raw)
+    const bookId = 'recupero-' + crypto.randomUUID()
+    const staged = await engine.stageRestore({ raw, bookId, expected: p.expected, confirmation: p.confirmation })
+    await engine.activate(bookId, p.expected, staged.checksum)
+    port.close()
+  } catch (error) { port?.close(); await dropDatabase(name); throw error }
 }
 
 // One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
@@ -360,11 +481,12 @@ export async function homeData() {
   // D28 / Codex review of 67418aa: the confirmed figure is the engine's own; the estimate is separate and never replaces it.
   const liquidity = liquidityBreakdown(evidence, duplicates)
   const month = await ordinaryMonth(await monthMetrics(ctx(), t.date.slice(0, 7)))
+  const backup = await backupStatus()
   const open = new Set((await suspenseDifferences(ctx())).map(d => d.reconciliationId))
   const differences = view.reconciliations.filter(r => open.has(r.id))
   const first = series[0].minor, change = BigInt(totals.netWorth) - BigInt(first)
   return {
-    t, view, duplicates, differences, series,
+    t, view, duplicates, differences, series, backup,
     accountLabel: id => { const a = view.cash.find(x => x.id === id); return a?.profile?.displayName ?? a?.label ?? id },
     netWorth: metric({ id: 'net-worth', label: 'Patrimonio netto', value: totals.netWorth, quality: 'verified', sources: ['Libro contabile'] }),
     change: { minor: change.toString(), percent: BigInt(first) === 0n ? null : Number(change * 10000n / BigInt(first)) / 100 },

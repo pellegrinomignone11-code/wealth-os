@@ -1,5 +1,6 @@
 // Phase 03 · M3 Financial Radar and M4 Smart Import — navigation (a stack of pages inside the Radar and Import tabs,
 // always above the bottom navigation), state and actions. Wired by main.js in Phase 03 builds only.
+import { SAFETY_MESSAGES } from '../security/messages.js'
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { euroToMinor } from '../history/model.js'
@@ -16,7 +17,7 @@ const shown = () => m34.last?.plans.scope ?? data.shownScope()
 const id = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 const iso = date => date.split('-').reverse().join('/')
 const amountText = m => `${m / 100n},${String(m % 100n).padStart(2, '0')}`
-const MESSAGES = { OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza è già stata decisa (registrata, associata o saltata).', OCCURRENCE_INVALID: 'Data o movimento non validi per questa scadenza.',
+const MESSAGES = { ...SAFETY_MESSAGES, OCCURRENCE_ALREADY_DECIDED: 'Questa scadenza è già stata decisa (registrata, associata o saltata).', OCCURRENCE_INVALID: 'Data o movimento non validi per questa scadenza.',
   OCCURRENCE_LINK_DIRECTION: 'Il movimento non è compatibile con la scadenza (direzione o tipo diversi).', OCCURRENCE_LINK_ACCOUNT: 'Il movimento non riguarda il conto o la carta della scadenza.',
   OCCURRENCE_AMOUNT_DIFFERS: 'Importo diverso dal previsto: scegli se è l’importo reale o un pagamento parziale.', OCCURRENCE_PARTIAL: 'La scadenza è pagata in parte: registra o associa il resto.',
   IMPORT_LINK_MISMATCH: 'Una riga da associare non corrisponde più al movimento registrato (importo o data): rianalizza il file.', OCCURRENCE_FUTURE_PAYMENT: 'La data del pagamento non può essere futura: una scadenza non ancora pagata resta una previsione.',
