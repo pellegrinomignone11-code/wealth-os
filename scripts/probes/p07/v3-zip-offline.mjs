@@ -1,5 +1,5 @@
 // Official ZIPs on one origin: V2 (f8300a2) → V3, then offline: the page and the book worker come from the cache; the
-// verified copy, its restore and the guided check of a large copy work without a network. Synthetic data only.
+// verified copy and its restore work without a network. Synthetic data only.
 // env: V2_QA, STATIC_QA (extracted ZIPs)
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -33,8 +33,8 @@ test('V2 ZIP → V3 ZIP, offline: worker dalla cache, copia verificata e riprist
     assert.equal(page.workers().length, 1, 'the worker of this build, from the cache')
     const raw = await page.getByRole('link', { name: 'Scarica copia di prova' }).evaluate(async a => (await fetch(a.href)).text())
     await page.locator('input[type=file]').setInputFiles({ name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(raw) })
-    await page.getByRole('button', { name: /Controlla|Anteprima/ }).first().click(); await page.getByRole('button', { name: 'Prepara ripristino' }).click(); await page.getByRole('button', { name: 'Attiva copia preparata' }).click()
-    await page.getByText('Copia attivata', { exact: false }).waitFor()
+    await page.getByRole('button', { name: 'Mostra anteprima ripristino' }).click(); await page.getByRole('button', { name: 'Prepara ripristino' }).click(); await page.getByRole('button', { name: 'Attiva copia preparata' }).click()
+    await page.waitForFunction(async name => { const db = await new Promise(ok => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result) }); const n = await new Promise(ok => { const r = db.transaction('control').objectStore('control').get('active'); r.onsuccess = () => ok(r.result.generation) }); db.close(); return n > 1 }, DB)
     assert.equal((await rows(page, 'books')).length, 2); assert.deepEqual((await rows(page, 'control'))[0].unverified ?? [], [])
     assert.deepEqual(errors, [])
   } finally { await browser.close(); server.close() }
