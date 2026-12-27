@@ -3,7 +3,7 @@
 // tiles, minimal charts (line with estimated part, horizontal bars, columns), month calendar, check rows, empty state.
 // Presentation only (strings in, HTML out). Approved tokens only: Obsidian, Champagne, Manrope, thin white numbers,
 // hairlines; no shadow; touch targets ≥ 44 px. Loaded only by Phase 03 modules: the normal build never contains it.
-import { escape, ICON, ICON_LARGE, money, plain } from '../ui/components.js'
+import { chartText, escape, ICON, ICON_LARGE, money, plain } from '../ui/components.js'
 import { glyph } from '../ui/glyphs.js'
 
 // Extra glyphs of the editorial screens, on the same 24 grid and stroke (never a third-party mark).
@@ -81,7 +81,7 @@ export const formError = text => `<p class="ed-error" role="status">${escape(tex
 
 // ---------- Charts (real data only; the estimated part dotted and labelled) ----------
 // points: [{ label, minor (BigInt|null), estimated }] → line + soft area; null points are gaps (no data), never zero.
-export function lineChart(points, { height = 96, legend = true, label = 'Grafico' } = {}) {
+export function lineChart(points, { height = 96, legend = true, label = 'Grafico', values: spoken = true } = {}) {
   const usable = points.filter(p => p.minor !== null)
   if (usable.length < 2) return ''
   const values = usable.map(p => Number(p.minor))
@@ -92,7 +92,7 @@ export function lineChart(points, { height = 96, legend = true, label = 'Grafico
     if (inSeg) { d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(Number(p.minor)).toFixed(1)}`; pen = true } else pen = false }); return d }
   const actual = seg(false), est = seg(true)
   const lastActual = points.map((p, i) => [p, i]).filter(([p]) => p.minor !== null && !p.estimated).at(-1)
-  return `<figure class="ed-chart" aria-label="${escape(label)}"><svg viewBox="0 0 ${W} ${height}" preserveAspectRatio="none" aria-hidden="true">
+  return `<figure class="ed-chart" role="img" aria-label="${escape(spoken ? chartText(label, points) : label)}"><svg viewBox="0 0 ${W} ${height}" preserveAspectRatio="none" aria-hidden="true">
     <defs><linearGradient id="ed-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C4A875" stop-opacity=".14"/><stop offset="1" stop-color="#C4A875" stop-opacity="0"/></linearGradient></defs>
     ${actual ? `<path d="${actual}L${lastActual ? x(lastActual[1]).toFixed(1) : W} ${height - 16}L${x(points.findIndex(p => p.minor !== null)).toFixed(1)} ${height - 16}Z" fill="url(#ed-fill)"/><path d="${actual}" fill="none" stroke="#C4A875" stroke-width="1.3" vector-effect="non-scaling-stroke"/>` : ''}
     ${est ? `<path d="${est}" fill="none" stroke="#C4A875" stroke-width="1.3" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" opacity=".85"/>` : ''}
@@ -102,8 +102,8 @@ export function lineChart(points, { height = 96, legend = true, label = 'Grafico
 // Columns per period; null = no data (an empty slot with a dash), partial periods marked.
 export function columns(items, { label = 'Andamento' } = {}) {
   const max = items.reduce((m, i) => i.minor !== null && i.minor > m ? i.minor : m, 0n) || 1n
-  return `<figure class="ed-columns" aria-label="${escape(label)}">${items.map(i => `<div class="ed-col ${i.partial ? 'partial' : ''} ${i.on ? 'on' : ''}" title="${escape(i.label)}">
-    ${i.minor === null ? '<span class="ed-col-nd" aria-label="nessun dato">–</span>' : `<span class="ed-col-bar" style="height:${Math.max(2, Number((i.minor < 0n ? 0n : i.minor) * 100n / max))}%"></span>`}<span class="ed-col-label">${escape(i.label)}</span></div>`).join('')}</figure>`
+  return `<figure class="ed-columns" role="img" aria-label="${escape(label + ': ' + items.map(i => `${i.label} ${i.minor === null ? 'nessun dato' : plain(i.minor)}${i.partial ? ' (parziale)' : ''}`).join('; '))}">${items.map(i => `<div class="ed-col ${i.partial ? 'partial' : ''} ${i.on ? 'on' : ''}" title="${escape(i.label)}">
+    ${i.minor === null ? '<span class="ed-col-nd">–</span>' : `<span class="ed-col-bar" style="height:${Math.max(2, Number((i.minor < 0n ? 0n : i.minor) * 100n / max))}%"></span>`}<span class="ed-col-label">${escape(i.label)}</span></div>`).join('')}</figure>`
 }
 // Horizontal share bars (category distribution): label · bar · value; each row opens its movements.
 export const bars = (items, action) => `<div class="ed-bars">${items.map(i => `<button class="ed-bar" ${action ? `data-action="${action}" data-id="${escape(i.id)}"` : 'disabled'}>

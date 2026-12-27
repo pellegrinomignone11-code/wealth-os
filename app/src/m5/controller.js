@@ -1,6 +1,7 @@
 // Phase 03 · M5 Spending Intelligence (tab «analysis») and P03-T1/T2/T3 catalog (tab «catalog»): navigation stacks,
 // state and actions. Wired by main.js in Phase 03 builds only. Derived analyses are memoised on the analytic base key
 // (book · generation · revision) and on their own parameters: a render never recomputes an unchanged analysis.
+import { scaled } from '../ui/scale.js'
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
 import { analysisBase, baseScope, categoryCatalog, createCategory, dismissInsight, invalidateAnalysis, merchantLabel, retire, saveCategory, saveMerchant,
@@ -31,7 +32,7 @@ const iso = date => date.split('-').reverse().join('/')
 
 export function installM5(h) {
   hooks = h
-  const style = document.createElement('style'); style.textContent = V.M5_CSS; document.head.append(style)
+  const style = document.createElement('style'); style.textContent = scaled(V.M5_CSS); document.head.append(style)
   h.app.addEventListener('input', event => {
     const field = event.target.dataset?.field
     if (!field) return

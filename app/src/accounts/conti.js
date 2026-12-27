@@ -6,6 +6,7 @@
 // - Home, Patrimonio, Nuovo and Altro belong to the app; the Phase 02 QA tools (performance, certification,
 //   diagnostics, sample data, Phase 01 fixture) are replaced by the QA Center and are not here;
 // - backup and restore cover the whole book; the QA-only parts of that screen exist only in the QA build.
+import { scaled } from '../ui/scale.js'
 import { SAFETY_MESSAGES } from '../security/messages.js'
 import { reconciliationToken } from '../../../engine/accounts/commands.js'
 import { button, cents, euro as phase02Euro, field, group, make, today } from '../../../engine/accounts/qa/forms.js'
@@ -262,7 +263,6 @@ function accountList() {
     const tint = accountColor(visible.indexOf(account))
     const row = go('', 'account', account.id)
     row.className = 'account-row'
-    row.setAttribute('aria-label', label(account) + ' ' + euro(account.booked))
     const tile = make('span', undefined, 'account-type')
     const kind = account.profile?.type
     tile.style.setProperty('--account-color', tint)
@@ -376,8 +376,6 @@ function cardSurface(card, owner, funding, clickable = true) {
   const line = make('span', undefined, 'card-line')
   line.append(make('span', { debit: 'DEBIT', credit: 'CREDIT', prepaid: 'PREPAGATA' }[owner.type], 'card-kind'), icon('contactless'))
   const caption = owner.type === 'credit' && clickable ? 'Da pagare: ' + displayEuro(owner.due) : label(funding)
-  if (clickable) tile.setAttribute('aria-label', card.label + (card.lastFour ? ' · ' + digits : '') +
-    (owner.type === 'credit' ? ' Da pagare ' + euro(owner.due) : ' ' + label(funding)))
   const captionLine = make('span', owner.type === 'credit' && clickable ? 'Da pagare: ' : caption, 'card-caption')
   if (owner.type === 'credit' && clickable) captionLine.append(make('span', displayEuro(owner.due), 'money-value'))
   tile.append(line, make('span', digits, 'card-digits'), captionLine)
@@ -984,6 +982,23 @@ const header = `<header class="signature-header">
 <div id="feedback" role="status" aria-live="polite"></div>
 <main id="screen" aria-busy="true"></main>`
 // qa.css written for a whole page: :root → :host, body → the wrapper that stands for it. Nothing leaves the shadow root.
+// Phase 07 M6: contrast of the card texts, and large text (ui/a11y.js marks the host): one column, nothing cut.
+const ACCESSIBLE = `
+/* M6: on the bright strokes of the textures three short texts stay under 4.5:1. The approved screen is pixel for pixel the one
+   of Phase 02, so the default does not change without a decision of the PO; who asks the device for more contrast gets it. */
+@media (prefers-contrast: more) {
+  .signature-card[data-type=debit] .card-kind, .signature-card[data-type=credit] .card-kind { color: var(--ivory); }
+  .signature-card[data-type=credit]:not(.card-detail-banner)::before { content: ""; position: absolute; inset: 62% 0 0; background: linear-gradient(to top, #080A0D99, #080A0D80 55%, transparent); }
+  .signature-card > * { position: relative; }
+}
+:host([data-large]) .account-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+:host([data-large]) .account-row > .glyph:last-child { grid-column: 3; grid-row: 1; }
+:host([data-large]) .account-value { grid-column: 2; grid-row: 2; font-size: calc(15 * var(--u)); }
+:host([data-large]) .signature-cards { grid-template-columns: minmax(0, 1fr); }
+:host([data-large]) .title-row { flex-wrap: wrap; display: flex; }
+:host([data-large]) .kv { display: grid; gap: 2px; justify-items: start; }
+:host([data-large]) .intent-tabs { grid-template-columns: minmax(0, 1fr); }
+:host([data-large]) .amount { font-size: min(calc(34 * var(--u)), 12.5vw) !important; }`
 const scopedCss = phase02Css.replace(/:root\s*\{/, ':host {').replace(/(^|\n)body\s*\{/, '$1.phase02-body {')
   .replace(/url\("\.\/fonts\//g, 'url("./assets/')
   // rem in a shadow root is the APP's root size: Phase 02's root is 15px (qa.css :root font), so rem becomes 15px.
@@ -1084,7 +1099,7 @@ export async function mountAccounts(host, { engine: shared, route: next = 'accou
   if (!host.shadowRoot) {
     const shadow = host.attachShadow({ mode: 'open' })
     for (const type of ['input', 'change']) shadow.addEventListener(type, event => { if (event.target.closest?.('form')) dirty = true })
-    shadow.innerHTML = `<style>${scopedCss}${COMPACT_FLAT}</style><div class="phase02-body">${header}</div>`
+    shadow.innerHTML = `<style>${scaled(scopedCss + COMPACT_FLAT) + ACCESSIBLE}</style><div class="phase02-body">${header}</div>`
     for (const control of shadow.querySelectorAll('[data-icon]')) control.prepend(icon(control.dataset.icon))
     for (const nav of shadow.querySelectorAll('header [data-route]')) {
       nav.addEventListener('click', () => {

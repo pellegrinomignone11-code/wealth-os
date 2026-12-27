@@ -147,7 +147,7 @@
 /* The amount: the dominant element of the screen. */
 .entry { display: flex; justify-content: center; align-items: baseline; margin: clamp(var(--s3), 3vh, var(--s6)) 0 clamp(var(--s2), 2vh, var(--s5));
   color: var(--money); font-size: var(--t-entry); font-weight: 200; letter-spacing: -.035em; line-height: 1; white-space: nowrap; }
-.entry .cur { font-size: .7em; } .entry.empty { color: #F5F5F559; }
+.entry .cur { font-size: .7em; } .entry.empty { color: var(--faint); }
 .entry.suggested > span:first-child { color: var(--money); }
 .caret { display: inline-block; width: 1.5px; height: .8em; margin-left: var(--s2); align-self: center; background: var(--gold); animation: blink 1.1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -219,3 +219,40 @@
   display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--radius); background: #11151A; border: 1px solid var(--line); color: var(--ivory); font-size: var(--t-body); }
 .update-banner.outdated { top: calc(env(safe-area-inset-top) + 56px); bottom: auto; }
 .update-banner p { margin: 0; }
+
+/* Phase 07 M5 — progress of a long operation, above the navigation */
+.working-box { position: fixed; z-index: 40; left: 16px; right: 16px; bottom: calc(96px + env(safe-area-inset-bottom)); max-width: 420px; margin: 0 auto; padding: 14px 16px; display: grid; gap: 8px;
+  background: #11151A; border: 1px solid #C4A87566; border-radius: 16px; color: #E8DFCD; font-size: 14px; }
+.working-box p { margin: 0; }
+.working-box span { color: #A7A49F; font-size: 12px; min-height: 1.3em; }
+.working-box progress { appearance: none; width: 100%; height: 3px; border: 0; border-radius: 2px; background: #FFFFFF23; accent-color: #C4A875; overflow: hidden; }
+.working-box progress::-webkit-progress-bar { background: #FFFFFF23; }
+.working-box progress::-webkit-progress-value { background: #C4A875; }
+.working-box progress::-moz-progress-bar { background: #C4A875; }
+
+/* Phase 07 M6 (D150) — large text (from 130 %, a11y.js): what stands side by side goes one under the other, nothing is
+   cut. The default layout is untouched. The dominant figures grow as far as the longest amount fits on the screen. */
+.large .row, .large .ed-row { grid-template-columns: var(--icon) minmax(0, 1fr) var(--icon); }
+.large .row > :last-child, .large .ed-row:not(.pl-cat) > :last-child { grid-column: 3; grid-row: 1; }
+.large .row-trailing, .large .ed-trailing, .large .pl-cat-fig { grid-column: 2; grid-row: 2; text-align: left; justify-self: start; }
+.large .pair, .large .flows, .large .stats, .large .ed-pair, .large .worth, .large .meta { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-auto-columns: auto; row-gap: var(--s4); }
+.large .figure + .figure, .large .flows > div + div, .large .stat + .stat, .large .ed-pair > div + div { padding-left: 0; border-left: 0; }
+.large .display, .large .ed-hero .ed-figure, .large .ed-figure { font-size: min(calc(40 * var(--u)), 12.5vw); }
+.large .dominant-value, .large .ed-value, .large .history-figures .value { font-size: min(calc(24 * var(--u)), 11vw); }
+.large .entry, .large .flow .entry { font-size: min(calc(48 * var(--u)), 17vw); }
+.large .section-head, .large .ed-section-head, .large .dominant-head, .large .line, .large .pl-under, .large .ed-notice { flex-wrap: wrap; }
+.large .section-head, .large .count { height: auto; }
+.large .ed-seg, .large .ed-tiles, .large .ed-counters { display: flex; flex-wrap: wrap; }
+.large .ed-seg button, .large .ed-tiles > *, .large .ed-counters > * { flex: 1 1 auto; padding-inline: var(--s3); }
+.large .ed-kv { grid-template-columns: minmax(0, 1fr); padding-block: var(--s2); row-gap: 0; }
+.large .ed-kv > .glyph { display: none; }
+.large .ed-kv-value { text-align: left; }
+.large .pill span { white-space: normal; overflow: visible; }
+.large .masthead, .large .key { height: auto; }
+.large .planning .ed-hero .ed-figure, .large .planning .pl-centre .ed-figure, .large .wealth5 .w5-centre .ed-figure, .large .pl-ring .ed-figure, .large .pl-goal .ed-figure { font-size: min(calc(40 * var(--u)), 12.5vw); }
+.large .ed-head { grid-template-columns: var(--target) minmax(0, 1fr) var(--target); }
+.large .ed-head > .ed-aside:not(:empty) { grid-column: 1 / -1; justify-self: center; }
+.large .ed-count { height: auto; }
+.large .ed-col-label { font-size: min(calc(10 * var(--u)), 2.7vw); }
+.large .pl-cat-fig .caption { display: inline; margin-left: var(--s2); }
+.large .p06-pager { flex-wrap: wrap; justify-content: center; } .large .p06-pager > span { order: -1; flex: 1 0 100%; text-align: center; } .large .p06-pager > button { flex: 1 1 40%; width: auto; }

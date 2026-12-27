@@ -16,6 +16,7 @@ import { drawPlanning, homePlanning, installP04, invalidateP04, p04Actions, p04I
 import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, wealthMode } from './p05/controller.js'
 import { switcher } from './p05/view.js'
 import { drawFailure, drawSecurity, failureSheet, installSecurity, securityActions } from './security/controller.js'
+import { installAccessibility } from './ui/a11y.js'
 import { SAFETY_MESSAGES } from './security/messages.js'
 import { drawBanner, installUpdate } from './security/update.js'
 // Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
@@ -290,7 +291,7 @@ function toast(code) {
   box.textContent = MESSAGES[code] ?? 'Operazione non completata: ' + code
   document.body.append(box); setTimeout(() => box.remove(), 4000)
 }
-const bootScreen = () => `<div class="boot"><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">${__QA_BUILD__ ? 'Preparo il libro dimostrativo…' : 'Apro il libro…'}</p></div>`
+const bootScreen = () => `<main class="boot"><h1 class="visually-hidden">Wealth OS</h1><svg class="monogram" viewBox="0 0 100 90" aria-hidden="true"><path d="M8 16 L28 73 L50 31 L72 73 L92 16" stroke="#C4A875" stroke-width="3" fill="none"/></svg><p id="boot">${__QA_BUILD__ ? 'Preparo il libro dimostrativo…' : 'Apro il libro…'}</p></main>`
 // F004-4: the normal build opens a real book and never speaks of demonstration data.
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
@@ -316,6 +317,7 @@ const forecastView = __PHASE06__ ? (await import('./p06/controller.js')).install
 
 installSecurity({ ui, render, boot: () => start(), messages: MESSAGES })
 installUpdate(() => globalThis.wealthIdle())
+installAccessibility(app)
 
 async function start() {
   ui.sheet = null

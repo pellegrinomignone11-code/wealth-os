@@ -18,6 +18,14 @@ export const plain = minor => {
   return `${value < 0n ? '−' : ''}${group((abs / 100n).toString())},${(abs % 100n).toString().padStart(2, '0')} €`
 }
 
+// What a line or column chart says to who does not see it: from, to, lowest and highest value. Real values only.
+export const chartText = (label, points) => {
+  const known = points.filter(p => p.minor !== null && p.minor !== undefined).map(p => ({ ...p, minor: BigInt(p.minor) }))
+  if (known.length < 2) return label
+  const low = known.reduce((a, b) => b.minor < a.minor ? b : a), high = known.reduce((a, b) => b.minor > a.minor ? b : a)
+  const at = p => `${plain(p.minor)}${p.label ? ` (${p.label})` : ''}`
+  return `${label}: da ${at(known[0])} a ${at(known.at(-1))}; minimo ${at(low)}, massimo ${at(high)}${known.some(p => p.estimated) ? '; parte stimata' : ''}`
+}
 export const brand = () => `<span class="brand">${MONOGRAM}<span>WEALTH OS</span></span>`
 
 // Thin net-worth line drawn from verified daily values.

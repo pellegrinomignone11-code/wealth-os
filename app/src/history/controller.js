@@ -1,5 +1,6 @@
 // Phase 03 · M1 Smart Transaction History — state and actions, wired into the app by main.js in Phase 03 builds only.
 // Writes only through existing engine contracts (money.reverse, refund); every other interaction is read-only.
+import { scaled } from '../ui/scale.js'
 import { SAFETY_MESSAGES } from '../security/messages.js'
 import * as data from '../app/data.js'
 import { applyFilters, EMPTY_FILTERS, euroToMinor, filterProblems, monthSummary, PROBLEM_TEXT, toCsv } from './model.js'
@@ -18,7 +19,7 @@ let hooks = null
 export function installHistory(h) {
   hooks = h // { app, ui, render, openQuick, apply, methodsFor }
   if (!document.querySelector('style[data-history]')) {
-    const style = document.createElement('style'); style.dataset.history = ''; style.textContent = HISTORY_CSS; document.head.append(style)
+    const style = document.createElement('style'); style.dataset.history = ''; style.textContent = scaled(HISTORY_CSS); document.head.append(style)
   }
   // Long press on a movement: selection mode (Specification § 3, interactions). The tap that ends it is swallowed.
   let timer = null, swallow = false

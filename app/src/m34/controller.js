@@ -1,5 +1,6 @@
 // Phase 03 · M3 Financial Radar and M4 Smart Import — navigation (a stack of pages inside the Radar and Import tabs,
 // always above the bottom navigation), state and actions. Wired by main.js in Phase 03 builds only.
+import { scaled } from '../ui/scale.js'
 import { SAFETY_MESSAGES } from '../security/messages.js'
 import * as data from '../app/data.js'
 import { invalidateHistory, italianDate } from '../history/controller.js'
@@ -40,7 +41,7 @@ const push = page => { m34.stack.push(page); scrollTo?.(0, 0) }
 
 export function installM34(h) {
   hooks = h
-  const style = document.createElement('style'); style.textContent = EDITORIAL_CSS + V.M34_CSS; document.head.append(style)
+  const style = document.createElement('style'); style.textContent = scaled(EDITORIAL_CSS + V.M34_CSS); document.head.append(style)
   h.app.addEventListener('input', event => {
     const field = event.target.dataset?.field, p = top()
     if (!field || !p) return

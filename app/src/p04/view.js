@@ -1,7 +1,7 @@
 // Phase 04 · Pianificazione — the eleven screens (Signature Editorial, P04-PLANNING.md § 5). Presentation only:
 // every figure arrives computed by engine/phase04/planning.js. One dominant figure per screen; details in second reading.
 import * as E from '../p03/editorial.js'
-import { listRow } from '../ui/components.js'
+import { chartText, listRow } from '../ui/components.js'
 
 const { money, plain, escape } = E
 const m = v => v === null || v === undefined ? '<span class="money nd">N/D</span>' : money(v)
@@ -36,7 +36,7 @@ function pathChart(s) {
   const x = i => left + i / (pts.length - 1) * (W - left - 4), y = v => top + (1 - (v - lo) / ((hi - lo) || 1)) * (Hh - top - bot)
   const line = vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')
   const ticks = []; for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(v)
-  return `<figure class="pl-chart" aria-label="Disponibilità libera giorno per giorno spendendo ${escape(plain(s.daily))} al giorno">
+  return `<figure class="pl-chart" role="img" aria-label="${escape(chartText(`Disponibilità libera giorno per giorno spendendo ${plain(s.daily)} al giorno`, pts.map((p, i) => ({ label: i ? shortDate(p.date) : 'oggi', minor: p.minor }))))}">
     <div class="pl-chart-y" aria-hidden="true">${ticks.slice().reverse().map(v => `<span style="top:${(y(v) / Hh * 100).toFixed(2)}%">${fmtAxis(v)}</span>`).join('')}</div>
     <svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="pl-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C4A875" stop-opacity=".30"/><stop offset="1" stop-color="#C4A875" stop-opacity="0"/></linearGradient></defs>
@@ -167,7 +167,7 @@ export function budgetView(st) {
     ? E.note(`Stima di fine mese: ${plain(pj.minor)}${pj.versus === null ? '' : pj.versus > 0n ? `, ${plain(pj.versus)} oltre il budget` : `, ${plain(-pj.versus)} entro il budget`}. Speso ${plain(pj.spent)}${pj.coming > 0n ? ` + scadenze ancora da pagare ${plain(pj.coming)}` : ''} + spese variabili allo stesso ritmo dei ${pj.elapsed} giorni trascorsi (${plain(pj.extension)}). È una stima, non un dato del libro${b.incomplete > 0n ? `; incompleta: ${plain(b.incomplete)} di differenze ancora da classificare non sono incluse` : ''}.`, 'calendar')
     : pj?.reason === 'days' ? `<p class="caption">Stima di fine mese dal ${pj.required}° giorno del mese.</p>` : ''
   const rowsHtml = b.rows.filter(r => r.topLevel).flatMap(r => [r, ...b.rows.filter(c => !c.topLevel && st.parentOf(c.target) === r.target)]).map(r => `
-    <button class="ed-row pl-cat ${r.topLevel ? '' : 'sub'}" data-action="p04-line" data-id="${escape(r.target)}" aria-label="${escape(st.label(r.target))}: ${escape(plain(r.spent))} spesi su ${escape(plain(r.limit))}">${E.icon(st.iconOf(r.target), 24)}
+    <button class="ed-row pl-cat ${r.topLevel ? '' : 'sub'}" data-action="p04-line" data-id="${escape(r.target)}" aria-label="${escape(`${st.label(r.target)} ${r.state !== 'ok' ? BUDGET_STATE[r.state] + ' ' : ''}${plain(r.spent)} ${pct(r.shareBp).replace(' ', '')}, spesi su ${plain(r.limit)}`)}">${E.icon(st.iconOf(r.target), 24)}
       <span class="pl-cat-main"><span class="pl-cat-name">${escape(st.label(r.target))}${r.state !== 'ok' ? ' ' + E.status(BUDGET_STATE[r.state]) : ''}</span>${bar(r.shareBp, r.state === 'ok' ? '' : 'warn')}</span>
       <span class="pl-cat-fig">${money(r.spent)}<span class="caption">${pct(r.shareBp).replace(' ', '')}</span></span></button>`).join('')
   return E.page({ cls: 'planning', title: 'Budget', back: 'p04-back', notice: st.notice ?? '', aside: month >= cur && !st.closed ? E.headAction('p04-budget-edit', 'Modifica') : '', body: `${nav}

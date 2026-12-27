@@ -2,6 +2,7 @@
 // forms and actions. Wired by main.js in Phase 05 QA builds only (D64). Every page is bound to the book and activation it
 // was read on (D87): its confirmations go only there. Previews are computed by the engine's own pure functions on the
 // read model; the confirmation repeats the figures seen, and the engine checks them again in the transaction.
+import { scaled } from '../ui/scale.js'
 import * as data from '../app/data.js'
 import { say } from '../m34/controller.js'
 import { invalidateM5 } from '../m5/controller.js'
@@ -43,7 +44,7 @@ const text8 = units => { const w = units / S.ONE, f = (units % S.ONE).toString()
 export function installP05(h) {
   hooks = h
   installDues()
-  const style = document.createElement('style'); style.textContent = V.P05_CSS; document.head.append(style)
+  const style = document.createElement('style'); style.textContent = scaled(V.P05_CSS); document.head.append(style)
   h.app.addEventListener('input', event => {
     const field = event.target.dataset?.field, p = top()
     if (!field?.startsWith('p5-') || !p) return
