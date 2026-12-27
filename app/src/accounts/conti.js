@@ -12,6 +12,7 @@ import { reconciliationToken } from '../../../engine/accounts/commands.js'
 import { button, cents, euro as phase02Euro, field, group, make, today } from '../../../engine/accounts/qa/forms.js'
 import { icon, informationLabel } from '../../../engine/accounts/qa/signature.js'
 import { MIN_PASSPHRASE, openVault, sealBackup } from '../../../engine/compat/vault.js'
+import { begin } from '../worker/progress.js'
 import phase02Css from '../../../engine/accounts/qa/qa.css'
 
 // ---------- Signature formatting (Design System § 9, § 12): the same figures and dates as Home and Quick Entry ----------
@@ -144,9 +145,11 @@ async function guarded(action) {
   busy = true
   screen.setAttribute('aria-busy', 'true')
   for (const control of navigation) control.disabled = true
+  const work = begin('Operazione in corso') // V3-M5-01: said only when it takes longer than 400 ms
   try { await action() }
   catch (error) { fail(error) }
   finally {
+    work.end()
     busy = false
     screen.setAttribute('aria-busy', 'false')
     for (const control of navigation) control.disabled = blocked
@@ -982,15 +985,13 @@ const header = `<header class="signature-header">
 <div id="feedback" role="status" aria-live="polite"></div>
 <main id="screen" aria-busy="true"></main>`
 // qa.css written for a whole page: :root → :host, body → the wrapper that stands for it. Nothing leaves the shadow root.
-// Phase 07 M6: contrast of the card texts, and large text (ui/a11y.js marks the host): one column, nothing cut.
+// Phase 07 M6 and V3-M6-01: contrast of the card texts, and large text (ui/a11y.js marks the host): one column, nothing cut.
 const ACCESSIBLE = `
-/* M6: on the bright strokes of the textures three short texts stay under 4.5:1. The approved screen is pixel for pixel the one
-   of Phase 02, so the default does not change without a decision of the PO; who asks the device for more contrast gets it. */
-@media (prefers-contrast: more) {
-  .signature-card[data-type=debit] .card-kind, .signature-card[data-type=credit] .card-kind { color: var(--ivory); }
-  .signature-card[data-type=credit]:not(.card-detail-banner)::before { content: ""; position: absolute; inset: 62% 0 0; background: linear-gradient(to top, #080A0D99, #080A0D80 55%, transparent); }
-  .signature-card > * { position: relative; }
-}
+/* V3-M6-01, approved by the PO: on the bright strokes of the textures the card type is ivory and the amount to pay has a veil
+   behind it, for everyone (≥ 4.5:1). The textures and the rest of the screen approved in Phase 02 do not change. */
+.signature-card[data-type=debit] .card-kind, .signature-card[data-type=credit] .card-kind { color: var(--ivory); }
+.signature-card[data-type=credit]:not(.card-detail-banner)::before { content: ""; position: absolute; inset: 62% 0 0; background: linear-gradient(to top, #080A0D99, #080A0D80 55%, transparent); }
+.signature-card > * { position: relative; }
 :host([data-large]) .account-row { grid-template-columns: auto minmax(0, 1fr) auto; }
 :host([data-large]) .account-row > .glyph:last-child { grid-column: 3; grid-row: 1; }
 :host([data-large]) .account-value { grid-column: 2; grid-row: 2; font-size: calc(15 * var(--u)); }

@@ -101,21 +101,30 @@ async function restoreInApp(page, raw) {
   await page.locator('p.amount', { hasText: '25.000,00 €' }).first().waitFor()
 }
 
-// Pixel difference counted by the browser itself (no image dependency): both PNGs decoded on a canvas.
-async function differentPixels(page, a, b) {
-  return page.evaluate(async ([a, b]) => {
+// Pixel difference counted by the browser itself (no image dependency): both PNGs decoded on a canvas. `outside`: areas
+// (CSS pixels of the element) left out of the count.
+async function differentPixels(page, a, b, outside = []) {
+  return page.evaluate(async ([a, b, outside]) => {
     const load = async base64 => { const image = new Image(); image.src = 'data:image/png;base64,' + base64; await image.decode(); return image }
     const [x, y] = await Promise.all([load(a), load(b)])
     if (x.width !== y.width || x.height !== y.height) return `size ${x.width}x${x.height} vs ${y.width}x${y.height}`
     const pixels = image => { const c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0); return c.getImageData(0, 0, image.width, image.height).data }
     const [p, q] = [pixels(x), pixels(y)]
     let count = 0
-    for (let i = 0; i < p.length; i += 4) if (p[i] !== q[i] || p[i + 1] !== q[i + 1] || p[i + 2] !== q[i + 2]) count++
+    const skip = i => { const n = i / 4, px = n % x.width / devicePixelRatio, py = Math.floor(n / x.width) / devicePixelRatio
+      return outside.some(r => px >= r.left && px < r.right && py >= r.top && py < r.bottom) }
+    for (let i = 0; i < p.length; i += 4) if (!skip(i) && (p[i] !== q[i] || p[i + 1] !== q[i + 1] || p[i + 2] !== q[i + 2])) count++
     return count
-  }, [a.toString('base64'), b.toString('base64')])
+  }, [a.toString('base64'), b.toString('base64'), outside])
 }
 
-test('Conti e Carte nell’app unificata: pixel identici alla schermata Phase 02 approvata, stesso libro', { timeout: 180000 }, async () => {
+// V3-M6-01, the only change approved by the PO to the reference of Phase 02: the type of the debit and credit cards in ivory
+// and a veil behind the amount to pay of the credit card.
+const CONTRAST = `.signature-card[data-type=debit] .card-kind, .signature-card[data-type=credit] .card-kind { color: #E8DFCD }
+  .signature-card[data-type=credit]::before { content: ""; position: absolute; inset: 62% 0 0; background: linear-gradient(to top, #080A0D99, #080A0D80 55%, transparent) }
+  .signature-card > * { position: relative }`
+
+test('Conti e Carte nell’app unificata: pixel identici alla schermata Phase 02 approvata (contrasto delle carte: V3-M6-01), stesso libro', { timeout: 180000 }, async () => {
   const { page: reference, raw } = await phase02Book()
   const page = await (await context()).newPage()
   const errors = errorsOf(page)
@@ -124,6 +133,11 @@ test('Conti e Carte nell’app unificata: pixel identici alla schermata Phase 02
   await restoreInApp(page, raw)
   await page.evaluate(() => document.fonts.ready)
   // Same frame for both: the screen element at the same width, scrolled to the top, navigation excluded.
+  const untouched = await reference.locator('#screen').screenshot({ animations: 'disabled' })
+  const cards = await reference.locator('#screen').evaluate(screen => { const at = screen.getBoundingClientRect()
+    return [...screen.querySelectorAll('.signature-card')].map(c => c.getBoundingClientRect()).map(r => ({ left: r.left - at.left, right: r.right - at.left, top: r.top - at.top, bottom: r.bottom - at.top })) })
+  assert.equal(cards.length, 2)
+  await reference.addStyleTag({ content: CONTRAST })
   const expected = await reference.locator('#screen').screenshot({ animations: 'disabled' })
   const actual = await page.locator('.phase02-host #screen').screenshot({ animations: 'disabled' })
   if (shots) {
@@ -131,6 +145,7 @@ test('Conti e Carte nell’app unificata: pixel identici alla schermata Phase 02
     writeFileSync(join(shots, 'conti-app.png'), actual)
     await page.screenshot({ path: join(shots, 'conti-app-full.png') })
   }
+  assert.equal(await differentPixels(page, untouched, actual, cards), 0, 'outside the two cards nothing changed since Phase 02')
   assert.equal(await differentPixels(page, expected, actual), 0, 'Conti differs from the approved Phase 02 screen')
   // One book: the app's database only; the restore replaced the empty book and kept it as previous copy.
   assert.deepEqual((await page.evaluate(() => indexedDB.databases())).map(db => db.name), ['wealth-os-v5'])

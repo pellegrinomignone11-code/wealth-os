@@ -141,7 +141,7 @@ async function onPixels(page, selector) {
   await reader.close()
   return result
 }
-test('P07-A11Y6 · contrasto misurato sui pixel: testi ≥ 4,5:1 (tre testi delle carte solo con «Aumenta contrasto»); colori ≥ 4,5:1; identità invariata', limit, async () => {
+test('P07-A11Y6 · contrasto misurato sui pixel: testi ≥ 4,5:1 nell’aspetto predefinito e con «Aumenta contrasto» (V3-M6-01); colori ≥ 4,5:1; identità invariata', limit, async () => {
   const measured = async page => {
     await openApp(h, page); page.setDefaultTimeout(8000)
     const seen = [...await onPixels(page, '.masthead, .hero, .dominant')]
@@ -156,8 +156,7 @@ test('P07-A11Y6 · contrasto misurato sui pixel: testi ≥ 4,5:1 (tre testi dell
   assert.deepEqual(await measured(strong.page), [])
   await strong.ctx.close()
   const { ctx, page } = await context(h, { deviceScaleFactor: 1 })
-  // Open decision of the PO: the approved card texture, unchanged, leaves these three below the threshold.
-  assert.deepEqual(await measured(page), ['164,39 €', 'CREDIT', 'DEBIT'])
+  assert.deepEqual(await measured(page), [])
   const ratio = await page.evaluate(() => { const lum = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b }
     const css = getComputedStyle(document.documentElement), of = name => lum(css.getPropertyValue(name).trim().toUpperCase()), back = of('--obsidian')
     return Object.fromEntries(['--gold', '--sage', '--ivory', '--muted', '--faint', '--warn', '--money'].map(n => [n, (of(n) + .05) / (back + .05)])) })
