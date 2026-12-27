@@ -33,9 +33,9 @@ function comparisonChart(st, results) {
     })
     return `<path d="${path}" fill="none" stroke="${['#c4a875','#e8dfcd','#91b5a0'][i]}" stroke-width="1.5" stroke-dasharray="${['none','4 3','1 4'][i]}" vector-effect="non-scaling-stroke"/>`
   })
-  return `<figure class="ed-chart" role="img" aria-label="Confronto della liquidità sulla stessa scala, valori nella tabella"><svg viewBox="0 0 320 128" aria-hidden="true">${lines.join('')}</svg>
-    <figcaption class="ed-axis"><span>Partenza</span><span>${period(series[0])}</span></figcaption>
-    <p class="caption">${series.map((r,i) => E.escape(r.name) + [' · linea continua',' · tratteggio',' · puntini'][i]).join(' · ')}</p></figure>`
+  return `<div class="ed-chart" role="img" aria-label="Confronto della liquidità sulla stessa scala, valori nella tabella"><svg viewBox="0 0 320 128" aria-hidden="true">${lines.join('')}</svg>
+    <p class="ed-axis"><span>Partenza</span><span>${period(series[0])}</span></p>
+    <p class="caption">${series.map((r,i) => E.escape(r.name) + [' · linea continua',' · tratteggio',' · puntini'][i]).join(' · ')}</p></div>`
 }
 const horizon = st => E.segmented('p06-horizon', HORIZONS.map(i => [String(i), i + 'M']), id => Number(id) === st.months, 'Orizzonte di previsione')
 const field = (label, name, value, extra = 'inputmode="decimal"') => E.field(label, 'p06-' + name, value, extra)
