@@ -39,7 +39,7 @@ Limite di V2-01: senza Web Locks due recuperi possono completarsi entrambi. Rest
 | Focus | Sul titolo della nuova schermata; al ritorno, sul comando di partenza; mai perso dopo un ridisegno | A11Y2 |
 | Finestre | Sfondo irraggiungibile, Esc chiude, importo digitato, esiti e rifiuti annunciati | A11Y3 |
 | Importi e grafici | Segno meno vero e valuta nello stesso testo; ogni grafico ha i valori a parole | A11Y5 |
-| Testo al 200% | Segue la dimensione del dispositivo; da 130% le coppie si dispongono in colonna; nulla esce o è tagliato | A11Y7 |
+| Testo al 200% | Segue la dimensione del dispositivo; da 130% le coppie si dispongono in colonna; nulla esce, è tagliato o si sovrappone | A11Y7 |
 | Movimento ridotto | Nessuna animazione, anche in Conti e carte | A11Y8 |
 | Contrasto | Colori Signature invariati, tutti ≥ 4,5:1 sul nero. **Tre testi delle carte sotto soglia, v. sotto** | A11Y6 |
 

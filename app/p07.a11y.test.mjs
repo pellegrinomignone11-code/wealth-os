@@ -179,7 +179,15 @@ test('P07-A11Y7 · testo al 200%: nulla esce dallo schermo o viene tagliato; all
       const box = el.getBoundingClientRect(); if (!box.width || el.closest('.visually-hidden, .sr-only, svg, [aria-hidden=true], [inert]') || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue
       const range = document.createRange(); range.selectNodeContents(el); const t = range.getBoundingClientRect(), css = getComputedStyle(el)
       if (t.right > innerWidth + 1 || t.left < -1 || (el.scrollWidth > el.clientWidth + 1 && css.overflowX !== 'visible' && css.display !== 'inline')) out.push(el.className + ' ' + el.textContent.trim().slice(0, 30)) } }
-      walk(document); return out })).map(text => name + ' › ' + text))
+      walk(document)
+      // Texts on top of each other: the box of the words, not of their elements.
+      const roots = [document, ...[...document.querySelectorAll('*')].map(e => e.shadowRoot).filter(Boolean)], words = []
+      for (const root of roots) for (const el of root.querySelectorAll('main *, .phase02-body *')) { if (el.closest('.visually-hidden, .sr-only, svg, [aria-hidden=true], [inert], nav, .picker')) continue
+        for (const node of el.childNodes) { if (node.nodeType !== 3 || !node.textContent.trim()) continue; const range = document.createRange(); range.selectNodeContents(node); for (const r of range.getClientRects()) if (r.width) words.push([node, r]) } }
+      for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) { const [n, p] = words[i], [m, q] = words[j]
+        if (n !== m && Math.min(p.right, q.right) - Math.max(p.left, q.left) > 3 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > Math.min(p.height, q.height) * .4) out.push('sovrapposti: ' + n.textContent.trim().slice(0, 25) + ' / ' + m.textContent.trim().slice(0, 25)) }
+      return out })).map(text => name + ' › ' + text))
+    if (name === 'Nuova spesa') { await page.locator(act('confirm')).scrollIntoViewIfNeeded(); const box = await page.locator(act('confirm')).boundingBox(); if (box.y + box.height > 845) lost.push('Registra non raggiungibile') }
     if (['Home', 'Piano', 'Conti'].includes(name)) await shot(page, 'p07-200-' + name.toLowerCase())
   }
   assert.deepEqual(lost, [])

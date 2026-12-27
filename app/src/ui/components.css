@@ -250,8 +250,8 @@
 .large .pill span { white-space: normal; overflow: visible; }
 .large .masthead, .large .key { height: auto; }
 .large .planning .ed-hero .ed-figure, .large .planning .pl-centre .ed-figure, .large .wealth5 .w5-centre .ed-figure, .large .pl-ring .ed-figure, .large .pl-goal .ed-figure { font-size: min(calc(40 * var(--u)), 12.5vw); }
-.large .ed-head { grid-template-columns: var(--target) minmax(0, 1fr) var(--target); }
-.large .ed-head > .ed-aside:not(:empty) { grid-column: 1 / -1; justify-self: center; }
+.large .ed-head, .large .sheet-head { height: auto; grid-template-columns: var(--target) minmax(0, 1fr) var(--target); }
+.large .ed-head > .ed-aside:not(:empty), .large .history-head-action { grid-column: 1 / -1; justify-self: center; }
 .large .ed-count { height: auto; }
 .large .ed-col-label { font-size: min(calc(10 * var(--u)), 2.7vw); }
 .large .pl-cat-fig .caption { display: inline; margin-left: var(--s2); }
