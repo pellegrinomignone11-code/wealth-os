@@ -65,7 +65,9 @@ Baseline `8f01d0d4a3a314a41d5c2f8ed44d338da352c647`, branch `claude/phase07`, Dr
 | `backup.p07.test.mjs` UI1–UI4 nelle schermate reali | Chromium | 4/4 PASS |
 | Sweep delle suite del motore, 755 setup | Node | 733 parità; 4 diagnostiche; 6 rifiuti o guasti espliciti; 12 errori di setup già classificati |
 | V4.2 | Node | 66/66 PASS |
-| Pacchetto, aggiornamento, build precedente, offline, CI | Chromium, Actions | Nel rapporto di consegna |
+| `v1-zip-upgrade.mjs`: ZIP M0 sostituito da questo ZIP sulla stessa origine, libro identico; copia, ripristino e riapertura offline | Chromium | PASS |
+| `v1-previous-build.mjs`: build `83571c1` che riceve un Archive 2, rifiuto senza scritture; controllo positivo con il suo involucro 4. Compilata con la sola guardia di sessione QA disattivata: nello ZIP M0 ufficiale il file si ferma già a quella guardia, che non prova nulla sul formato | Chromium | PASS |
+| Pacchetto riproducibile, isolamento da Phase 05, CI | Chromium, Actions | Nel rapporto di consegna |
 | Safari iOS, VoiceOver, iPhone fisico, P01–P05, T31 | — | NOT RUN |
 
 Lo sweep non prova ogni combinazione di capacità.
@@ -89,7 +91,7 @@ E2, E3, schemi, dataset, formati, registro delle capacità, decoder e corpus con
 2. **Libri dataset 1–2 recuperati con regole storiche.** La guardia D83 approvata non riguarda i libri senza capacità Phase 03+: dopo il suo passaggio accettano scritture secondo le regole correnti, come gli stessi libri già presenti sul dispositivo. Politica invariata.
 3. **Un libro recuperato con regole storiche è in sola lettura.** Consentire scritture sarebbe una nuova politica di compatibilità e richiede il PO.
 4. **La copia diagnostica è riconoscibile dal nome e dall'avviso, non dal contenuto:** segnarla nel file avrebbe cambiato il formato. Il ripristino la rifiuta comunque.
-5. **Prestazioni.** Le due verifiche hanno un costo: ripristino a 50.000 eventi 4,4 s contro 2,8 s della baseline, a 10.000 0,9 s contro 0,6 s (Node 24, stessa macchina). La preparazione della copia ora comprende anche la rilettura, circa 6,3 s a 50.000 eventi. Obiettivo M1 di 3 s non raggiunto; resta in M5/M7.
+5. **Prestazioni.** Le due verifiche hanno un costo: ripristino a 50.000 eventi 4,4 s contro 2,8 s della baseline, a 10.000 0,9 s contro 0,6 s (Node 24, stessa macchina). La preparazione della copia ora comprende anche la rilettura: 1,9 s + 4,4 s, circa 6,3 s a 50.000 eventi (somma, non misura diretta). Il ripristino dell'involucro ha lo stesso doppio controllo, non misurato qui. Obiettivo M1 di 3 s non raggiunto; resta in M5/M7.
 6. **FLAKY-P07-01** resta aperto; test e asserzioni non modificati.
 
 ## 7. Preparazione progettuale M3–M4 (nessuna implementazione)

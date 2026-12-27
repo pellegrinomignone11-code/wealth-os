@@ -2,7 +2,8 @@
 //   UI1 a valid book: verified copy, restore, read again after reopening;
 //   UI2 a diverging claim (injected in IndexedDB): the warning comes before any download, no link «Scarica copia»;
 //   UI3 a D83 book (contract refused): protected, read-only, diagnostic copy only;
-//   UI4 a build whose planner is stricter: the older valid copy is recovered, read-only; the previous book is kept.
+//   UI4 a build whose planner is stricter: diagnostic copies are refused by the restore screen; the older valid copy is
+//       recovered, read-only; the previous book is kept.
 // With STATIC_QA (an extracted QA package) UI1–UI3 run on that exact package.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -104,7 +105,7 @@ test('P07-UI1 · libro valido: copia verificata, ripristino, riapertura', { time
   await ctx.close()
 })
 
-test('P07-UI2 · claim divergente: avviso prima del download, copia diagnostica distinta, rifiutata dal ripristino', { timeout: 240000 }, async () => {
+test('P07-UI2 · claim divergente: avviso prima del download, copia diagnostica distinta, nessuna scrittura', { timeout: 240000 }, async () => {
   const { ctx, page } = await open(origin)
   await backupScreen(page)
   await idb(page, `async db => new Promise((ok, no) => { const tx = db.transaction(['claims', 'control'], 'readwrite'); const s = tx.objectStore('claims')
