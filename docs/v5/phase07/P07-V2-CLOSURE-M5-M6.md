@@ -73,6 +73,8 @@ Lista VoiceOver pronta in `P07-VOICEOVER-CHECKLIST.md`: **NOT RUN**, da firmare 
 | M6 · zero violazioni axe (WCAG 2.0–2.2 A e AA) | A11Y1; esplorazione automatica di 292 stati (`a11y-crawl.json`) | Chromium | PASS; l'unica segnalazione minore (ruolo dei grafici) è stata corretta dopo l'esplorazione |
 | M6 · contrasto | A11Y6 | Chromium, pixel | **FAIL su tre testi delle carte**; PASS con «Aumenta contrasto» |
 | M6 · focus, annunci, importi, grafici, 200%, movimento | A11Y2–5, 7, 8 | Chromium | PASS |
+| Regressione completa locale | tutte le suite Node, Chromium e V4.2 | Node 24, Chromium | 617 PASS, 0 FAIL, 1 SKIP già previsto (T31) |
+| ZIP V2 → V3 → V2; uso offline con worker | `v2-previous-build.mjs`, `v3-zip-offline.mjs` | Chromium, ZIP ufficiali | Nel rapporto di consegna |
 | M6 · VoiceOver e testo grande reali | checklist | iPhone | **NOT RUN** |
 
 ## 6. Limiti e rischi residui
