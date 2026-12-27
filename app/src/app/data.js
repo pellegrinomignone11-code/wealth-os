@@ -24,7 +24,7 @@ import { setCategoryIcons } from '../ui/glyphs.js'
 // wealth-os-v5-accounts-qa) are preserved untouched and reported by the legacy notice; never migrated.
 export { DATABASE } from './database.js'
 import { DATABASE, ENGINE_EXTENSION, openBookDatabase } from './database.js'
-import { archiveBeforeUpgrade, copyOf, currentDatabase, dropDatabase, isCompanion, nextRecovery, saveSafetyArchive } from '../security/archives.js'
+import { archiveBeforeUpgrade, copyOf, currentDatabase, discardRecovery, isCompanion, reserveRecovery, saveSafetyArchive } from '../security/archives.js'
 import { refuseNewerBook, safeguard, verifiedCopy } from '../security/safeguard.js'
 import { lockedPort } from '../security/update.js'
 import { isVault, MAX_VAULT_BYTES, openVault } from '../../../engine/compat/vault.js'
@@ -353,9 +353,18 @@ export async function promoteBook() {
 export const diagnosticCopy = code => copyOf(store.database, code)
 // Guided recovery: the copy is judged on an empty book in memory; the device is written only after the confirmation,
 // in a new database. A recovery that fails removes the database it had just created, and nothing else.
+// V2-01: one recovery at a time on the device (Web Locks), each attempt in a database only it can have created, and the
+// book this tab was asked to recover must still be the one that does not open: what another tab has recovered in the
+// meantime, and everything recorded there since, is never replaced nor hidden by a later confirmation.
+const RECOVERING = 'wealth-os-recupero:' + DATABASE
+const oneRecovery = action => globalThis.navigator?.locks
+  ? navigator.locks.request(RECOVERING, { ifAvailable: true }, lock => { if (!lock) throw refusal('RECOVERY_IN_PROGRESS'); return action() }) : action()
+const refusal = code => Object.assign(new Error(code), { code })
 export const previewCopy = raw => createEngine(memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} }), { accountsEnabled: true, phase03: ENGINE_EXTENSION }).previewRestore(raw)
-export async function recoverInto(raw) {
-  const name = await nextRecovery()
+export const recoverInto = raw => oneRecovery(async () => {
+  const unchanged = async () => { if (await currentDatabase() !== store.database) throw refusal('RECOVERY_SUPERSEDED') }
+  await unchanged()
+  const name = await reserveRecovery()
   let port = null
   try {
     port = await openBookDatabase({ name })
@@ -363,10 +372,11 @@ export async function recoverInto(raw) {
     const p = await engine.previewRestore(raw)
     const bookId = 'recupero-' + crypto.randomUUID()
     const staged = await engine.stageRestore({ raw, bookId, expected: p.expected, confirmation: p.confirmation })
+    await unchanged()
     await engine.activate(bookId, p.expected, staged.checksum)
     port.close()
-  } catch (error) { port?.close(); await dropDatabase(name); throw error }
-}
+  } catch (error) { port?.close(); await discardRecovery(name); throw error }
+})
 
 // One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
 // the engine either records it once or returns the stored result. Any other error, QUOTA included, reaches the UI.

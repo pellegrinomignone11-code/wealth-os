@@ -80,13 +80,34 @@ export async function currentDatabase() {
   }
   return DATABASE
 }
-export async function nextRecovery() {
+// V2-01 — a name belongs to one attempt only. IndexedDB itself decides: the creation of a database is atomic, so of two
+// tabs that ask for the same name exactly one sees it created (oldVersion 0); the other one takes the next number.
+// Reserved at version 1, without stores: the normal opening then upgrades it, and nobody reads it as a book.
+export async function reserveRecovery() {
   const all = await names()
   if (!all) throw fail('RECOVERY_UNAVAILABLE')
-  return `${DATABASE}-recupero-${Math.max(0, ...all.map(name => Number(RECOVERY.exec(name)?.[1] ?? 0))) + 1}`
+  for (let n = Math.max(0, ...all.map(name => Number(RECOVERY.exec(name)?.[1] ?? 0))) + 1; ; n++) {
+    const name = `${DATABASE}-recupero-${n}`
+    if (await created(name)) return name
+  }
+}
+const created = name => new Promise((resolve, reject) => {
+  const request = indexedDB.open(name, 1)
+  let mine = false
+  request.onupgradeneeded = event => { mine = event.oldVersion === 0 }
+  request.onsuccess = () => { request.result.close(); resolve(mine) }
+  request.onerror = event => { event.preventDefault?.(); request.error?.name === 'VersionError' ? resolve(false) : reject(fail(codeOf(request.error))) }
+})
+// Only for a name this very attempt has reserved, and only while it holds no active book.
+export async function discardRecovery(name) {
+  const db = await openRaw(name).catch(() => null)
+  if (!db) return
+  let active = false
+  try { active = Boolean(db.objectStoreNames.contains('control') && (await result(db.transaction('control', 'readonly').objectStore('control').get('active')))?.activeBookId) } catch { active = true } finally { db.close() }
+  if (!active) await dropDatabase(name)
 }
 export const setAside = async current => (await names() ?? []).filter(name => name !== current && (name === DATABASE || RECOVERY.test(name)))
-export const dropDatabase = name => new Promise(resolve => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => resolve() })
+const dropDatabase = name => new Promise(resolve => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => resolve() })
 
 // ---------- Safety archives (D147) ----------
 function openSafety() {
@@ -114,13 +135,16 @@ export async function safetyArchives() {
 export const safetyArchive = id => safety('readonly', store => result(store.get(id)))
 export const removeSafetyArchive = id => safety('readwrite', store => result(store.delete(id)))
 // Written, then read again from storage: the archive exists only if the bytes that come back are the verified ones.
+// V2-02: one already there for this revision is held to the same rule. If its bytes are not those of the copy verified
+// now, that copy replaces them in one transaction; if it cannot, the operation that needed the archive does not start.
 export async function saveSafetyArchive({ copy, reason, detail = [], build }) {
   const { bookId, generation, revision } = copy.context ?? {}
   const id = [bookId ?? 'archivio', generation ?? 0, revision ?? 0, copy.kind].join(':')
-  if ((await safetyArchives()).some(row => row.id === id)) return id // this very revision is already kept
+  const kept = async () => { const row = await safetyArchive(id); return row?.raw === copy.raw && row.kind === copy.kind }
+  if (await kept()) return id // this very revision is already kept, and readable
   await safety('readwrite', store => result(store.put({ id, kind: copy.kind, reason, detail, bookId: bookId ?? null, revision: revision ?? null, generation: generation ?? null,
     events: copy.events, at: new Date().toISOString(), build, raw: copy.raw })))
-  if ((await safetyArchive(id))?.raw !== copy.raw) throw fail('SAFETY_ARCHIVE_FAILED')
+  if (!await kept()) throw fail('SAFETY_ARCHIVE_FAILED')
   return id
 }
 

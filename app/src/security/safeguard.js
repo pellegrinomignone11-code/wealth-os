@@ -25,16 +25,17 @@ export async function verifiedCopy(engine) {
 export function safeguard(extension) {
   const known = new Map() // bookId → capabilities read from the book
   const sent = new Map() // command id → context it is sent on
-  let granted = null // { bookId, revision }: archived, this revision only
-  const covered = (context, name) => known.get(context.activeBookId)?.has(name) ||
-    (granted?.bookId === context.activeBookId && granted.revision === context.revision)
+  // V2-02: command id → context archived for it. One command only: a later one looks at the archive on the device again.
+  const granted = new Map()
+  const covered = (context, name, id) => known.get(context.activeBookId)?.has(name) ||
+    (granted.get(id)?.activeBookId === context.activeBookId && granted.get(id).revision === context.revision)
 
   const guarded = extension && { ...extension, planner: async (meta, command, clock, reader, live) => {
     const change = await extension.planner(meta, command, clock, reader, live)
     const context = sent.get(command.id)
     // Only live writes sent through the app (the replay has no `scoped`); the protection of a book never waits.
     if (context && reader.scoped !== undefined && command.action !== 'book.protect') {
-      const fresh = (change.capabilities ?? []).filter(name => !covered(context, name))
+      const fresh = (change.capabilities ?? []).filter(name => !covered(context, name, command.id))
       if (fresh.length) throw fail('SAFETY_ARCHIVE_REQUIRED', { capabilities: fresh })
     }
     return change
@@ -45,16 +46,16 @@ export function safeguard(extension) {
     // Read before the write, and still exact inside it: a capability is added only by a commit, which changes the
     // revision this command is bound to (STALE_CONTEXT). Another tab on a newer build is therefore covered too.
     const known_ = async context => { if (context?.activeBookId) refuseNewerBook(await read(context), extension) }
-    async function archive(context, names) {
-      if (typeof indexedDB === 'undefined') { granted = { bookId: context.activeBookId, revision: context.revision }; return } // a book in memory (Node tests): nothing durable to protect
+    async function archive(context, names, id = null) {
+      if (typeof indexedDB === 'undefined') { granted.set(id, context); return } // a book in memory (Node tests): nothing durable to protect
       const book = await read(context)
       known.set(context.activeBookId, new Set(book?.capabilities ?? []))
-      const fresh = names.filter(name => !covered(context, name))
+      const fresh = names.filter(name => !covered(context, name, id))
       if (!fresh.length) return
       const copy = await verifiedCopy(engine)
       if (copy.context.bookId !== context.activeBookId || copy.context.revision !== context.revision) throw fail('STALE_CONTEXT')
       await saveSafetyArchive({ copy, reason: 'capacità', detail: fresh, build })
-      granted = { bookId: context.activeBookId, revision: context.revision }
+      granted.set(id, context)
     }
     return { ...engine,
       dispatch: async (input, expected, token) => {
@@ -64,10 +65,10 @@ export function safeguard(extension) {
         try {
           try { return await engine.dispatch(input, expected, token) } catch (error) {
             if (error.code !== 'SAFETY_ARCHIVE_REQUIRED') throw error
-            await archive(expected, error.capabilities)
+            await archive(expected, error.capabilities, input.id)
             return await engine.dispatch(input, expected, token)
           }
-        } finally { sent.delete(input.id) }
+        } finally { sent.delete(input.id); granted.delete(input.id) }
       },
       // The first atomic plan (D36) changes what an earlier release can read too.
       dispatchPlan: async (steps, expected, token) => {

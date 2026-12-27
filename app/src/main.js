@@ -269,6 +269,8 @@ const MESSAGES = {
   ARCHIVE_PARITY_MISMATCH: 'Questa copia non è coerente con il proprio registro: non può essere ripristinata. Nulla è stato modificato.',
   CHECKSUM_MISMATCH: 'Il file è danneggiato o modificato: non può essere ripristinato. Nulla è stato modificato.',
   INVALID_VAULT: 'Questa copia cifrata è danneggiata o non è valida. Nulla è stato modificato.',
+  RECOVERY_IN_PROGRESS: 'Un recupero è già in corso in un’altra scheda. Qui nulla è stato modificato: quando finisce, premi Riprova.',
+  RECOVERY_SUPERSEDED: 'Il libro è già stato recuperato in un’altra scheda. Questa copia non è stata attivata e quel libro non è cambiato: premi Riprova per aprirlo.',
   BACKUP_SIZE: 'Il file è troppo grande per essere una copia di Wealth OS.',
   INVALID_JSON: 'Il file è incompleto o danneggiato: non può essere ripristinato. Nulla è stato modificato.',
   PASSPHRASE_REQUIRED: 'Questa copia è cifrata: inserisci la passphrase.',

@@ -1,0 +1,24 @@
+# Dopo la correzione · app/p07.v2.test.mjs · Chromium, IndexedDB nativo · Node v24.24.0
+✔ P07-V201 · due recuperi simultanei: quello che fallisce non tocca quello riuscito né la spesa registrata dopo (6635.559037ms)
+ℹ pass 1
+ℹ fail 0
+✔ P07-V201 · due recuperi simultanei senza Web Locks: quello che fallisce non tocca quello riuscito né la spesa registrata dopo (7236.088176ms)
+ℹ pass 1
+ℹ fail 0
+✔ P07-V201 · scheda rimasta indietro: una conferma tardiva non sostituisce il libro già recuperato; Riprova lo apre (7159.128754ms)
+ℹ pass 1
+ℹ fail 0
+✔ P07-V202 · primo uso di una capacità con archivio già presente ma illeggibile: viene rifatto e riletto prima di scrivere (1412.455858ms)
+✔ P07-V202 · primo uso di una capacità con archivio già presente ma troncato: viene rifatto e riletto prima di scrivere (1210.710165ms)
+✔ P07-V202 · primo uso di una capacità con archivio già presente ma alterato: viene rifatto e riletto prima di scrivere (1436.43609ms)
+ℹ pass 3
+ℹ fail 0
+✔ P07-V202 · archivio presente ma danneggiato che non si può rifare (spazio esaurito): rifiuto, nessuna modifica al libro (905.363914ms)
+ℹ pass 1
+ℹ fail 0
+✔ P07-V202 · migrazione e promozione: stesso controllo dell’archivio già presente (2271.79577ms)
+ℹ pass 1
+ℹ fail 0
+✔ P07-V202 · archivio eliminato fra due tentativi sulla stessa revisione: viene rifatto (1358.348059ms)
+ℹ pass 1
+ℹ fail 0
