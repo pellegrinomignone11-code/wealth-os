@@ -14,6 +14,7 @@ import { createEngine } from '../../../engine/application/engine.js'
 import { openAccountsIndexedDB } from '../../../engine/persistence/indexed-db.js'
 import { clock, seed, movement, send } from '../../../engine/accounts/fixtures.js'
 import { glyph } from '../ui/glyphs.js'
+import { m7Click, m7Input, m7Ready, m7Report, m7View, outcomeOf } from './m7.js'
 
 import { DATABASE as ACTIVE_DATABASE, DATABASE_VERSION, ENGINE_EXTENSION, openBookDatabase } from '../app/database.js' // read only, for the isolation fingerprint
 const CENTER_VERSION = 1
@@ -278,6 +279,9 @@ const PHYSICAL = [
   { id: 'P04', title: 'VoiceOver, leggibilità e resa grafica sul dispositivo', status: 'NOT RUN', reason: 'Prova manuale.' },
   { id: 'P05', title: 'Riavvio fisico del telefono e riapertura', status: 'NOT RUN', reason: 'Prova manuale; il checkpoint C01 copre la chiusura dell’app.' }
 ]
+const PHASE07 = typeof __PHASE06__ !== 'undefined' && __PHASE06__ === true // the Phase 06/07 build
+// Phase 07 M7: with an outcome recorded on this phone (qa/m7.js) that one is shown, with who says it; otherwise as above.
+const physical = () => PHYSICAL.map(p => { const o = outcomeOf(p.id); return o.status === 'NOT RUN' ? p : { ...p, status: o.status, reason: ['P01', 'P04'].includes(p.id) ? o.note : 'Esito annotato da chi ha eseguito la prova.' } })
 // Closed only by the independent verification (Codex V1) and, for durability, by the physical test (M7): never here.
 const PRODUCTION_BLOCKS = [{ id: 'F003-1', status: 'OPEN', note: 'Ledger Archive 2 implementato (Phase 07 M1): in attesa della verifica indipendente V1.' },
   { id: 'STRICT-DURABILITY', status: 'OPEN', note: 'Durabilità strict richiesta a ogni scrittura (Phase 07 M2): in attesa di V1 e della prova fisica M7.' }]
@@ -401,7 +405,7 @@ async function report(state, model) {
     tests,
     checkpoints: CHECKPOINTS.map(({ id, title }) => ({ id, title, status: checkpoints[id]?.status === 'PASS' || checkpoints[id]?.status === 'FAIL' ? checkpoints[id].status : 'NOT RUN',
       prepared: Boolean(checkpoints[id]), note: checkpoints[id]?.note ?? null, evidence: checkpoints[id]?.evidence ?? null })),
-    physical: PHYSICAL, productionBlocks: PRODUCTION_BLOCKS,
+    physical: physical(), ...(PHASE07 ? { m7: m7Report() } : {}), productionBlocks: PRODUCTION_BLOCKS,
     limits: ['Le prove fisiche non sono simulate: restano BLOCKED o NOT RUN.', 'Il modello del telefono non è esposto da Safari: va indicato a mano.',
       'Le suite usano database sintetici isolati; il libro attivo è verificato invariato con un’impronta locale, non esportata.']
   }
@@ -473,8 +477,9 @@ function mount(container, { close }) {
       <header class="masthead"><span class="brand">QA Center</span><button class="icon-button" data-qa="close" aria-label="Chiudi il QA Center">${glyph('down', 24)}</button></header>
       <section class="hero">
         <p class="eyebrow">Build ${escape(qa().version)} · solo collaudo</p>
-        <p class="caption">Database sintetici isolati: il libro attivo non viene letto né modificato.</p>
+        <p class="caption">Database sintetici isolati: il libro attivo non viene letto né modificato${PHASE07 ? ', salvo «Guasto di prova»' : ''}.</p>
       </section>
+      ${PHASE07 ? m7View() : ''}
       <section class="block">
         <div class="section-head"><h2>Collaudo automatico</h2><span class="caption">${running ? 'in corso' : run ? escape(run.profile) : ''}</span></div>
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
@@ -499,7 +504,7 @@ function mount(container, { close }) {
       </section>
       <section class="block">
         <div class="section-head"><h2>Verifiche fisiche</h2></div>
-        <div class="rows" role="list">${PHYSICAL.map(p => row(p.status, `${p.id} · ${p.title}`, p.reason)).join('')}
+        <div class="rows" role="list">${physical().map(p => row(p.status, `${p.id} · ${p.title}`, p.reason)).join('')}
           ${PRODUCTION_BLOCKS.map(b => row('APERTO', `${b.id} · requisito di produzione`, b.note)).join('')}</div>
       </section>
       <section class="block">
@@ -516,12 +521,14 @@ function mount(container, { close }) {
     const what = el.dataset.qa
     if (what === 'close') { if (!running) { container.onclick = null; close() } else message = 'Interrompi prima il collaudo.'; return draw() }
     if (['quick', 'full', 'stress'].includes(what)) return start(what)
+    if (what.startsWith('m7-')) return m7Click(el, schedule)
     if (what === 'stop') return running?.abort(new Error('QA_STOPPED'))
     if (what === 'prepare') { el.disabled = true; try { await prepareCheckpoint(el.dataset.id); checkpoints = readCheckpoints() } catch (error) { message = error.code ?? error.message } return draw() }
     if (what === 'export') { const json = await report(state, model); message = 'Report ' + await exportReport(json); state.lastReport = json.summary; save() }
   }
-  container.oninput = event => { if (event.target.dataset.qa === 'model') { model = event.target.value; state.model = model; try { localStorage.setItem(STATE_KEY, JSON.stringify(state)) } catch {} } }
+  container.oninput = event => { m7Input(event.target); if (event.target.dataset.qa === 'model') { model = event.target.value; state.model = model; try { localStorage.setItem(STATE_KEY, JSON.stringify(state)) } catch {} } }
   draw()
+  if (PHASE07) m7Ready().then(schedule, error => { message = error.code ?? error.message; schedule() })
   evaluateCheckpoints().then(value => { checkpoints = value; draw() }).catch(() => {})
 }
 

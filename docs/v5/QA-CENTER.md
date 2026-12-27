@@ -96,6 +96,10 @@ Un errore globale non porta con sé la prova della sua origine. Può essere un `
 
 Il report elenca come requisiti di produzione aperti F003-1 e la durabilità IndexedDB strict.
 
+## Collaudo M7 (Phase 07)
+
+Nel pacchetto Phase 06/07 la pagina si apre con «Collaudo M7»: prove, esiti e strumenti (P01, P02, libri di prova, registratore, guasto). Esiti e misure entrano nel report JSON sotto `m7`. P01 e C01–C03 sono rilevati; gli altri li dichiara la persona; senza esecuzione restano NOT RUN. Guida: `phase07/M7-GUIDA-COLLAUDO.md`. Test: `app/p07.m7.test.mjs`.
+
 ## Verifica automatica
 
 `prototypes/experience/qa-center.test.mjs` (CI, job browser) usa il pacchetto QA reale:

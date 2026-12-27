@@ -4,7 +4,7 @@
 // Contents under wealth-os/app-qa/: the prototype, web manifest, icons, versioned service worker.
 // Synthetic data only; the book lives in this origin's localStorage (key wealth-os-experience-v1), never in production.
 import { execFileSync, execSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, utimesSync, copyFileSync, chmodSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, utimesSync, copyFileSync, chmodSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -20,6 +20,9 @@ if (!output) throw new Error('usage: node app/qa-package.mjs OUTPUT.zip')
 // --phase05 (D120): the Phase 05 QA package — its own scope, name, caches and database (it contains Phase 03 and 04).
 // --phase06: isolated QA shell, without new financial features before the integration gate.
 const PHASE06 = process.argv.includes('--phase06')
+// --m7 (with --phase06): adds the synthetic books of the physical tests under /prove-m7/, outside the scope of the app: never
+// precached, fetched only when the person asks for one in the QA Center.
+const M7 = PHASE06 && process.argv.includes('--m7')
 const PHASE05 = PHASE06 || process.argv.includes('--phase05')
 const PHASE04 = PHASE05 || process.argv.includes('--phase04')
 const PHASE03 = PHASE04 || process.argv.includes('--phase03')
@@ -180,11 +183,17 @@ writeFileSync(join(dir, 'index.html'), PHASE06 ? withPolicy(html) : html)
 if (PHASE06) writeFileSync(join(stage, '_headers'), `/${SCOPE}/*\n  Content-Security-Policy: frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n`)
 writeFileSync(join(stage, 'index.html'), `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/${SCOPE}/"><title>${NAME}</title><a href="/${SCOPE}/">Apri ${NAME}</a>`)
 
+if (M7) {
+  const { syntheticBook } = await import('../scripts/bench/p07-book.mjs')
+  mkdirSync(join(stage, 'prove-m7'))
+  for (const size of [10000, 50000]) writeFileSync(join(stage, 'prove-m7', `libro-${size}.json`), (await syntheticBook(size)).raw)
+}
+
 // BUILD.json: exact commit and SHA-256 of every file, for the check between sources and artifact (verify-qa-package.mjs).
 const list = dir2 => readdirSync(dir2, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
   .map(f => join(f.parentPath ?? f.path, f.name)).sort()
 const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex')
-writeFileSync(join(stage, 'BUILD.json'), JSON.stringify({ commit: commitFull, version, built, clean: !dirty, ...(PHASE03 ? { phase03: true } : {}), ...(PHASE04 ? { phase04: true } : {}), ...(PHASE05 ? { phase05: true } : {}), ...(PHASE06 ? { phase06: true } : {}),
+writeFileSync(join(stage, 'BUILD.json'), JSON.stringify({ commit: commitFull, version, built, clean: !dirty, ...(PHASE03 ? { phase03: true } : {}), ...(PHASE04 ? { phase04: true } : {}), ...(PHASE05 ? { phase05: true } : {}), ...(M7 ? { m7: true } : {}), ...(PHASE06 ? { phase06: true } : {}),
   files: Object.fromEntries(list(stage).map(path => [path.slice(stage.length + 1), sha(path)])) }, null, 2) + '\n')
 rmSync(output, { force: true })
 // Byte-reproducible archive (F004-2, evidence): fixed order, no directory entries, no extra attributes and every file

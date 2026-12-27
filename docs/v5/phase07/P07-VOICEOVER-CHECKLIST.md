@@ -1,6 +1,6 @@
 # P07 · Verifica manuale con VoiceOver e testo grande su iPhone
 
-**Stato: NOT RUN.** Preparata in M6, si esegue e si firma in M7 sull'iPhone più vecchio disponibile. Solo libro dimostrativo del pacchetto QA. I test in Chromium controllano nomi, ruoli e focus, non la voce.
+**Stato: NOT RUN.** Preparata in M6, si esegue e si firma in M7 sull'iPhone più vecchio disponibile. Solo libro dimostrativo del pacchetto QA. **Per il collaudo si usa `M7-CHECKLIST.md`** (righe da M7-06 a M7-13), che comprende questa lista. I test in Chromium controllano nomi, ruoli e focus, non la voce.
 
 Preparazione: Safari e app installata; VoiceOver attivo; Impostazioni › Accessibilità › Dimensioni testo.
 
@@ -17,6 +17,8 @@ Preparazione: Safari e app installata; VoiceOver attivo; Impostazioni › Access
 | 9 | Ripristino di una copia dimostrativa | Confronto leggibile, conferma ed esito annunciati | NOT RUN | |
 | 10 | Testo al 200%, tutte le voci precedenti | Nulla tagliato o sovrapposto; tutti i pulsanti raggiungibili | NOT RUN | |
 | 11 | Riduci movimento | Nessuna animazione | NOT RUN | |
-| 12 | Aumenta contrasto › Conti | «DEBIT», «CREDIT» e l'importo da pagare più leggibili sulle carte | NOT RUN | |
+| 12 | Conti, luminosità bassa | «DEBIT», «CREDIT» e l'importo da pagare leggibili sulle carte, senza attivare «Aumenta contrasto» | NOT RUN | |
+| 13 | Nascondi gli importi › Home, Patrimonio, Previsioni | «importo nascosto», mai una cifra in euro | NOT RUN | |
+| 14 | Libro da 10.000 › registrare una spesa | Se l'attesa si allunga si sente «Registro l'operazione», una volta | NOT RUN | |
 
 Dispositivo e versione iOS: ______ · Versione dell'app: ______ · Data e firma: ______
