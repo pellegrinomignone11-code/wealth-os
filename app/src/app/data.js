@@ -27,6 +27,8 @@ import { DATABASE, ENGINE_EXTENSION, openBookDatabase } from './database.js'
 import { archiveBeforeUpgrade, copyOf, currentDatabase, discardRecovery, isCompanion, reserveRecovery, saveSafetyArchive } from '../security/archives.js'
 import { refuseNewerBook, safeguard, verifiedCopy } from '../security/safeguard.js'
 import { lockedPort } from '../security/update.js'
+import { releaseDatabase, SMALL_COPY, withWorker } from '../worker/client.js'
+import { before, ledgerWindow } from './window.js'
 import { isVault, MAX_VAULT_BYTES, openVault } from '../../../engine/compat/vault.js'
 // Build variant (app/build.mjs --qa): only QA builds prepare the synthetic demo book and carry the QA Center.
 export const QA_BUILD = typeof __QA_BUILD__ !== 'undefined' && __QA_BUILD__ === true
@@ -42,7 +44,8 @@ export function now() {
   return { date, hour: Number(p.hour), weekday: new Date(date + 'T12:00:00Z').getUTCDay(), at: new Date().toISOString() }
 }
 export const shiftDate = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10)
-const romeHour = iso => Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }).format(new Date(iso)))
+const hours = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }) // one formatter: building it costs far more than using it
+const romeHour = iso => Number(hours.format(new Date(iso)))
 // Expenses and income are kept apart: suggestions, duplicates and card matching only see movements of their own kind.
 const live = (kind = 'expense') => store.index.filter(i => !i.reversed && (i.kind ?? 'expense') === kind)
 // Card expenses not linked to a hold, with the evidence the matcher needs: effective date and recording sequence.
@@ -220,7 +223,8 @@ async function seedDurably(progress) {
 const build = () => globalThis.WEALTH_QA?.version ?? null
 const engineOn = port => {
   const safe = safeguard(ENGINE_EXTENSION) // D147: a verified archive before the first use of a new capability
-  return safe.protect(createEngine(port, { accountsEnabled: true, phase03: safe.extension, notify: message => { if (message.type === 'commit') { stale = true; announce() } } }), port, build())
+  const notify = message => { if (message.type === 'commit') { stale = true; announce() } }
+  return safe.protect(withWorker(createEngine(port, { accountsEnabled: true, phase03: safe.extension, notify }), store.database, notify), port, build())
 }
 // The database of the book: the main one, or the last completed recovery (M3). An upgrade is preceded by its archive.
 async function openBook(options) {
@@ -360,7 +364,8 @@ const RECOVERING = 'wealth-os-recupero:' + DATABASE
 const oneRecovery = action => globalThis.navigator?.locks
   ? navigator.locks.request(RECOVERING, { ifAvailable: true }, lock => { if (!lock) throw refusal('RECOVERY_IN_PROGRESS'); return action() }) : action()
 const refusal = code => Object.assign(new Error(code), { code })
-export const previewCopy = raw => createEngine(memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} }), { accountsEnabled: true, phase03: ENGINE_EXTENSION }).previewRestore(raw)
+const forCopy = (raw, engine, database) => raw.length < SMALL_COPY ? engine : withWorker(engine, database)
+export const previewCopy = raw => forCopy(raw, createEngine(memoryStore({ extraStores: ENGINE_EXTENSION?.stores ?? {} }), { accountsEnabled: true, phase03: ENGINE_EXTENSION }), null).previewRestore(raw)
 export const recoverInto = raw => oneRecovery(async () => {
   const unchanged = async () => { if (await currentDatabase() !== store.database) throw refusal('RECOVERY_SUPERSEDED') }
   await unchanged()
@@ -368,14 +373,14 @@ export const recoverInto = raw => oneRecovery(async () => {
   let port = null
   try {
     port = await openBookDatabase({ name })
-    const engine = createEngine(port, { accountsEnabled: true, phase03: ENGINE_EXTENSION })
+    const engine = forCopy(raw, createEngine(port, { accountsEnabled: true, phase03: ENGINE_EXTENSION }), name)
     const p = await engine.previewRestore(raw)
     const bookId = 'recupero-' + crypto.randomUUID()
     const staged = await engine.stageRestore({ raw, bookId, expected: p.expected, confirmation: p.confirmation })
     await unchanged()
     await engine.activate(bookId, p.expected, staged.checksum)
-    port.close()
-  } catch (error) { port?.close(); await discardRecovery(name); throw error }
+    await releaseDatabase(name); port.close()
+  } catch (error) { await releaseDatabase(name); port?.close(); await discardRecovery(name); throw error }
 })
 
 // One durable command. A stale context (another tab committed first) is retried with the SAME id and a fresh context:
@@ -438,7 +443,8 @@ async function settled(result) {
 export async function netWorthSeries(days = 30) {
   const t = now()
   const dates = Array.from({ length: days + 1 }, (_, i) => shiftDate(t.date, i - days))
-  const values = await Promise.all(dates.map(date => store.engine.query({ through: date }).then(q => q.totals.netWorth)))
+  const window = await ledgerWindow(store.port, dates[0])
+  const values = await Promise.all(dates.map(date => window.query({ through: date }).then(q => q.totals.netWorth)))
   return dates.map((date, i) => ({ date, minor: values[i] }))
 }
 
@@ -452,10 +458,13 @@ export async function incompleteMonths() {
   return out
 }
 
+// The month's metrics (reconciliation2) read from the month's own days instead of two replays of the whole journal.
+const monthOf = async month => monthMetrics({ ...ctx(), engine: { ...store.engine, query: (await ledgerWindow(store.port, before(month))).query } }, month)
+
 // Quality of a month's figures, as Home states it for the current month (metric-quality): incomplete while
 // unexplained differences are open, with their amount (Phase 03 · Movimenti, any month).
 export async function monthStatus(month) {
-  const m = await monthMetrics(ctx(), month)
+  const m = await monthOf(month)
   const f = monthFigures({ income: m.income, expenses: m.expenses, unexplained: m.unexplained })
   return { quality: f.income.quality, gap: f.income.gap }
 }
@@ -490,7 +499,7 @@ export async function homeData() {
   const duplicates = probableDuplicates(evidence, unlinkedCard(evidence, shiftDate(t.date, -10)), t.at).filter(d => !store.dismissed.includes(d.holdId))
   // D28 / Codex review of 67418aa: the confirmed figure is the engine's own; the estimate is separate and never replaces it.
   const liquidity = liquidityBreakdown(evidence, duplicates)
-  const month = await ordinaryMonth(await monthMetrics(ctx(), t.date.slice(0, 7)))
+  const month = await ordinaryMonth(await monthOf(t.date.slice(0, 7)))
   const backup = await backupStatus()
   const open = new Set((await suspenseDifferences(ctx())).map(d => d.reconciliationId))
   const differences = view.reconciliations.filter(r => open.has(r.id))

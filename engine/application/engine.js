@@ -295,6 +295,9 @@ export function createEngine(port, {
   // V1-02-R: prepared copies whose restore THIS engine has judged. One prepared by another build (or before a reload) is
   // activated behind the barrier: the verdict of the rules of that time does not authorize a write today.
   const judged = new Map()
+  // Phase 07 M5 (E1, EB-04): the copy just previewed, as fully verified from these very bytes, kept for the staging that
+  // follows. Used once, only for identical bytes; the confirmation, the context and every write check stay where they were.
+  let previewed = null
   const barrier = (tx, control, bookId) => tx.put('control', { ...control, unverified: [...new Set([...unverified(control), bookId])].sort() })
 
   async function stage(bookId, snapshot, compiled, checksum, expected, purpose, rules = 'current') {
@@ -488,8 +491,11 @@ export function createEngine(port, {
           id && accountsEnabled ? await creditAccounts(tx, id) : undefined)
         return { control, totals: viewTotals(before) }
       })
-      const { checksum, compiled, snapshot, rules, refusal } = await decodeRestore(raw, digest, phase03)
+      previewed = null
+      const decoded = await decodeRestore(raw, digest, phase03)
+      const { checksum, compiled, snapshot, rules, refusal } = decoded
       requireThat(accountsEnabled || snapshot.datasetVersion === VERSIONS.dataset, 'INCOMPATIBLE_DATASET')
+      previewed = { raw, decoded }
       const totals = viewTotals(compiled.totals)
       const changes = Object.fromEntries(Object.entries(totals).map(([field, amount]) =>
         [field, (BigInt(amount) - BigInt(expected.totals[field])).toString()]))
@@ -503,7 +509,9 @@ export function createEngine(port, {
     },
     async stageRestore({ bookId, raw, expected, confirmation }) {
       const context = copyJSON(expected)
-      const { snapshot, checksum, compiled, rules } = await decodeRestore(raw, digest, phase03)
+      const kept = previewed?.raw === raw ? previewed.decoded : null
+      previewed = null
+      const { snapshot, checksum, compiled, rules } = kept ?? await decodeRestore(raw, digest, phase03)
       requireThat(await digest(canonical([checksum, context])) === confirmation, 'RESTORE_CONFIRMATION_MISMATCH')
       return stage(bookId, snapshot, compiled, checksum, context, 'restore', rules)
     },

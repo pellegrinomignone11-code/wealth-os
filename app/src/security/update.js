@@ -16,14 +16,16 @@ let busy = false
 let note = ''
 let isIdle = () => true
 
-export const lockedPort = port => ({ ...port, transaction: (stores, mode, operation) => {
-  if (mode !== 'readwrite') return port.transaction(stores, mode, operation)
+// Every write of the app, on the page or in the book worker, runs inside this lock and is refused on an outdated tab.
+export function lockedWrite(work) {
   const write = () => {
     if (outdated) throw Object.assign(new Error('APP_OUTDATED'), { code: 'APP_OUTDATED' })
-    return port.transaction(stores, mode, operation)
+    return work()
   }
   return globalThis.navigator?.locks ? navigator.locks.request(LOCK, { mode: 'shared' }, write) : (async () => write())()
-} })
+}
+export const lockedPort = port => ({ ...port, transaction: (stores, mode, operation) => mode !== 'readwrite'
+  ? port.transaction(stores, mode, operation) : lockedWrite(() => port.transaction(stores, mode, operation)) })
 
 export function drawBanner() {
   if (typeof document === 'undefined') return
