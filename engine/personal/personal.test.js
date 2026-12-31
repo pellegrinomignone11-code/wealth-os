@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { createEngine } from '../application/engine.js'
 import { memoryStore } from '../persistence/memory.js'
 import { PHASE06 } from '../phase06/index.js'
-import { PERSONAL, PERSONAL_KINDS, PHASE06M } from './index.js'
+import { PERSONAL, PERSONAL_KINDS, PHASE06M, sealed } from './index.js'
 import '../compat/rules-m4.js'
 
 const corpus = name => readFileSync(new URL('../compat/corpus/p07/' + name + '.archive.json', import.meta.url), 'utf8')
@@ -73,4 +73,28 @@ test('PER-7 · la rubrica accetta solo testo cifrato, e solo dopo la chiave', as
   await t.put('iban-key', 'book', key); await t.put('iban', 'i1', row)
   assert.notEqual(await code(() => t.put('iban', 'i2', { ...row, name: 'Mario' })), 'OK'); assert.equal(await code(() => t.put('iban', 'i3', { ...row, data: 'IBAN in chiaro, non cifrato' })), 'PERSONAL_INVALID')
   assert.equal(PERSONAL_KINDS.length, 6)
+})
+// ---------- R5: the form of the sealed data, in bytes ----------
+const b64 = n => Buffer.alloc(n, 7).toString('base64'), KEY = { cipher: 'AES-GCM-256', kdf: 'PBKDF2-SHA-256', iterations: 600000, salt: b64(16), iv: b64(12), data: b64(48) }
+test('PER-8 · R5: sale 16, IV 12, chiave avvolta 48 byte; ogni altra misura o codifica è rifiutata prima di scrivere', async () => {
+  const t = await restored(), before = (await t.engine.prepareBackup()).raw
+  const same = async (kind, key, value) => { assert.equal(await code(() => t.put(kind, key, value)), 'PERSONAL_INVALID', JSON.stringify(value).slice(0, 120)); assert.equal((await t.engine.prepareBackup()).raw, kind === 'iban' ? withKey : before) }
+  let withKey
+  await same('iban-key', 'book', { ...KEY, salt: b64(18), iv: b64(10), data: b64(46) }) // Codex's case: 18/10/46 in the same number of characters
+  for (const [name, sizes] of Object.entries({ salt: [0, 15, 17, 18], iv: [0, 10, 11, 13], data: [0, 46, 47, 49] })) for (const n of sizes) await same('iban-key', 'book', { ...KEY, [name]: b64(n) })
+  // Not the one canonical form of those bytes: spare bits set, no padding, other alphabets, spaces, not a string.
+  for (const salt of [b64(16).replace(/.==$/, 'x=='), b64(16).replace(/=+$/, ''), b64(16).replace(/^./, '-'), ' ' + b64(16).slice(1), null, 16]) await same('iban-key', 'book', { ...KEY, salt })
+  await t.put('iban-key', 'book', KEY); withKey = (await t.engine.prepareBackup()).raw
+  for (const row of [{ iv: b64(10), data: b64(40) }, { iv: b64(12), data: b64(16) }, { iv: b64(12), data: b64(2251) }, { iv: b64(12), data: '' }]) await same('iban', 'i1', row)
+  await t.put('iban', 'i1', { iv: b64(12), data: b64(18) }); await t.engine.verify()
+  const raw = (await t.engine.prepareBackup()).raw, again = await restored(PHASE06M, raw, 'c'); await again.engine.verify(); assert.equal((await again.engine.prepareBackup()).raw, raw)
+})
+test('PER-9 · R5: una copia che contiene già una chiave malformata si apre intera — nessuna perdita, stesso libro — e la riga si sostituisce solo con una valida', async () => {
+  // Such a copy could be written by the builds before the check (718cefe). It is made here as they did: same command,
+  // same log, sealed by the archive of this engine.
+  const { withoutSealedCheck } = await import('./fixtures.js'), raw = await withoutSealedCheck(corpus('demo-phase06'), { ...KEY, salt: b64(18), iv: b64(10), data: b64(46) })
+  const t = await restored(PHASE06M, raw, 'c'); await t.engine.verify(); assert.equal((await t.engine.prepareBackup()).raw, raw)
+  const own = payload(raw), base = payload(corpus('demo-phase06')); assert.deepEqual([own.events, own.accounts, own.totals], [base.events, base.accounts, base.totals])
+  const row = own.extras.records.find(r => r.id === 'm4-iban-key:book'); assert.equal(sealed('iban-key', row.value), false); assert.equal(sealed('iban-key', KEY), true)
+  assert.equal(await code(() => t.put('iban-key', 'book', { ...KEY, salt: b64(18) }, 1)), 'PERSONAL_INVALID'); await t.retire('iban-key', 'book', 1); await t.put('iban-key', 'book', KEY, 2); await t.engine.verify()
 })

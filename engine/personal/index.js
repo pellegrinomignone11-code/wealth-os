@@ -7,6 +7,7 @@
 // Every write is refused on a protected book (D83) and, live, without the scope the person saw (D87).
 //
 // These validations are part of the history of the books that use them: a later change of meaning needs a new capability.
+// A stricter form for new writes (R5, `sealed`) changes no meaning: whatever it accepts was accepted before.
 import { PHASE06 } from '../phase06/index.js'
 import { guardBook } from '../phase03/guard.js'
 import { identifier, record } from '../domain/ledger.js'
@@ -26,6 +27,11 @@ const short = (value, max, required = false) => { safeText(value, required); inv
 const day = value => { invalid(typeof value === 'string'); civilDate(value) }
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 const bytes = (value, min, max) => invalid(typeof value === 'string' && value.length % 4 === 0 && value.length >= min && value.length <= max && BASE64.test(value))
+// R5 — the form of the sealed data in BYTES, not in characters (18 bytes and 16 take the same 24 characters): 16 of salt, 12
+// of IV, a 32-byte key wrapped with its 16-byte tag, an entry longer than the tag alone. Base64 in its one canonical form.
+const SEALED = { 'iban-key': { salt: [16, 16], iv: [12, 12], data: [48, 48] }, iban: { iv: [12, 12], data: [17, 2250] } }
+const decoded = value => { try { const raw = atob(value); return btoa(raw) === value ? raw.length : -1 } catch { return -1 } }
+export const sealed = (kind, value) => Object.entries(SEALED[kind] ?? {}).every(([name, [min, max]]) => { const n = typeof value?.[name] === 'string' ? decoded(value[name]) : -1; return n >= min && n <= max })
 const whole = (value, min, max) => invalid(Number.isSafeInteger(value) && value >= min && value <= max)
 
 const KINDS = {
@@ -96,6 +102,9 @@ const planner = base => async (meta, command, clock, reader, live) => {
   if (put) {
     invalid(command.value && typeof command.value === 'object' && canonical(command.value).length <= 4096)
     await KINDS[command.kind](command.value, reader, key)
+    // Asked of every NEW write only: a row accepted before this check keeps replaying as it is, so that no book, copy or
+    // movement becomes unreadable because of it. It cannot be opened, and the app says so; nothing is dropped by itself.
+    if (live && !reader.replaying) invalid(sealed(command.kind, command.value))
   } else requireThat(old?.state === 'active', 'PERSONAL_NOT_FOUND')
   const next = { ...meta, entries: meta.entries + 1 }
   requireThat(next.entries <= MAX_COMMANDS, 'JOURNAL_LIMIT')
