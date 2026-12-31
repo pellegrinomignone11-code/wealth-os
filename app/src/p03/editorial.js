@@ -57,7 +57,7 @@ export const chips = (action, items, on, key = '') => `<div class="ed-chips">${i
   `<button class="ed-chip ${on(id) ? 'on' : ''}" aria-pressed="${on(id)}" data-action="${action}" data-id="${escape(id)}" ${key ? `data-key="${key}"` : ''}>${escape(text)}</button>`).join('')}</div>`
 export const section = (title, body, { count = null, aside = '' } = {}) => `<section class="ed-section"><div class="ed-section-head"><h2>${escape(title)}</h2>
   ${count !== null && count !== undefined ? `<span class="ed-count">${count}</span>` : aside}</div>${body}</section>`
-const STATUS_CLS = { Registrato: 'ok', Associato: 'ok', Pagato: 'ok', Attivo: 'ok', Previsto: 'plain', Oggi: 'gold', 'Da verificare': 'gold', 'Scaduto, da confermare': 'warn',
+const STATUS_CLS = { 'Più conveniente': 'ok', Registrato: 'ok', Associato: 'ok', Pagato: 'ok', Attivo: 'ok', Previsto: 'plain', Oggi: 'gold', 'Da verificare': 'gold', 'Scaduto, da confermare': 'warn',
   Saltato: 'off', 'Pagato in parte': 'gold', Sospeso: 'off', Terminato: 'off', Stimato: 'plain', Annullata: 'off', Attiva: 'ok', Archiviata: 'off', Suggerita: 'plain', Nuovo: 'plain',
   'Duplicato certo': 'off', 'In linea': 'ok', 'Vicino al limite': 'gold', Superato: 'warn', 'In ritardo': 'warn', Raggiunto: 'ok', Confermata: 'ok', Stimata: 'plain',
   'In anticipo': 'gold', 'In margine': 'ok', Sostenibile: 'ok', 'Deficit previsto': 'warn', 'Da ricollegare': 'gold', 'Ridotta da rimborso': 'plain', 'Non più coperta': 'warn', Fermo: 'warn', 'Possibile duplicato': 'gold', 'Già registrato': 'ok', 'Ricorrenza prevista': 'ok', Giroconto: 'plain', Errore: 'warn' }

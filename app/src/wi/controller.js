@@ -53,10 +53,10 @@ export const wiActions = {
     await write(async () => { await toggleRule(id, off, scope); if (top().name === 'signal') wi.stack.pop() }, off ? 'Verifica disattivata: puoi riattivarla da Verifiche.' : 'Verifica riattivata.') },
   'wi-opportunities': async () => { await hooks.actions.analysis(null, null); await hooks.actions['m5-go'](null, { dataset: { id: 'opportunities' } }) },
   // The page of the app where the fact is handled: opened with the app's own actions, nothing is done for the person.
-  'wi-do': async () => { const p = top(), item = [...(await insights()).signals, ...(await insights()).hidden].find(x => x.key === p.key), [first, then] = item?.go ?? []
+  'wi-do': async () => { const p = top(), item = [...(await insights()).signals, ...(await insights()).hidden].find(x => x.key === p.key), [first, then, id = ''] = item?.go ?? []
     if (!first) return
     if (first === 'home' || first === 'accounts') { hooks.ui.tab = first; return }
-    await hooks.actions[first](null, { dataset: {} })
+    await hooks.actions[first](null, { dataset: { id } })
     if (then) await hooks.actions[then[0]](null, { dataset: { id: then[1] ?? '' } }) }
 }
 // Home: a row, drawn at once; the count follows when the device is idle, so that Home never waits for the analyses.

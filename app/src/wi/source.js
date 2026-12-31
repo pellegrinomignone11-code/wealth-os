@@ -10,9 +10,15 @@ import { wealthCore } from '../p05/source.js'
 import { TYPE } from '../p05/view.js'
 import { evaluate, LIMITS, RULES, subscriptionSpending } from './rules.js'
 
-const OFF = 'wi-off:'
+const OFF = 'insight-off:'
 const keyOf = key => slug('m5:' + key) // the same key as Analisi: a signal ignored there is ignored here, and the other way round
 let cache = null
+// M4: dates without an amount and conditions about to end, inside the notice chosen (30 days for the conditions).
+function reminders(records, today) {
+  const active = records.filter(r => r.state === 'active'), methods = data.choices().methods ?? {}
+  return [...active.filter(r => r.kind === 'm4-deadline' && r.value.recurrenceId === null && !(r.value.doneOn && r.value.every === null)).map(r => ({ id: r.key, label: r.value.label, date: r.value.date, notice: r.value.notice, go: ['tl-open', 'deadlines'] })),
+    ...active.filter(r => r.kind === 'm4-terms').flatMap(r => [['promoUntil', 'fine del tasso promozionale'], ['cashbackUntil', 'fine del cashback']].filter(([k]) => r.value[k] && r.value[k] >= today).map(([k, t]) => ({ id: r.key + ':' + k, label: `${methods[r.key]?.label ?? 'Conto'}, ${t}`, date: r.value[k], notice: 30, go: ['tl-open', 'costs'] })))]
+}
 export const invalidateInsights = () => { cache = null }
 export const cached = () => cache
 
@@ -43,7 +49,7 @@ export async function insights() {
   const positions = model.positions.filter(p => p.state === 'active').map(p => ({ ...p, typeLabel: TYPE[p.type] ?? 'Altro' }))
   const input = {
     today, category, merchant, normalize: normalizeMerchant, type: k => TYPE[k] ?? k,
-    forecast: radar.forecast, items: distinctDues(radar.items), frequencyOf: id => byId.get(id)?.schedule.frequency ?? 'monthly',
+    forecast: radar.forecast, items: distinctDues(radar.items), reminders: reminders(base.plans.records, today), noticeOf: id => base.plans.records.find(r => r.kind === 'm4-deadline' && r.state === 'active' && r.value.recurrenceId === id)?.value.notice ?? null, frequencyOf: id => byId.get(id)?.schedule.frequency ?? 'monthly',
     budget: snap.budget, subscriptions: base.subscriptions, anomalies, enough: base.all.filter(l => l.class === 'expense' && l.purchase).length >= I.THRESHOLDS.anomalyHistory,
     recurrences, financings: model.financings, nextOf: id => first.get(id) ?? null,
     declared: Boolean(base.coverage.declaration || base.coverage.closed?.length), gap: base.coverage.range(today.slice(0, 7) + '-01', today).gap ?? 0n, liquidityComplete: pb.liquidity.complete,
@@ -59,7 +65,7 @@ export async function insights() {
   }
   const records = new Map(base.plans.records.filter(r => r.kind === 'dismissal').map(r => [r.key, r]))
   const active = k => records.get(k)?.state === 'active'
-  const disabled = new Set(RULES.map(([id]) => id).filter(id => active(keyOf(OFF + id))))
+  const disabled = new Set(RULES.map(([id]) => id).filter(id => base.plans.records.some(r => r.kind === 'm4-preference' && r.state === 'active' && r.key === OFF + id && r.value.value === 'yes')))
   const result = evaluate(input, { disabled, dismissed: k => active(keyOf(k)) })
   const hiddenKeys = new Set(evaluate(input, { disabled }).signals.filter(s => active(keyOf(s.key))).map(s => s.key))
   const subscriptionIds = new Set([...recurrences.filter(r => r.kind === 'subscription' && r.categoryId).map(r => r.categoryId), 'subscriptions'])
@@ -77,4 +83,8 @@ async function mark(key, label, on, scope) {
 }
 export const ignore = (signal, scope) => mark(signal.key, signal.title, true, scope)
 export const restore = (signal, scope) => mark(signal.key, signal.title, false, scope)
-export const toggleRule = (id, off, scope) => mark(OFF + id, 'Analisi disattivata: ' + id, off, scope)
+export async function toggleRule(id, off, scope) {
+  const old = (await insights()).base.plans.records.find(r => r.kind === 'm4-preference' && r.key === OFF + id)
+  cache = null
+  return data.commit({ id: nextId('wi-off'), action: 'personal.put', kind: 'preference', key: OFF + id, expectedVersion: old?.version ?? 0, value: { value: off ? 'yes' : 'no' } }, scope)
+}

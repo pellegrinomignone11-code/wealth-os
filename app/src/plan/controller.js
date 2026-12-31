@@ -1,12 +1,12 @@
 // M3 · Annual plan (B2) and wish list (B3): pages of the Piano stack, wired in Phase 05+ builds only. A wish is a goal of
-// Piano (same record, same money set aside, counted once) whose key starts with «w-»; its priority is a marker record.
+// Piano (same record, same money set aside, counted once) whose key starts with «w-»; its priority is a personal preference.
 // Writes only through the existing engine commands, each on an explicit confirmation and bound to the book shown (D87).
 import { scaled } from '../ui/scale.js'
 import * as data from '../app/data.js'
 import * as I from '../../../engine/phase03/insights.js'
 import { decimal } from '../../../engine/phase05/decimal.js'
 import { addMonthsToDate, monthIndex } from '../../../engine/phase04/dates.js'
-import { cardsFor, distinctDues, radarLiquidity, radarSummary, slug } from '../m34/source.js'
+import { cardsFor, distinctDues, radarLiquidity, radarSummary } from '../m34/source.js'
 import { addPages, p04, parseEuro, push, write } from '../p04/controller.js'
 import { nextId, planningBase, saveReserve, simulateOn } from '../p04/source.js'
 import { parseDecimal } from '../p05/controller.js'
@@ -16,8 +16,8 @@ import * as V from './view.js'
 const top = () => p04.stack.at(-1)
 const isWish = id => id.startsWith('w-')
 const PRIORITIES = ['alta', 'media', 'bassa']
-const prioritySlot = id => slug('wish:' + id)
-const priorityOf = (records, id) => { const r = records.find(x => x.kind === 'dismissal' && x.state === 'active' && x.key === prioritySlot(id)); return PRIORITIES.includes(r?.value.label) ? r.value.label : 'media' }
+const prioritySlot = id => 'wish-priority:' + id
+const priorityOf = (records, id) => { const r = records.find(x => x.kind === 'm4-preference' && x.state === 'active' && x.key === prioritySlot(id)); return PRIORITIES.includes(r?.value.value) ? r.value.value : 'media' }
 const italianDate = text => { const x = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(text).trim()); if (!x) return null; const d = `${x[3]}-${x[2].padStart(2, '0')}-${x[1].padStart(2, '0')}`; return new Date(d + 'T12:00:00Z').toISOString().slice(0, 10) === d ? d : null }
 const dateText = d => d ? d.split('-').reverse().join('/') : ''
 const euroText = v => `${v / 100n},${String(v % 100n).padStart(2, '0')}`
@@ -71,9 +71,9 @@ export function installPlan(h) {
   })
 }
 async function setPriority(id, value, scope) {
-  const pb = await planningBase(), key = prioritySlot(id), old = pb.records.find(r => r.kind === 'dismissal' && r.key === key)
-  if ((old?.state === 'active' ? old.value.label : 'media') === value) return
-  await data.commit({ id: nextId('w-pri'), action: 'meta.put', kind: 'dismissal', key, expectedVersion: old?.version ?? 0, value: { label: value } }, scope)
+  const pb = await planningBase(), key = prioritySlot(id), old = pb.records.find(r => r.kind === 'm4-preference' && r.key === key)
+  if ((old?.state === 'active' ? old.value.value : 'media') === value) return
+  await data.commit({ id: nextId('w-pri'), action: 'personal.put', kind: 'preference', key, expectedVersion: old?.version ?? 0, value: { value } }, scope)
 }
 const goalValue = (label, target, date) => ({ kind: 'goal', label, target: target.toString(), months: null, date, recurrenceId: null, usable: false })
 const edit = async (id, shift = 0) => {

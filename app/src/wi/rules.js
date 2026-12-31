@@ -49,19 +49,21 @@ const checks = {
         why: 'Liquidità effettiva di oggi più entrate e uscite previste dal Financial Radar, giorno per giorno, per 90 giorni.',
         hypothesis: 'Vale solo per gli impegni registrati: spese quotidiane e scadenze non inserite non sono comprese.' })])
   },
-  dues: ({ items, today, frequencyOf }) => {
+  dues: ({ items, today, frequencyOf, noticeOf = () => null, reminders = [] }) => {
     const out = []
+    for (const r of reminders) { const n = dayDiff(today, r.date); if (n > r.notice) continue
+      out.push(signal('dues', `rem:${r.id}:${r.date}`, n <= 2 ? 'act' : 'know', n < 0 ? `${r.label}: data passata` : `${r.label} ${inDays(n)}`, itDay(r.date), { date: r.date, go: ['tl-open', null, r.go[1]], facts: [['Data', itDay(r.date)]], why: `Data scritta da te, con preavviso di ${r.notice} giorni.` })) }
     for (const i of items) {
       if (i.confirmed || i.settled || i.status === 'skipped' || i.amount === 0n) continue
       const n = dayDiff(today, i.date), late = i.status === 'overdue' || i.date < today
       if (i.sign > 0n && !late) continue
-      const reach = LONG.has(frequencyOf(i.recurrenceId)) ? LIMITS.longDueDays : LIMITS.dueDays
+      const chosen = noticeOf(i.recurrenceId), reach = chosen !== null ? chosen : LONG.has(frequencyOf(i.recurrenceId)) ? LIMITS.longDueDays : LIMITS.dueDays
       if (!late && n > reach) continue
       const title = i.sign > 0n ? `${i.label}: entrata attesa non confermata` : late ? `${i.label}: scaduta, da confermare` : `${i.label} scade ${inDays(n)}`
       out.push(signal('dues', `due:${i.recurrenceId}:${i.due}:${late ? 'late' : 'soon'}`, late || n <= 2 ? 'act' : 'know', title,
         `${itDay(i.date)} · ${eur(i.amount)}${i.estimated ? ' (stima)' : ''}`, { minor: i.amount, date: i.date, estimate: Boolean(i.estimated), go: ['radar'],
           facts: [['Data', itDay(i.date)], ['Importo', eur(i.amount) + (i.estimated ? ' (stima)' : '')]],
-          why: late ? 'La data è passata e nessun movimento è collegato a questa scadenza.' : `Preavviso di ${reach} giorni: ${reach === LIMITS.dueDays ? 'scadenza frequente' : 'scadenza trimestrale o più rara'}.` }))
+          why: late ? 'La data è passata e nessun movimento è collegato a questa scadenza.' : chosen !== null ? `Preavviso di ${reach} giorni scelto da te.` : `Preavviso di ${reach} giorni: ${reach === LIMITS.dueDays ? 'scadenza frequente' : 'scadenza trimestrale o più rara'}.` }))
     }
     return ok(out)
   },

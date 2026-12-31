@@ -102,7 +102,7 @@ export async function drawWealth() {
     case 'income': return V.incomeView(st, p)
     case 'allocation': return V.allocationView(st, p)
     case 'assets': return V.assetsView(st)
-    case 'asset': { const a = st.model.assets.find(q => q.id === p.id); if (!a) return back(); return V.assetView({ ...st, links: linksOf(st, a.id) }, a) }
+    case 'asset': { const a = st.model.assets.find(q => q.id === p.id); if (!a) return back(); return V.assetView({ ...st, links: linksOf(st, a.id), yields: Boolean(globalThis.wealthTools) }, a) }
     case 'asset-new': return V.assetNewView(st, p)
     case 'dispose': return V.disposeView(st, p)
     case 'debts': return V.debtsView(st)

@@ -232,7 +232,7 @@ export function assetView(st, a) {
     ${a.ties.length ? E.section('Finanziamenti collegati', E.rows(a.ties.map(t => E.row({ icon: 'calendar', label: t.label, detail: t.exposure === null ? 'quota del debito non attribuita: equity N/D' : 'quota del residuo attribuita a questo bene', trailing: m(t.exposure), action: 'p5-loan', id: t.financingId })))) : ''}
     ${st.links.length ? E.section('Redditi e costi effettivi', E.rows(st.links.map(l => E.row({ label: l.label, detail: `${day(l.date)} · ${l.role === 'income' ? 'reddito' : 'costo'}`, trailing: money(l.minor), action: 'p5-unlink', id: l.id })))) : ''}
     <div class="w5-actions">${E.primary('p5-price', 'Aggiorna valore', { glyphName: 'trend', id: a.id })}</div>
-    <div class="pl-quiet">${E.secondary('p5-trade', 'Vendi una quota', a.id)}${E.secondary('p5-dispose', 'Dismetti', a.id)}</div>
+    <div class="pl-quiet">${a.type === 'property' && st.yields ? E.secondary('tl-property', 'Rendimento e costi', a.id) : ''}${E.secondary('p5-trade', 'Vendi una quota', a.id)}${E.secondary('p5-dispose', 'Dismetti', a.id)}</div>
     ${E.section('Storico', E.rows(a.ops.slice().reverse().map(o => E.row({ label: OPS[o.type], detail: day(o.date), trailing: o.amount ? money(BigInt(o.amount)) : '' }))))}` })
 }
 export function assetNewView(st, f) {

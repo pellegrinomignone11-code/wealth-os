@@ -65,7 +65,7 @@ jobs:
           engine/phase03/phase03.test.js engine/phase03/generative.test.js engine/phase03/radar-import.test.js engine/phase03/insights.test.js engine/phase03/fg.test.js engine/phase03/fd.test.js engine/phase03/d83.test.js engine/phase03/sh.test.js engine/phase03/sh-generative.test.js engine/phase03/fc.test.js engine/phase03/ft.test.js
           engine/phase04/commands.test.js engine/phase04/planning.test.js engine/phase04/generative.test.js engine/phase04/integrity.test.js
           engine/phase05/commands.test.js engine/phase05/model.test.js engine/phase05/core.test.js engine/phase05/obligations.test.js engine/phase06/project.test.js engine/phase06/integration.test.js
-          engine/qa/durability.test.js
+          engine/qa/durability.test.js engine/personal/personal.test.js
           scripts/ci/ci.test.mjs scripts/probes/probes.test.mjs
       # Consolidation 001: required on the candidate. CAND00 fails if a candidate module is missing or not the pinned one.
       - run: node scripts/ci/run-suite.mjs "Integrazione V5" engine/integration/baseline-engine.test.js engine/integration/candidate.test.js
@@ -190,7 +190,7 @@ jobs:
         run: >-
           node scripts/ci/run-suite.mjs "Signature (pacchetto esatto)" --serial
           app/bundle.test.mjs app/experience.test.mjs app/qa-package.test.mjs
-          app/qa-center.test.mjs app/conti.test.mjs app/visual.test.mjs app/unified.test.mjs app/design.test.mjs app/history.test.mjs app/history.ui.test.mjs app/history.context.test.mjs app/history.p03.test.mjs app/radar-import.p03.test.mjs app/m5.p03.test.mjs app/fg.p03.test.mjs app/fd.p03.test.mjs app/sh.p03.test.mjs app/fc.p03.test.mjs app/p04.test.mjs app/p04.integrity.test.mjs app/p04.d101.test.mjs app/p05.test.mjs app/p05.core.test.mjs app/p06.test.mjs app/backup.p07.test.mjs app/p07.recovery.test.mjs app/p07.hygiene.test.mjs app/p07.update.test.mjs app/p07.v2.test.mjs app/p07.worker.test.mjs app/p07.a11y.test.mjs app/p07.equivalence.test.mjs app/p07.budget.test.mjs app/p07.privacy.test.mjs app/p07.m7.test.mjs app/m1.import.test.mjs app/m1.privacy.test.mjs app/m2.rules.test.mjs app/m2.insights.test.mjs app/m3.rules.test.mjs app/m3.plan.test.mjs
+          app/qa-center.test.mjs app/conti.test.mjs app/visual.test.mjs app/unified.test.mjs app/design.test.mjs app/history.test.mjs app/history.ui.test.mjs app/history.context.test.mjs app/history.p03.test.mjs app/radar-import.p03.test.mjs app/m5.p03.test.mjs app/fg.p03.test.mjs app/fd.p03.test.mjs app/sh.p03.test.mjs app/fc.p03.test.mjs app/p04.test.mjs app/p04.integrity.test.mjs app/p04.d101.test.mjs app/p05.test.mjs app/p05.core.test.mjs app/p06.test.mjs app/backup.p07.test.mjs app/p07.recovery.test.mjs app/p07.hygiene.test.mjs app/p07.update.test.mjs app/p07.v2.test.mjs app/p07.worker.test.mjs app/p07.a11y.test.mjs app/p07.equivalence.test.mjs app/p07.budget.test.mjs app/p07.privacy.test.mjs app/p07.m7.test.mjs app/m1.import.test.mjs app/m1.privacy.test.mjs app/m2.rules.test.mjs app/m2.insights.test.mjs app/m3.rules.test.mjs app/m3.plan.test.mjs app/m45.rules.test.mjs app/m45.tools.test.mjs
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - run: >-
