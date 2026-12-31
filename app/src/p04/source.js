@@ -155,7 +155,7 @@ export const suggestionFor = (pb, target) => budgetSuggestion(pb.base.all, pb.mo
 // ---------- Writes (D87: every one bound to the scope the screen was read on) ----------
 const commit = (command, scope) => data.commit(command, scope)
 export const saveBudget = (month, expectedVersion, value, scope) => commit({ id: nextId('p04-bud'), action: 'plan.budget', month, expectedVersion, value }, scope)
-export const saveReserve = (key, expectedVersion, value, scope) => commit({ id: nextId('p04-res'), action: 'plan.reserve', key, op: 'put', expectedVersion, value }, scope)
+export const saveReserve = (key, expectedVersion, value, scope, confirmed = null) => data.commit({ id: nextId('p04-res'), action: 'plan.reserve', key, op: 'put', expectedVersion, value }, scope, confirmed)
 export const closeReserve = (key, expectedVersion, settle, scope) => commit({ id: nextId('p04-close'), action: 'plan.reserve', key, op: 'close', expectedVersion, settle }, scope)
 export const moveReserve = (id, op, reserveId, minor, to, scope) => commit({ id, action: 'plan.reserveMove', op, reserveId, minor, ...(op === 'transfer' ? { to } : {}) }, scope)
 export const useReserve = (id, op, eventId, reserveId, minor, scope) => commit({ id, action: 'plan.reserveUse', op, eventId, reserveId, ...(op === 'link' ? { minor } : {}) }, scope)

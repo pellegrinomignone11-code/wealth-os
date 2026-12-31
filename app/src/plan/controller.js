@@ -70,21 +70,23 @@ export function installPlan(h) {
     const slot = h.app.querySelector('[data-slot=trip]'); if (slot && p.name === 'trip') slot.innerHTML = V.tripTotal(tripOf(p, data.now().date))
   })
 }
-async function setPriority(id, value, scope) {
-  const pb = await planningBase(), key = prioritySlot(id), old = pb.records.find(r => r.kind === 'm4-preference' && r.key === key)
-  if ((old?.state === 'active' ? old.value.value : 'media') === value) return
-  await data.commit({ id: nextId('w-pri'), action: 'personal.put', kind: 'preference', key, expectedVersion: old?.version ?? 0, value: { value } }, scope)
+// R7: the priority is saved on the version the form was opened with, checked before the wish itself is written.
+const priorityVersion = (records, id) => records.find(r => r.kind === 'm4-preference' && r.key === prioritySlot(id))?.version ?? 0
+const samePriority = p => async () => { if (p.key && priorityVersion((await planningBase()).records, p.key) !== p.priorityVersion) throw Object.assign(new Error('Priorità cambiata'), { code: 'PLAN_VERSION_CONFLICT' }) }
+async function setPriority(p, id, scope) {
+  if (p.priority === p.priorityWas) return
+  await data.commit({ id: nextId('w-pri'), action: 'personal.put', kind: 'preference', key: prioritySlot(id), expectedVersion: p.priorityVersion, value: { value: p.priority } }, scope)
 }
 const goalValue = (label, target, date) => ({ kind: 'goal', label, target: target.toString(), months: null, date, recurrenceId: null, usable: false })
 const edit = async (id, shift = 0) => {
   const pb = await planningBase(), r = pb.ledger.get(id), today = pb.today
   const from = r.def.date && r.def.date > today ? r.def.date : today
-  push({ name: 'wish-edit', key: id, version: r.version, label: r.def.label, priceText: euroText(BigInt(r.def.target)), dateText: shift ? dateText(addMonthsToDate(from, shift)) : dateText(r.def.date), priority: priorityOf(pb.records, id), error: null }, pb)
+  push({ name: 'wish-edit', key: id, version: r.version, label: r.def.label, priceText: euroText(BigInt(r.def.target)), dateText: shift ? dateText(addMonthsToDate(from, shift)) : dateText(r.def.date), priority: priorityOf(pb.records, id), priorityWas: priorityOf(pb.records, id), priorityVersion: priorityVersion(pb.records, id), error: null }, pb)
 }
 export const planActions = {
   'plan-year': (s, el) => { top().year = el.dataset.id },
   'plan-wish': async (s, el) => push({ name: 'wish', id: el.dataset.id }, await planningBase()),
-  'plan-wish-new': async () => push({ name: 'wish-edit', key: null, version: 0, label: '', priceText: '', dateText: '', priority: 'media', error: null }, await planningBase()),
+  'plan-wish-new': async () => push({ name: 'wish-edit', key: null, version: 0, label: '', priceText: '', dateText: '', priority: 'media', priorityWas: 'media', priorityVersion: 0, error: null }, await planningBase()),
   'plan-wish-edit': (s, el) => edit(el.dataset.id), 'plan-postpone': (s, el) => edit(el.dataset.id, 3),
   'plan-priority': (s, el) => { top().priority = el.dataset.id },
   'plan-wish-save': async () => {
@@ -92,7 +94,7 @@ export const planActions = {
     p.error = !label ? 'Dai un nome.' : !price ? 'Indica il prezzo, per esempio 450,00.' : p.dateText.trim() && (!date || date <= data.now().date) ? 'La data deve essere valida e futura (gg/mm/aaaa).' : null
     if (p.error) return
     const id = p.key ?? 'w-' + nextId('d')
-    if (await write(p, async () => { await saveReserve(id, p.version, goalValue(label, price, date), p.bound); await setPriority(id, p.priority, p.bound) })) {
+    if (await write(p, async () => { await saveReserve(id, p.version, goalValue(label, price, date), p.bound, samePriority(p)); await setPriority(p, id, p.bound) })) {
       p04.stack.pop(); if (!p.key) push({ name: 'wish', id }, { scope: p.bound }); p04.notice = 'Salvato.' }
   },
   'plan-trip': async () => push({ name: 'trip', label: 'Vacanze ' + (Number(data.now().date.slice(0, 4)) + 1), dateText: '', parts: { travel: '', stay: '', daily: '', other: '' }, error: null }, await planningBase()),

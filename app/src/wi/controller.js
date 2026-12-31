@@ -10,7 +10,9 @@ import { LIMITS, reduction } from './rules.js'
 import * as V from './view.js'
 
 let hooks
-const wi = { stack: [], notice: null, all: {}, from: 'home' }
+// shown: the state the page was last drawn from. A choice is written on it (R7): if the book has changed since on that very
+// choice the engine refuses it, and the page is read again.
+const wi = { stack: [], notice: null, all: {}, from: 'home', shown: null }
 const top = () => wi.stack.at(-1)
 const push = p => { wi.stack.push(p); wi.notice = null; scrollTo?.(0, 0) }
 export function installInsights(h) { hooks = h; const style = document.createElement('style'); style.textContent = scaled(V.WI_CSS); document.head.append(style) }
@@ -19,7 +21,7 @@ export const wiReset = () => { wi.stack = []; wi.notice = null }
 
 export async function drawInsights() {
   if (!wi.stack.length) wi.stack = [{ name: 'list' }]
-  const s = await insights()
+  const s = wi.shown = await insights()
   const c = data.choices()
   const st = { ...s, notice: wi.notice, all: wi.all, hiddenKeys: new Set(s.hidden.map(x => x.key)), merchant: k => merchantLabel(s.base, k), category: id => c.categories?.[id] ?? id }
   const p = top()
@@ -45,12 +47,12 @@ export const wiActions = {
   'wi-all': (s, el) => { wi.all[el.dataset.id] = true },
   'wi-open': async (s, el) => push({ name: 'signal', key: el.dataset.id, reductionBp: LIMITS.reductionBp, bound: (await insights()).scope }),
   'wi-reduction': (s, el) => { top().reductionBp = Number(el.dataset.id) },
-  'wi-ignore': async () => { const p = top(), item = (await insights()).signals.find(x => x.key === p.key); if (!item) return
-    await write(async () => { await ignore(item, p.bound); wi.stack.pop() }, 'Segnalazione ignorata.') },
-  'wi-restore': async () => { const p = top(), item = (await insights()).hidden.find(x => x.key === p.key); if (!item) return
-    await write(async () => { await restore(item, p.bound); wi.stack = wi.stack.slice(0, 1) }, 'Segnalazione di nuovo visibile.') },
-  'wi-rule': async (s, el) => { const st = await insights(), id = el.dataset.id, off = st.status.find(x => x.id === id).state !== 'off', scope = top().bound ?? st.scope
-    await write(async () => { await toggleRule(id, off, scope); if (top().name === 'signal') wi.stack.pop() }, off ? 'Verifica disattivata: puoi riattivarla da Verifiche.' : 'Verifica riattivata.') },
+  'wi-ignore': async () => { const p = top(), item = wi.shown.signals.find(x => x.key === p.key); if (!item) return
+    await write(async () => { await ignore(item, p.bound, wi.shown); wi.stack.pop() }, 'Segnalazione ignorata.') },
+  'wi-restore': async () => { const p = top(), item = wi.shown.hidden.find(x => x.key === p.key); if (!item) return
+    await write(async () => { await restore(item, p.bound, wi.shown); wi.stack = wi.stack.slice(0, 1) }, 'Segnalazione di nuovo visibile.') },
+  'wi-rule': async (s, el) => { const st = wi.shown, id = el.dataset.id, off = st.status.find(x => x.id === id).state !== 'off', scope = top().bound ?? st.scope
+    await write(async () => { await toggleRule(id, off, scope, st); if (top().name === 'signal') wi.stack.pop() }, off ? 'Verifica disattivata: puoi riattivarla da Verifiche.' : 'Verifica riattivata.') },
   'wi-opportunities': async () => { await hooks.actions.analysis(null, null); await hooks.actions['m5-go'](null, { dataset: { id: 'opportunities' } }) },
   // The page of the app where the fact is handled: opened with the app's own actions, nothing is done for the person.
   'wi-do': async () => { const p = top(), item = [...(await insights()).signals, ...(await insights()).hidden].find(x => x.key === p.key), [first, then, id = ''] = item?.go ?? []

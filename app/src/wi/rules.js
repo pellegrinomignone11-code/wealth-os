@@ -4,6 +4,7 @@
 // or the reason why it cannot say anything (N/D); each signal states figures, period, rule and hypotheses.
 import { addDays, dayDiff } from '../../../engine/phase03/radar.js'
 import { simulate, divRound } from '../../../engine/phase03/insights.js'
+import { addMonths, monthIndex } from '../../../engine/phase04/dates.js'
 
 export const LIMITS = Object.freeze({
   liquidityDays: 90, dueDays: 7, longDueDays: 30, increaseDays: 90, feeMonths: 12, feeMinMinor: 100n,
@@ -171,9 +172,9 @@ const checks = {
   fees: ({ fees, merchant }) => {
     if (!fees.known) return nd('Il libro non ha una categoria per le commissioni.')
     if (fees.total < LIMITS.feeMinMinor) return ok([])
-    return ok([signal('fees', `fees:${fees.to.slice(0, 7)}`, 'know', 'Quanto ti costano banche e carte', `${eur(fees.total)} registrati in ${fees.months} mesi.`,
+    return ok([signal('fees', `fees:${fees.to.slice(0, 7)}`, 'know', 'Quanto ti costano banche e carte', `${eur(fees.total)} registrati in ${fees.months} ${fees.months === 1 ? 'mese' : 'mesi'}.`,
       { minor: fees.total, movementIds: fees.ids, facts: [...fees.byMerchant.slice(0, 5).map(([k, v]) => [k ? merchant(k) : 'Senza esercente', eur(v)]), ['Media mensile', eur(divRound(fees.total, BigInt(fees.months)))]], go: ['accounts'],
-        why: `Movimenti della categoria Commissioni dal ${itDay(fees.from)} a oggi.`, hypothesis: 'Comprende solo i costi registrati in quella categoria.' })])
+        why: `Movimenti della categoria Commissioni dal ${itDay(fees.from)} a oggi.`, hypothesis: 'Comprende solo i costi registrati in quella categoria. Il mese in corso conta come mese anche se non è finito.' })])
   },
   valuations: ({ positions, today }) => positions.length ? ok(positions.filter(p => p.quality.state !== 'effective' && p.quality.since).map(p => signal('valuations', `val:${p.id}:${p.quality.since}`, 'check', `${p.label}: valore da aggiornare`,
     `Ultimo riferimento del ${itDay(p.quality.since)}, ${dayDiff(p.quality.since, today)} giorni fa.`, { minor: p.carrying, go: ['p5-open', [p.class === 'instrument' ? 'p5-instrument' : 'p5-asset', p.id]], facts: [['Valore nel patrimonio', eur(p.carrying)], ['Aggiornato il', itDay(p.quality.since)]],
@@ -218,6 +219,12 @@ export function evaluate(input, { disabled = new Set(), dismissed = () => false 
 }
 // «Riducendo del 15 %…»: the person's own average and a chosen reduction; a hypothesis, never a promise.
 export const reduction = (base, bp) => simulate(base, bp)
+// O1: the period of «Costi bancari» — the month in progress and the eleven before it: LIMITS.feeMonths calendar months, never
+// thirteen — starting later when the book itself does. The average divides by the months of this period.
+export function feeWindow(today, dataFrom) {
+  const month = today.slice(0, 7), first = addMonths(month, 1 - LIMITS.feeMonths) + '-01', from = dataFrom && dataFrom > first ? dataFrom : first
+  return { from, months: monthIndex(month) - monthIndex(from.slice(0, 7)) + 1 }
+}
 // What subscriptions cost on average: paid in the last three complete months, never the price list.
 export function subscriptionSpending(lines, monthsList, categoryIds) {
   if (monthsList.length < LIMITS.subscriptionMonths) return null

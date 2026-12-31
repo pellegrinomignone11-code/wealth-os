@@ -8,7 +8,7 @@ import { cardsFor, distinctDues, radarLiquidity, radarSummary, slug } from '../m
 import { planningBase, snapshotOf } from '../p04/source.js'
 import { wealthCore } from '../p05/source.js'
 import { TYPE } from '../p05/view.js'
-import { evaluate, LIMITS, RULES, subscriptionSpending } from './rules.js'
+import { evaluate, feeWindow, LIMITS, RULES, subscriptionSpending } from './rules.js'
 
 const OFF = 'insight-off:'
 const keyOf = key => slug('m5:' + key) // the same key as Analisi: a signal ignored there is ignored here, and the other way round
@@ -41,11 +41,9 @@ export async function insights() {
   // The last month over that has movements: its review, with the figures of Analisi.
   const lastMonth = [...new Set(base.all.map(l => l.month))].filter(m => m < today.slice(0, 7)).sort().at(-1) ?? null
   const review = lastMonth ? I.review(base.all, lastMonth, today, { subscriptions: base.subscriptions, overdue: distinctDues(radar.items).filter(i => i.status === 'overdue'), closedThrough: base.closedThrough, ...C }) : null
-  const feeFrom = `${Number(today.slice(0, 4)) - 1}${today.slice(4, 8)}01`
-  const feeLines = base.all.filter(l => l.class === 'expense' && l.categoryId === 'fees' && l.date >= feeFrom && l.date <= today)
+  const fee = feeWindow(today, I.dataStart(base.all))
+  const feeLines = base.all.filter(l => l.class === 'expense' && l.categoryId === 'fees' && l.date >= fee.from && l.date <= today)
   const feeBy = new Map(); for (const l of feeLines) feeBy.set(l.merchant ?? null, (feeBy.get(l.merchant ?? null) ?? 0n) + l.minor)
-  const start = feeLines.reduce((m, l) => l.date < m ? l.date : m, today)
-  const span = Math.max(1, (Number(today.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(today.slice(5, 7)) - Number(start.slice(5, 7)) + 1)
   const positions = model.positions.filter(p => p.state === 'active').map(p => ({ ...p, typeLabel: TYPE[p.type] ?? 'Altro' }))
   const input = {
     today, category, merchant, normalize: normalizeMerchant, type: k => TYPE[k] ?? k,
@@ -58,7 +56,7 @@ export async function insights() {
     review: review && { ...review, toVerify: review.toVerify.length, variations: review.variations.map(v => ({ ...v, label: category(v.id) })) },
     trends: I.trends(base.all, today, C), covered: confirmed.length > I.THRESHOLDS.averageMonths, patterns: I.patterns(base.all, today, C),
     goals: snap.goals.filter(g => g.def.kind !== 'emergency' && g.target !== null),
-    fees: { known: choices.expenseCategories.includes('fees'), total: feeLines.reduce((t, l) => t + l.minor, 0n), from: feeLines.length ? start : feeFrom, to: today, months: span, ids: [...new Set(feeLines.map(l => l.id))],
+    fees: { known: choices.expenseCategories.includes('fees'), total: feeLines.reduce((t, l) => t + l.minor, 0n), from: fee.from, to: today, months: fee.months, ids: [...new Set(feeLines.map(l => l.id))],
       byMerchant: [...feeBy].sort((a, b) => b[1] > a[1] ? 1 : -1) },
     positions, drift: model.drift, instruments: positions.filter(p => p.class === 'instrument'), totalInvestments: model.totalInvestments,
     indicators: model.indicators, purchases: base.all.filter(l => l.class === 'expense' && l.purchase).length
@@ -74,17 +72,18 @@ export async function insights() {
   return cache
 }
 
-async function mark(key, label, on, scope) {
-  const st = await insights(), k = keyOf(key), old = st.records.get(k)
+// `st`: the insights the person is looking at; its versions are the ones sent (R7).
+async function mark(key, label, on, scope, st) {
+  const k = keyOf(key), old = st.records.get(k)
   cache = null
   if (on) { if (old?.state === 'active') return
     return data.commit({ id: nextId('wi-dis'), action: 'meta.put', kind: 'dismissal', key: k, expectedVersion: old?.version ?? 0, value: { label: label.slice(0, 80) } }, scope) }
   if (old?.state === 'active') return retire('dismissal', k, old.version, scope)
 }
-export const ignore = (signal, scope) => mark(signal.key, signal.title, true, scope)
-export const restore = (signal, scope) => mark(signal.key, signal.title, false, scope)
-export async function toggleRule(id, off, scope) {
-  const old = (await insights()).base.plans.records.find(r => r.kind === 'm4-preference' && r.key === OFF + id)
+export const ignore = (signal, scope, st) => mark(signal.key, signal.title, true, scope, st)
+export const restore = (signal, scope, st) => mark(signal.key, signal.title, false, scope, st)
+export async function toggleRule(id, off, scope, st) {
+  const old = st.base.plans.records.find(r => r.kind === 'm4-preference' && r.key === OFF + id)
   cache = null
   return data.commit({ id: nextId('wi-off'), action: 'personal.put', kind: 'preference', key: OFF + id, expectedVersion: old?.version ?? 0, value: { value: off ? 'yes' : 'no' } }, scope)
 }

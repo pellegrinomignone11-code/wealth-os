@@ -10,14 +10,15 @@ const rate = (minor, bp) => divRound(minor * BigInt(bp), 10000n)
 // ---------- Deadlines ----------
 export const TYPES = { 'road-tax': 'Bollo', inspection: 'Revisione', insurance: 'Assicurazione', utility: 'Utenza', tax: 'F24 e tasse', subscription: 'Abbonamento', renewal: 'Rinnovo', warranty: 'Garanzia', maintenance: 'Manutenzione', other: 'Altro' }
 // One list: dates without an amount from the personal data, dues with an amount from the Radar (its date and amount, read
-// there and never copied). state: done · late · soon (inside the notice the person chose) · later.
+// there and never copied). state: done · late · soon (inside the notice the person chose) · later. nextDue: null when no due
+// is left (R2: concluded, and nothing else is); { date: null } when the plan is suspended — active, with no date to show.
 export function deadlineList(records, nextDue, today) {
   return records.map(r => {
     const v = r.value, due = v.recurrenceId ? nextDue(v.recurrenceId) : null
     const date = v.recurrenceId ? due?.date ?? null : v.date, done = v.recurrenceId ? due === null : v.doneOn !== null && v.every === null
     const days = date ? dayDiff(today, date) : null
-    return { id: r.key, version: r.version, ...v, date, amount: due?.amount ?? null, estimated: due?.estimated ?? false, days, state: done || !date ? 'done' : days < 0 ? 'late' : days <= v.notice ? 'soon' : 'later' }
-  }).sort((a, b) => (a.state === 'done') - (b.state === 'done') || ((a.date ?? '') < (b.date ?? '') ? -1 : 1))
+    return { id: r.key, version: r.version, value: v, ...v, date, amount: due?.amount ?? null, estimated: due?.estimated ?? false, days, state: done ? 'done' : !date ? 'later' : days < 0 ? 'late' : days <= v.notice ? 'soon' : 'later' }
+  }).sort((a, b) => (a.state === 'done') - (b.state === 'done') || ((a.date ?? (a.state === 'done' ? '' : '~')) < (b.date ?? (b.state === 'done' ? '' : '~')) ? -1 : 1))
 }
 // Done: a repeated date moves to its next one after today, a single one is closed.
 export function completed(value, today) {
@@ -69,16 +70,21 @@ export const cancelling = (subs, chosen) => { const list = subs.filter(s => chos
 export const COSTS = { maintenance: 'Manutenzione', insurance: 'Assicurazione', condo: 'Condominio', tax: 'Imposte', other: 'Altri costi' }
 // Twelve months to today, from movements the person linked to the asset: each one counted once, where it already is.
 // Three figures kept apart: the economic yield (rents less running costs), the taxes recorded, the cash left after the
-// installments of the loan attributed to the property (principal is cash out, never a cost).
-export function propertyYield({ value, cost, links, payments, today }) {
+// installments of the loan attributed to the property (principal is cash out, never a cost). An installment whose split is
+// not known yet (R3) is cash out for its whole amount and is told apart: `unsplit` of `unsplitCount`; `split` is false when
+// no share is known. A linked movement that is also an installment is counted once, as the installment.
+export function propertyYield({ value, cost, links: linked, payments, today }) {
+  const paidBy = new Set((payments ?? []).map(p => p.id).filter(Boolean)), links = linked.filter(l => !paidBy.has(l.id))
   const from = addMonthsToDate(today, -12), year = links.filter(l => l.date > from && l.date <= today)
   const rents = sum(year.filter(l => l.role === 'income').map(l => l.minor)), by = {}
   for (const l of year) if (l.role === 'cost') by[l.type] = (by[l.type] ?? 0n) + l.minor
   const taxes = by.tax ?? 0n, costs = sum(Object.values(by)) - taxes, bp = (n, base) => base !== null && base > 0n ? Number(divRound(n * 10000n, base)) : null
   const any = year.length > 0, paid = payments === null ? null : payments.filter(p => p.date > from && p.date <= today)
-  const interest = paid && sum(paid.map(p => p.interest)), principal = paid && sum(paid.map(p => p.principal))
+  const known = paid && paid.filter(p => p.principal !== null), open = paid && paid.filter(p => p.principal === null)
+  const interest = paid && sum(known.map(p => p.interest)), principal = paid && sum(known.map(p => p.principal)), unsplit = paid && sum(open.map(p => p.total)), refunded = paid && sum(paid.map(p => p.refunded ?? 0n))
   return { any, from, rents, by, costs, taxes, net: rents - costs, afterTax: rents - costs - taxes, grossBp: any ? bp(rents, value) : null, netBp: any ? bp(rents - costs, value) : null, grossOnCostBp: any ? bp(rents, cost) : null,
-    interest, principal, cash: paid === null ? null : rents - costs - taxes - interest - principal, partial: any && !links.some(l => l.date <= from) }
+    interest, principal, unsplit, unsplitCount: open?.length ?? 0, split: Boolean(known?.length), refunded, twice: linked.length - links.length,
+    cash: paid === null ? null : rents - costs - taxes - interest - principal - unsplit + refunded, partial: any && !links.some(l => l.date <= from) }
 }
 
 // ---------- Report ----------
@@ -89,4 +95,6 @@ export function reportPeriods(first, today, kind) {
   return out.slice(0, 12)
 }
 const cell = v => { const s = String(v ?? ''); const safe = /^[=+@\t\r]|^-(?!\d)/.test(s) ? "'" + s : s; return /[;"\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe }
-export const reportCsv = sections => '\ufeff' + sections.flatMap(s => [[s.title], ...s.rows, []]).map(r => r.map(cell).join(';')).join('\r\n')
+// R4: the file says on its own what the page and the PDF say: period, warnings (or that there are none) and column headings.
+const aboutRows = about => about ? [[about.title], [about.subtitle], ...(about.warnings.length ? about.warnings.map(w => ['Avvertenze', w]) : [['Dati', 'completi e confermati']]), []] : []
+export const reportCsv = (sections, about = null) => '\ufeff' + [...aboutRows(about), ...sections.flatMap(s => [[s.title], ...(s.head ? [s.head] : []), ...s.rows, []])].map(r => r.map(cell).join(';')).join('\r\n')
