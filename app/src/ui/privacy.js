@@ -35,3 +35,28 @@ export function hideAmounts(html) {
   for (const el of page.content.querySelectorAll('.p06.private input[inputmode=decimal]')) if (el.getAttribute('value')) { el.removeAttribute('value'); el.setAttribute('placeholder', HIDDEN) }
   return page.innerHTML
 }
+
+// M1 (functional mandate): the mode covers every page, not only Home, Patrimonio and Previsioni. The one exception is what the
+// person is entering or confirming right now: nothing financial may be confirmed unread, so a page that carries its own
+// confirmation is shown as it is. Partial redraws go through cover() too.
+let on = false
+export const setPrivacy = value => { on = value }
+const CONFIRMING = /data-action="(?:[a-z0-9-]+-)?(?:confirm|save|apply|undo|classify|release|settle|accept)"/
+export const cover = html => on && !CONFIRMING.test(html) ? hideAmounts(html) : html
+
+// Conti e Carte lives in its own Shadow DOM and builds its nodes one by one: the same rule on the nodes, forms excepted.
+export function coverNodes(root) {
+  if (!on) return
+  const span = (name, text, silent) => { const s = document.createElement('span'); s.className = name; s.textContent = text; if (silent) s.setAttribute('aria-hidden', 'true'); return s }
+  const kept = el => !el || el.closest('form, style, .covered, .private-voice')
+  for (const el of root.querySelectorAll('*')) if (!kept(el)) for (const name of ATTRIBUTES) { const value = el.getAttribute(name); if (value && has(value)) el.setAttribute(name, withoutAmounts(value)) }
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), texts = []
+  while (walk.nextNode()) if (has(walk.currentNode.data) && !kept(walk.currentNode.parentElement)) texts.push(walk.currentNode)
+  for (const node of texts) {
+    if (node.parentElement.closest('option, svg')) { node.data = withoutAmounts(node.data); continue }
+    let last = 0
+    const parts = []
+    for (const hit of node.data.matchAll(AMOUNT)) { parts.push(node.data.slice(last, hit.index), span('covered', hit[0], true), span('private-voice', HIDDEN)); last = hit.index + hit[0].length }
+    node.replaceWith(...parts, node.data.slice(last))
+  }
+}

@@ -6,7 +6,7 @@ import * as data from '../app/data.js'
 import { calendar, detect, forecast, startingLiquidity, subscriptionView, KINDS, INCOME_KINDS, addDays } from '../../../engine/phase03/radar.js'
 import { conditionsIn, readRadar } from '../../../engine/phase03/read.js'
 import { aggregatedPage, dueAt, dueInstruments, versionsOf } from '../../../engine/phase03/dues.js'
-import { classify, decode, detectDateFormat, detectDecimal, parseCSV, proposeMapping, readRows, sourceKey, summary, IMPORT_LIMIT } from '../../../engine/phase03/import.js'
+import { categorize, classify, decode, detectDateFormat, detectDecimal, parseCSV, proposeMapping, readRows, sourceKey, summary, IMPORT_LIMIT } from '../../../engine/phase03/import.js'
 import { normalizeMerchant } from '../../../engine/phase03/metadata.js'
 import { sha256 } from '../../../engine/application/canonical.js'
 import { liquidityBreakdown } from '../../../engine/experimental/card-matching.js'
@@ -150,6 +150,26 @@ export async function classifyFile(file, target, { planned }) {
   const existing = h.movements.map(m => ({ ...m, imported: imported.has(m.id) }))
   const rows = classify(parsed, { existing, target: { ...target, liability: target.liability }, sources, planned, ownAccounts,
     rules: plans.rules, merchants: plans.merchants, historyCategory: (text, dir) => byText.get(text + '|' + dir) ?? null })
+  // DIF-IMP-01: a line identical to one already imported may be another real movement. It says which one it equals and
+  // which import recorded it, and carries the usual category in case the person confirms it is a different one.
+  const batchOf = new Map(plans.imports.filter(r => r.state === 'active').flatMap(r => [...r.value.created, ...r.value.linked].map(id => [id, r])))
+  for (const r of rows) if (r.status === 'possible-duplicate' && !r.candidates.length) {
+    const same = h.movements.filter(m => batchOf.has(m.id) && !m.reversedBy && m.date === r.date && m.effect === r.minor &&
+      normalizeMerchant(m.reason) === normalizeMerchant((r.merchant || r.description).slice(0, 120)))
+    if (same.length) r.reasons = [`Identica a ${same.length === 1 ? 'un movimento' : same.length + ' movimenti'} già nel libro, da «${batchOf.get(same[0].id).value.label}»: salta se è la stessa operazione, crea solo se è un’altra`]
+    const category = categorize(r, { rules: plans.rules, merchants: plans.merchants, historyCategory: (text, dir) => byText.get(text + '|' + dir) ?? null })
+    r.categoryId = category?.id ?? null; r.categoryReason = category?.reason ?? null
+  }
+  // The ordinal of identical lines starts again from zero in every file, so another real movement equal to an imported
+  // one carried a source already taken and the engine (rightly) refused the whole file. Such a line keeps, for the case
+  // the person records it, the first position free in the book of this preview. The engine and its rule are unchanged:
+  // if the same position is taken meanwhile the whole file is refused and read again, never a third movement by itself.
+  // A line with the bank's own identifier never changes source.
+  const taken = new Set([...sources, ...rows.map(r => r.source?.key)])
+  for (const r of rows) if (r.status === 'possible-duplicate' && sources.has(r.source.key)) for (let n = 0; ; n++) {
+    const { key } = await sourceKey(r, n, sha256)
+    if (!taken.has(key)) { r.position = key; taken.add(key); break }
+  }
   for (const r of rows) r.decision = r.status === 'error' || r.status === 'duplicate' ? 'skip'
     : r.status === 'manual' ? 'link' : r.status === 'possible-duplicate' || (r.status === 'transfer' && r.candidates.length > 1) ? 'review' : 'create'
   return { rows, h, plans }
@@ -164,7 +184,7 @@ export function importCommand(id, file, target, rows, { label, profileId = null 
   rows.forEach((r, ref) => {
     if (r.decision === 'skip') return
     if (r.decision === 'review') throw Object.assign(new Error('Righe da verificare'), { code: 'IMPORT_REVIEW_PENDING' })
-    const base = { ref, source: { key: r.source.key }, ...(r.occurrence ? { occurrence: r.occurrence } : {}) }
+    const base = { ref, source: { key: r.position ?? r.source.key }, ...(r.occurrence ? { occurrence: r.occurrence } : {}) }
     // D77: the engine checks that the statement line and the linked movement are the same money (amount and date).
     if (r.decision === 'link') { out.push({ ...base, op: 'link', eventId: r.linkTo, expect: { minor: String(r.minor), date: r.date } }); return }
     const reason = (r.merchant || r.description).slice(0, 120) || 'Importato'

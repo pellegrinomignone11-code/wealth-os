@@ -8,6 +8,7 @@ import { availableOf, effectiveOf, readHistory, reclassifyMovement, refundMoveme
 import { bulkView, planBulk, previewBulk, applyBulk } from './bulk.js'
 import { detailView, editView, filtersView, HISTORY_CSS, movementsView, refundAmount, refundState, refundView, resultsView, reverseView } from './view.js'
 import { plain } from '../ui/components.js'
+import { cover } from '../ui/privacy.js'
 const amountText = minor => `${minor / 100n},${String(minor % 100n).padStart(2, '0')}`
 const isoToItalian = iso => iso ? iso.split('-').reverse().join('/') : ''
 
@@ -60,7 +61,7 @@ async function redrawResults() {
   const box = hooks.app.querySelector('#history-results')
   if (!box) return
   const h = await model()
-  box.innerHTML = resultsView(h, { ...history, results: results(h) })
+  box.innerHTML = cover(resultsView(h, { ...history, results: results(h) }))
 }
 function syncRefund(s) {
   const box = hooks.app.querySelector('.history-refund-state')

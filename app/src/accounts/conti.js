@@ -13,6 +13,7 @@ import { button, cents, euro as phase02Euro, field, group, make, today } from '.
 import { icon, informationLabel } from '../../../engine/accounts/qa/signature.js'
 import { MIN_PASSPHRASE, openVault, sealBackup } from '../../../engine/compat/vault.js'
 import { begin } from '../worker/progress.js'
+import { coverNodes } from '../ui/privacy.js'
 import phase02Css from '../../../engine/accounts/qa/qa.css'
 
 // ---------- Signature formatting (Design System § 9, § 12): the same figures and dates as Home and Quick Entry ----------
@@ -1093,14 +1094,15 @@ $ [data-copy] { display: grid; gap: 12px; justify-items: start; margin-top: 16px
 $ [data-copy] p, $ [data-copy] h2 { margin: 0; }
 $ [data-copy] [role=alert] { display: grid; gap: 8px; }
 `.replaceAll('$ ', ':host(:not([data-route="accounts"])) ').replaceAll(', :host(:not([data-route="accounts"])) ', ', :host(:not([data-route="accounts"])) ')
-export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, activated, diagnostic, downloaded, missing, openCopy, preloaded, archive, qa = false, categories, feeCategory }) {
+const COVERED = `.covered { filter: blur(9px); } .private-voice { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }`
+export async function mountAccounts(host, { engine: shared, route: next = 'accounts', id, navigate, changed, activated, diagnostic, downloaded, missing, openCopy, preloaded, archive, privacy = false, qa = false, categories, feeCategory }) {
   engine = shared
   hooks = { diagnostic: diagnostic ?? COPIES.diagnostic, downloaded: downloaded ?? COPIES.downloaded, missing: missing ?? COPIES.missing, openCopy: openCopy ?? COPIES.openCopy, preloaded: preloaded ?? COPIES.preloaded, archive: archive ?? COPIES.archive,
     navigate: navigate ?? (() => {}), changed: changed ?? (() => {}), activated: activated ?? (async () => false), qa, categories: categories ?? (() => []), feeCategory: feeCategory ?? (() => null) }
   if (!host.shadowRoot) {
     const shadow = host.attachShadow({ mode: 'open' })
     for (const type of ['input', 'change']) shadow.addEventListener(type, event => { if (event.target.closest?.('form')) dirty = true })
-    shadow.innerHTML = `<style>${scaled(scopedCss + COMPACT_FLAT) + ACCESSIBLE}</style><div class="phase02-body">${header}</div>`
+    shadow.innerHTML = `<style>${scaled(scopedCss + COMPACT_FLAT) + ACCESSIBLE + COVERED}</style><div class="phase02-body">${header}</div>`
     for (const control of shadow.querySelectorAll('[data-icon]')) control.prepend(icon(control.dataset.icon))
     for (const nav of shadow.querySelectorAll('header [data-route]')) {
       nav.addEventListener('click', () => {
@@ -1109,6 +1111,11 @@ export async function mountAccounts(host, { engine: shared, route: next = 'accou
         void guarded(async () => { await refresh(); show(nav.dataset.route, null) })
       })
     }
+  }
+  // «Nascondi importi»: every node this screen draws is covered as it arrives, except in the forms.
+  if (privacy && next === 'accounts' && !host.covered) {
+    host.covered = new MutationObserver(() => { coverNodes(host.shadowRoot); host.covered.takeRecords() })
+    host.covered.observe(host.shadowRoot, { childList: true, subtree: true, characterData: true })
   }
   root = host.shadowRoot
   screen = root.getElementById('screen')

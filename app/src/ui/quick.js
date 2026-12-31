@@ -3,6 +3,7 @@
 // previous version stays: suggestion, repeat last, categories, method, date, erase, duplicate warning.
 import { escape, ICON, ICON_LARGE, keypad, money, pill, plain } from './components.js'
 import { CATEGORY_GLYPH, glyph } from './glyphs.js'
+import { hideAmounts } from './privacy.js'
 
 // 1–9, comma, 0, erase: the erase key moves into the keypad, so the amount line carries only the amount.
 export const KEYS = [...'123456789'].map(value => ({ value })).concat([{ value: ',', label: 'Virgola' }, { value: '0' }, { value: 'del', label: 'Cancella', glyph: 'back' }])
@@ -10,7 +11,7 @@ const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 
 const dayLabel = (date, today) => date === today ? 'Oggi' : date === shift(today, -1) ? 'Ieri'
   : new Date(date + 'T12:00:00Z').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
-export function quickView(s, { categories, methods, today }) {
+export function quickView(s, { categories, methods, today, privacy = false }) {
   const suggestion = s.suggestions.find(g => g.merchant === s.merchant)
   const income = s.mode === 'income'
   // Frequent categories first; a young book (little history) completes the row with the book's own categories.
@@ -51,11 +52,11 @@ export function quickView(s, { categories, methods, today }) {
     ${keypad(KEYS)}
     ${s.warning ? `<p class="warning">${glyph('alert', ICON)}<span>${text.same} registrata ${s.warning.seconds} secondi fa. Tocca di nuovo per registrarla comunque.</span></p>` : ''}
     <button class="primary" data-action="confirm" ${ready && !s.busy ? '' : 'disabled'}>${glyph('check', ICON)}<span>${ready ? 'Registra' : text.missing}</span></button>
-    ${s.picker ? picker(s, { methods, today, text }) : ''}
+    ${s.picker ? picker(s, { methods, today, text, privacy }) : ''}
   </div>`
 }
 
-function picker(s, { methods, today, text }) {
+function picker(s, { methods, today, text, privacy }) {
   const option = (action, id, label, detail = '', on = false, icon = '') =>
     `<button class="option ${on ? 'on' : ''}" data-action="${action}" data-id="${escape(id)}">${icon ? glyph(icon, ICON, 'accent') : '<span></span>'}<span class="row-text"><span>${escape(label)}</span>${detail ? `<span class="caption">${escape(detail)}</span>` : ''}</span>${on ? glyph('check', ICON, 'accent') : '<span></span>'}</button>`
   const title = { merchant: text.who, category: 'Categoria', method: s.mode === 'income' ? 'Su quale conto' : 'Conto o carta', date: 'Data' }[s.picker]
@@ -68,7 +69,7 @@ function picker(s, { methods, today, text }) {
     date: `<h2>Data</h2><div class="options">${option('choose-date', today, 'Oggi', '', s.date === today, 'calendar')}${option('choose-date', shift(today, -1), 'Ieri', '', s.date === shift(today, -1), 'calendar')}</div>
       <label class="field"><span class="label">Altro giorno</span><input type="date" data-field="date" max="${today}" value="${s.date}"></label>`
   }[s.picker]
-  return `<div class="scrim" data-action="close-picker"></div><div class="picker" role="dialog" aria-modal="true" aria-label="${title}">${body}</div>`
+  return `<div class="scrim" data-action="close-picker"></div><div class="picker" role="dialog" aria-modal="true" aria-label="${title}">${privacy ? hideAmounts(body) : body}</div>`
 }
 
 export function doneView(s, methods) {

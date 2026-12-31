@@ -24,6 +24,7 @@ const MESSAGES = { ...SAFETY_MESSAGES, OCCURRENCE_ALREADY_DECIDED: 'Questa scade
   IMPORT_LINK_MISMATCH: 'Una riga da associare non corrisponde più al movimento registrato (importo o data): rianalizza il file.', OCCURRENCE_FUTURE_PAYMENT: 'La data del pagamento non può essere futura: una scadenza non ancora pagata resta una previsione.',
   PLAN_NOT_FOUND: 'Ricorrenza non trovata.', META_VERSION_CONFLICT: 'Il dato è cambiato nel frattempo: riapri e riprova.', META_INVALID: 'Controlla i campi della ricorrenza.',
   CATEGORY_ARCHIVED: 'La categoria è archiviata: scegline un’altra o ripristinala.',
+  FUTURE_EVENT: 'Il file contiene movimenti con una data futura: salta quelle righe, perché un movimento non ancora avvenuto non si registra.',
   IMPORT_DUPLICATE_SOURCE: 'Alcune righe risultano già importate: rianalizza il file.', IMPORT_TOO_LARGE: `Al massimo ${IMPORT_LIMIT} righe per importazione: dividi il file.`,
   IMPORT_REVIEW_PENDING: 'Decidi prima le righe «Da verificare».', IMPORT_UNDO_BLOCKED: 'Annullamento non possibile: periodo chiuso o movimenti già riconciliati.',
   ORIGINAL_HAS_REFUNDS: 'Annullamento non possibile: un movimento importato ha rimborsi collegati.', IMPORT_LINK_INVALID: 'Un movimento da associare non è più disponibile: rianalizza il file.',
@@ -402,32 +403,7 @@ export const m34Actions = {
   'import-analyze': async () => {
     const st = m34.imp
     st.busy = true
-    try {
-      const target = await targetOf(st.targetId)
-      const plans = await readPlans()
-      st.scope = plans.scope // D87: the preview, its rows and their conditions belong to this book and activation
-      // Every matured due still owed (whatever its age) and the dues of the next month: one read, one item per due.
-      const planned = distinctDues(radarSummary(plans, null, null, data.now().date, 31).items.filter(i => !i.aggregated && !i.confirmed))
-      st.plans = plans
-      const { rows } = await classifyFile(st.file, target, { planned })
-      if (rows.length > IMPORT_LIMIT) { st.error = MESSAGES.IMPORT_TOO_LARGE; return }
-      st.historyById = new Map((await import('../history/source.js').then(m => m.readHistory())).movements.map(m => [m.id, m]))
-      for (const r of rows) if (r.status === 'manual') r.linkTo = r.candidates[0].id
-      for (const r of rows) if (r.status === 'recurrence') {
-        // D68: each row is bound to the conditions of its due shown in this preview.
-        r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due, confirmed: conditionsOfDue(plans, r.candidates[0]) }
-        // D77: an imported amount different from the due needs the person's choice (real amount, partial, no due).
-        const paid = r.minor < 0n ? -r.minor : r.minor
-        if (paid !== r.candidates[0].amount) { r.expectedAmount = r.candidates[0].amount; r.decision = 'review'; r.reasons.push(`Importo diverso dal previsto (${(Number(r.candidates[0].amount) / 100).toFixed(2).replace('.', ',')} €): scegli`) }
-      }
-      // A transfer with one mirror movement on another own account: recorded as a transfer (never twice as expense and
-      // income). With several candidates the person chooses; until then the row stays to review.
-      for (const r of rows) if (r.status === 'transfer') {
-        if (r.candidates.length === 1) { r.transferFrom = r.candidates[0].id; r.transferTo = otherAccount(r.candidates[0].id, target) }
-        else r.decision = 'review'
-      }
-      Object.assign(st, { rows, target, step: 'preview', summary: preview(rows), categories: [...data.choices().expenseCategories, ...data.choices().incomeCategories], commandId: id('p03-import'), error: null })
-    } catch (e) { st.error = say(e) } finally { st.busy = false }
+    try { await analyze(st) } catch (e) { st.error = say(e) } finally { st.busy = false }
   },
   'import-filter': (s, el) => { m34.imp.filter = el.dataset.id; m34.imp.limit = 60 },
   'import-more': () => { m34.imp.limit += 60 },
@@ -473,7 +449,12 @@ export const m34Actions = {
       await saveProfile(st.file, st.label || 'Profilo', scope).catch(() => {})
       invalidateHistory()
       Object.assign(st, { step: 'result', result: { created: result.created, linked: result.linked } })
-    } catch (e) { fail(t => { st.error = t }, e) } finally { st.busy = false }
+    } catch (e) {
+      // The book changed meanwhile (another tab imported the same lines): the file is read again against it and the
+      // choices still valid are kept; the person confirms again. Nothing was written.
+      if (e?.code === 'IMPORT_DUPLICATE_SOURCE') { await reanalyze(st).catch(x => fail(t => { st.error = t }, x)); return }
+      fail(t => { st.error = t }, e)
+    } finally { st.busy = false }
   },
   'import-undo': async (s, el) => {
     const st = m34.imp
@@ -483,6 +464,43 @@ export const m34Actions = {
       st.imports = plans.imports; st.importsScope = plans.scope; st.notice = 'Importazione annullata: i movimenti creati sono stati stornati.'
     } catch (e) { fail(t => { st.notice = t }, e) }
   }
+}
+// The preview of the file against the book as it is now (nothing is written).
+async function analyze(st) {
+  const target = await targetOf(st.targetId)
+  const plans = await readPlans()
+  st.scope = plans.scope // D87: the preview, its rows and their conditions belong to this book and activation
+  // Every matured due still owed (whatever its age) and the dues of the next month: one read, one item per due.
+  const planned = distinctDues(radarSummary(plans, null, null, data.now().date, 31).items.filter(i => !i.aggregated && !i.confirmed))
+  st.plans = plans
+  const { rows } = await classifyFile(st.file, target, { planned })
+  if (rows.length > IMPORT_LIMIT) { st.error = MESSAGES.IMPORT_TOO_LARGE; return }
+  st.historyById = new Map((await import('../history/source.js').then(m => m.readHistory())).movements.map(m => [m.id, m]))
+  for (const r of rows) if (r.status === 'manual') r.linkTo = r.candidates[0].id
+  for (const r of rows) if (r.status === 'recurrence') {
+    // D68: each row is bound to the conditions of its due shown in this preview.
+    r.occurrence = { recurrenceId: r.candidates[0].recurrenceId, due: r.candidates[0].due, confirmed: conditionsOfDue(plans, r.candidates[0]) }
+    // D77: an imported amount different from the due needs the person's choice (real amount, partial, no due).
+    const paid = r.minor < 0n ? -r.minor : r.minor
+    if (paid !== r.candidates[0].amount) { r.expectedAmount = r.candidates[0].amount; r.decision = 'review'; r.reasons.push(`Importo diverso dal previsto (${(Number(r.candidates[0].amount) / 100).toFixed(2).replace('.', ',')} €): scegli`) }
+  }
+  // A transfer with one mirror movement on another own account: recorded as a transfer (never twice as expense and
+  // income). With several candidates the person chooses; until then the row stays to review.
+  for (const r of rows) if (r.status === 'transfer') {
+    if (r.candidates.length === 1) { r.transferFrom = r.candidates[0].id; r.transferTo = otherAccount(r.candidates[0].id, target) }
+    else r.decision = 'review'
+  }
+  Object.assign(st, { rows, target, step: 'preview', summary: preview(rows), categories: [...data.choices().expenseCategories, ...data.choices().incomeCategories], commandId: id('p03-import'), error: null })
+}
+async function reanalyze(st) {
+  const before = st.rows, label = st.label
+  await analyze(st)
+  st.rows.forEach((r, i) => {
+    const old = before[i]
+    if (old?.corrected) { r.categoryId = old.categoryId; r.corrected = true }
+    if (old && old.status === r.status && !['error', 'duplicate', 'transfer', 'recurrence', 'possible-duplicate'].includes(r.status)) r.decision = old.decision
+  })
+  Object.assign(st, { label, summary: preview(st.rows), notice: 'Il libro è cambiato nel frattempo: ho riletto il file. Controlla le righe da verificare e conferma di nuovo. Nulla è stato registrato.' })
 }
 function mapReady() {
   const f = m34.imp.file

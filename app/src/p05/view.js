@@ -14,7 +14,7 @@ const qty = units => { if (units === null || units === undefined) return 'N/D'; 
   const w = (a / 100000000n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.'), f = (a % 100000000n).toString().padStart(8, '0').replace(/0+$/, '')
   return (neg ? '−' : '') + w + (f ? ',' + f : '') }
 const sharePct = units => units === null ? 'N/D' : `${qty(units * 100n)} %`
-export const TYPE = { stock: 'Azioni', etf: 'ETF', bond: 'Obbligazioni', crypto: 'Crypto', fund: 'Fondi', other: 'Altro' }
+export const TYPE = { stock: 'Azioni', etf: 'ETF', bond: 'Obbligazioni e titoli di Stato', crypto: 'Crypto', fund: 'Fondi', other: 'Altro' }
 export const ASSET = { property: 'Immobili', vehicle: 'Veicoli', other: 'Altri beni' }
 export const NATURE = { mortgage: 'Mutuo', loan: 'Prestito', leasing: 'Leasing', other: 'Altro finanziamento' }
 const QUALITY = { effective: 'Aggiornato', estimated: 'Stimato', stale: 'Obsoleto', nd: 'N/D' }

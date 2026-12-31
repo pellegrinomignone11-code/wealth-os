@@ -17,7 +17,7 @@ import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, w
 import { switcher } from './p05/view.js'
 import { drawFailure, drawSecurity, failureSheet, installSecurity, securityActions } from './security/controller.js'
 import { installAccessibility } from './ui/a11y.js'
-import { hideAmounts } from './ui/privacy.js'
+import { cover, hideAmounts, setPrivacy } from './ui/privacy.js'
 import { begin } from './worker/progress.js'
 import { SAFETY_MESSAGES } from './security/messages.js'
 import { drawBanner, installUpdate } from './security/update.js'
@@ -85,14 +85,14 @@ async function draw() {
   const id = ++renders
   const s = ui.sheet
   if (s?.kind === 'failure') { app.innerHTML = drawFailure(s); return }
-  if (s?.kind === 'quick') { const ctx = data.quickContext(s.mode); app.innerHTML = quickView(s, { categories: ctx.categories, methods: methodsFor(s.mode), today: ctx.t.date }); return }
+  if (s?.kind === 'quick') { const ctx = data.quickContext(s.mode); app.innerHTML = quickView(s, { categories: ctx.categories, methods: methodsFor(s.mode), today: ctx.t.date, privacy: ui.privacy }); return }
   if (s?.kind === 'done') { app.innerHTML = doneView(s, methodsFor(s.item.kind)); return }
-  if (s?.kind === 'difference') { app.innerHTML = differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel }); return }
-  if (s?.kind === 'hold') { app.innerHTML = holdView(s, data.holdLabel(s.hold.id)); return }
+  if (s?.kind === 'difference') { app.innerHTML = cover(differenceView(s, { ids: methods.categoryIds, label: methods.categoryLabel })); return }
+  if (s?.kind === 'hold') { app.innerHTML = cover(holdView(s, data.holdLabel(s.hold.id))); return }
   if (s?.kind === 'legacy') { app.innerHTML = legacyView(data.store.legacy); return }
   if (__PHASE03__ && s?.kind === 'protected') { app.innerHTML = protectedView({ ...data.protection(), busy: s.busy }); return }
   // Phase 03 (M1 Smart Transaction History): its own sheets, in Phase 03 builds only.
-  if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = view; return }
+  if (__PHASE03__ && s?.kind?.startsWith('history-')) { const view = await drawHistorySheet(s); if (id === renders) app.innerHTML = cover(view); return }
   // QA builds only: the QA Center draws itself; while it is open the app is not idle (no update, no tab refresh).
   if (s?.kind === 'qa') { if (!s.mounted) { s.mounted = true; globalThis.WEALTH_QA_CENTER.mount(app, { close: () => { ui.sheet = null; render() } }) } return }
   if (__PHASE06__ && ui.tab === 'forecast') {
@@ -113,7 +113,7 @@ async function draw() {
   if (ui.tab === 'accounts' || ui.tab === 'backup') {
     app.innerHTML = '<div class="phase02-host"></div>' + nav(ui.tab === 'backup' ? 'more' : ui.tab)
     await mountAccounts(app.firstElementChild, { engine: data.store.engine, route: ui.tab === 'backup' ? 'recovery' : 'accounts',
-      qa: data.QA_BUILD, changed: data.invalidate, downloaded: data.backupDownloaded, missing: data.missingFrom, diagnostic: data.diagnosticCopy, openCopy: data.openCopy, preloaded: data.takePreloaded, archive: data.archiveBeforePromotion,
+      qa: data.QA_BUILD, privacy: ui.privacy, changed: data.invalidate, downloaded: data.backupDownloaded, missing: data.missingFrom, diagnostic: data.diagnosticCopy, openCopy: data.openCopy, preloaded: data.takePreloaded, archive: data.archiveBeforePromotion,
       activated: async () => { if (await data.checkActiveBook()) { ui.tab = 'home'; ui.sheet = { kind: 'protected' }; data.invalidate(); await render(); return true } },
       categories: kind => (kind === 'income' ? book().incomeCategories : book().expenseCategories).map(id => [id, book().categories[id]]),
       feeCategory: () => book().expenseCategories.find(id => id === 'fees') ?? null,
@@ -142,7 +142,7 @@ async function draw() {
     let view = await drawPlanning()
     if (__PHASE05__ && view.includes('data-action="p04-home"')) view = view.replace('</header>', '</header>' + switcher('piano'))
     if (id !== renders) return
-    app.innerHTML = view + nav('wealth')
+    app.innerHTML = cover(view) + nav('wealth')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
@@ -150,7 +150,7 @@ async function draw() {
     const view = ui.tab === 'movements' ? await drawHistory() : ui.tab === 'radar' ? await drawRadar() : ui.tab === 'import' ? await drawImport()
       : ui.tab === 'analysis' ? await drawAnalysis() : await drawCatalog()
     if (id !== renders) return
-    app.innerHTML = view + nav('home')
+    app.innerHTML = cover(view) + nav('home')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
@@ -202,7 +202,7 @@ const actions = {
   'protected-read': () => { ui.sheet = null },
   'protected-open': () => { if (data.protectedBook()) ui.sheet = { kind: 'protected' } },
   'qa-center': () => { if (globalThis.WEALTH_QA_CENTER) ui.sheet = { kind: 'qa' } },
-  privacy: () => { ui.privacy = !ui.privacy },
+  privacy: () => { ui.privacy = !ui.privacy; setPrivacy(ui.privacy) },
   prudent: () => { ui.open.prudent = !ui.open.prudent },
   tasks: () => { ui.open.tasks = !ui.open.tasks },
   why: () => { ui.open.why = !ui.open.why },
