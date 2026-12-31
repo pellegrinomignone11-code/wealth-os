@@ -15,6 +15,7 @@ import { drawAnalysis, drawCatalog, homeAnalysis, installM5, invalidateM5, m5Act
 import { drawPlanning, homePlanning, installP04, invalidateP04, p04Actions, p04Idle, p04Reset } from './p04/controller.js'
 import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, wealthMode } from './p05/controller.js'
 import { switcher } from './p05/view.js'
+import { drawInsights, homeInsights, installInsights, invalidateWI, wiActions, wiReset } from './wi/controller.js'
 import { drawFailure, drawSecurity, failureSheet, installSecurity, securityActions } from './security/controller.js'
 import { installAccessibility } from './ui/a11y.js'
 import { cover, hideAmounts, setPrivacy } from './ui/privacy.js'
@@ -22,7 +23,7 @@ import { begin } from './worker/progress.js'
 import { SAFETY_MESSAGES } from './security/messages.js'
 import { drawBanner, installUpdate } from './security/update.js'
 // Phase 03 pages drawn above the navigation (the Home tab stays selected: no new navigation item).
-const P03_TABS = ['movements', 'radar', 'import', 'analysis', 'catalog']
+const P03_TABS = ['movements', 'radar', 'import', 'analysis', 'catalog', ...(__PHASE05__ ? ['insights'] : [])]
 
 const app = document.querySelector('#app')
 const ui = { tab: 'home', privacy: false, open: { prudent: false, tasks: false, why: false }, sheet: null }
@@ -148,13 +149,13 @@ async function draw() {
   }
   if (__PHASE03__ && P03_TABS.includes(ui.tab)) {
     const view = ui.tab === 'movements' ? await drawHistory() : ui.tab === 'radar' ? await drawRadar() : ui.tab === 'import' ? await drawImport()
-      : ui.tab === 'analysis' ? await drawAnalysis() : await drawCatalog()
+      : ui.tab === 'analysis' ? await drawAnalysis() : __PHASE05__ && ui.tab === 'insights' ? await drawInsights() : await drawCatalog()
     if (id !== renders) return
     app.innerHTML = cover(view) + nav('home')
     dispatchEvent(new Event('wealth:idle'))
     return
   }
-  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (__PHASE04__ ? await homePlanning() : '') + (await homeRadar()) + (await homeAnalysis()) : null })
+  const view = ui.tab === 'home' ? homeView(await data.homeData(), { privacy: ui.privacy, open: ui.open, holdLabel: data.holdLabel, radar: __PHASE03__ ? (__PHASE04__ ? await homePlanning() : '') + (await homeRadar()) + (await homeAnalysis()) + (__PHASE05__ ? homeInsights() : '') : null })
     : placeholder(ui.tab, data.store.timings)
   if (id !== renders) return
   app.innerHTML = (ui.tab === 'home' ? shown(view) : view) + nav(ui.tab)
@@ -241,14 +242,14 @@ app.addEventListener('click', async event => {
     const action = actions[el.dataset.action]
     if (!action) return
     if (__PHASE03__ && !el.dataset.action.startsWith('history-') && !el.dataset.action.startsWith('radar-') && !el.dataset.action.startsWith('import') && el.dataset.action !== 'movements' &&
-      !/^(m34|m5|cat|mer|rule|analysis|catalog|p04)/.test(el.dataset.action)) invalidateHistory() // a write elsewhere: reread
+      !/^(m34|m5|cat|mer|rule|analysis|catalog|p04|wi-|insights)/.test(el.dataset.action)) invalidateHistory() // a write elsewhere: reread
     await action(s, el)
     await render()
   } catch (error) {
     if (ui.sheet) ui.sheet.busy = false
     // D87: the sheet belonged to another book or activation: it closes, the screens are read again from the active book,
     // and the operation needs a new, explicit confirmation there.
-    if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) { invalidateP04(); p04Reset() } if (__PHASE05__) { invalidateP05(); p05Reset() } }
+    if (['BOOK_CHANGED', 'SCOPE_REQUIRED'].includes(error.code)) { ui.sheet = null; data.invalidate(); if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) { invalidateP04(); p04Reset() } if (__PHASE05__) { invalidateP05(); p05Reset(); invalidateWI(); wiReset() } }
     await render() // first the screen without the refused sheet, then the message about it (FLAKY-P07-01)
     toast(error.code ?? error.message)
   } finally { work.end() }
@@ -304,19 +305,20 @@ const bootScreen = () => `<main class="boot"><h1 class="visually-hidden">Wealth 
 const progress = n => { const el = document.querySelector('#boot'); if (el) el.textContent = __QA_BUILD__ ? `Registro i movimenti dimostrativi… ${n}` : 'Apro il libro…' }
 
 // Another tab committed: refresh here when nothing is being edited, so this tab never shows stale figures.
-data.subscribe(() => { if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) invalidateP04(); if (__PHASE05__) invalidateP05(); if (globalThis.wealthIdle()) void render() })
+data.subscribe(() => { if (__PHASE03__) { invalidateHistory(); invalidateM5() } if (__PHASE04__) invalidateP04(); if (__PHASE05__) { invalidateP05(); invalidateWI() }; if (globalThis.wealthIdle()) void render() })
 if (__PHASE03__) {
   Object.assign(actions, historyActions, m34Actions, m5Actions)
   installHistory({ app, ui, render, openQuick, apply, methodsFor }); installM34({ app, ui, render, actions }); installM5({ app, ui, render })
   // A tab change from the navigation leaves the Phase 03 pages: their stacks start again next time.
-  app.addEventListener('click', event => { if (event.target.closest?.('[data-tab]')) { m34Reset(); m5Reset(); if (__PHASE04__) p04Reset(); if (__PHASE05__) p05Reset() } }, true)
+  app.addEventListener('click', event => { if (event.target.closest?.('[data-tab]')) { m34Reset(); m5Reset(); if (__PHASE04__) p04Reset(); if (__PHASE05__) { p05Reset(); wiReset() } } }, true)
 }
 if (__PHASE04__) {
   Object.assign(actions, p04Actions)
   installP04({ app, ui, render, actions })
 }
 if (__PHASE05__) {
-  Object.assign(actions, p05Actions)
+  Object.assign(actions, p05Actions, wiActions)
+  installInsights({ app, ui, actions })
   installP05({ app, ui, render, actions })
   globalThis.wealthModeLabel = () => wealthMode() === 'patrimonio' ? 'Patrimonio' : 'Piano'
 }

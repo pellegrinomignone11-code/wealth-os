@@ -34,6 +34,7 @@ export const monthShort = month => SHORT[Number(month.slice(5, 7)) - 1]
 export const percent = (bp, sign = true) => bp === null || bp === undefined ? 'N/D'
   // Rounded to one decimal as a whole (6,99 % → 7,0 %), never by truncating the decimal digit.
   : (t => `${bp > 0 && sign ? '+' : bp < 0 ? '−' : ''}${Math.floor(t / 10)},${t % 10} %`)(Math.round(Math.abs(bp) / 10))
+export const plainText = escape
 export const nd = minor => minor === null || minor === undefined ? '<span class="money nd">N/D</span>' : money(minor)
 
 // ---------- Structure ----------
