@@ -47,9 +47,9 @@ test('WI-3 · ignora, ripristina, disattiva, riattiva: scelte conservate dopo la
   await page.reload(); await page.waitForSelector('.home-links'); await go(page, '[data-action=insights]'); assert.equal(await page.locator(ID).count(), 0)
   await go(page, '[data-action=wi-go][data-id=hidden]'); await go(page, ID); await go(page, '[data-action=wi-restore]'); assert.equal(await page.locator(ID).count(), 1)
   await go(page, ID); await go(page, '[data-action=wi-ignore]'); assert.equal(await page.locator(ID).count(), 0, 'si può ignorare di nuovo')
-  await go(page, '[data-action=wi-go][data-id=checks]'); await go(page, '[data-action=wi-rule][data-id=budget]'); assert.match(await read(page), /Superamento del budget Disattivata/)
+  await go(page, '[data-action=wi-go][data-id=checks]'); await go(page, '[data-action=wi-rule][data-id=budget]'); await page.waitForSelector('.ed-notice:has-text("Verifica ")'); assert.match(await read(page), /Superamento del budget Disattivata/)
   await page.reload(); await page.waitForSelector('.home-links'); await go(page, '[data-action=insights]'); assert.doesNotMatch(await read(page), /budget superato/i); assert.match(await read(page), /1 disattivate/)
-  await go(page, '[data-action=wi-go][data-id=checks]'); await go(page, '[data-action=wi-rule][data-id=budget]'); await go(page, '[data-action=wi-back]'); assert.match(await read(page), /budget superato/i)
+  await go(page, '[data-action=wi-go][data-id=checks]'); await go(page, '[data-action=wi-rule][data-id=budget]'); await page.waitForSelector('.ed-notice:has-text("Verifica ")'); await go(page, '[data-action=wi-back]'); assert.match(await read(page), /budget superato/i)
   assert.equal(JSON.stringify(await rows(page, 'journal')), before); assert.deepEqual(page.errors, []); await ctx.close()
 })
 test('WI-4 · «Nascondi importi» copre anche le segnalazioni; riduzione modificabile senza scrivere nulla', limit, async () => {
