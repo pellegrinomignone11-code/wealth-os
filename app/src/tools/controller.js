@@ -11,7 +11,7 @@ import { insights, invalidateInsights } from '../wi/source.js'
 import * as S from './source.js'
 import * as R from './rules.js'
 import * as B from './iban.js'
-import { sealed } from '../../../engine/personal/index.js'
+import { sealed } from '../../../engine/personal/sealed.js'
 import { calendar, pdf } from './files.js'
 import * as V from './view.js'
 

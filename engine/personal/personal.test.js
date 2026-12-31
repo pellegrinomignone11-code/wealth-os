@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs'
 import { createEngine } from '../application/engine.js'
 import { memoryStore } from '../persistence/memory.js'
 import { PHASE06 } from '../phase06/index.js'
-import { PERSONAL, PERSONAL_KINDS, PHASE06M, sealed } from './index.js'
+import { PERSONAL, PERSONAL_KINDS, PHASE06M } from './index.js'
+import { sealed } from './sealed.js'
 import '../compat/rules-m4.js'
 
 const corpus = name => readFileSync(new URL('../compat/corpus/p07/' + name + '.archive.json', import.meta.url), 'utf8')
