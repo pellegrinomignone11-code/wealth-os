@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { context, harness, openApp, rows, shot } from './p07.helpers.mjs'
 
+// The repository never holds a formally valid IBAN (security check): the tests make one for an account that cannot exist
+// (all zeros), computing its check digits here.
+const sample = (country, account) => { let rest = 0; for (const c of account + country + '00') for (const d of String(parseInt(c, 36))) rest = (rest * 10 + Number(d)) % 97; return country + String(98 - rest).padStart(2, '0') + account }
 const limit = { timeout: 400000 }
 let h
 before(async () => { h = await harness() })
@@ -63,17 +66,17 @@ test('TL-4 · immobile: movimento collegato una volta, tipo di costo, scollegato
   await go(page, act('tl-linked')); await go(page, act('tl-unlink')); assert.match(await read(page), /N\/D: collega i canoni/); assert.equal(await journal(page), before); assert.deepEqual(page.errors, []); await ctx.close()
 })
 test('TL-5 · IBAN: cifrato nel libro, chiuso alla riapertura, passphrase errata, copia, blocco quando l’app va in secondo piano', limit, async () => {
-  const { ctx, page } = await start(), PASS = 'quattro parole a caso', IBAN = 'IT60X0542811101000000123456'
+  const { ctx, page } = await start(), PASS = 'quattro parole a caso', IBAN = sample('IT', 'X' + '0'.repeat(20) + '12')
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'])
   await menu(page, 'iban'); await fill(page, 'pass', 'corta'); await fill(page, 'again', 'corta'); await go(page, act('tl-iban-create')); assert.match(await read(page), /almeno 12 caratteri/)
   await fill(page, 'pass', PASS); await fill(page, 'again', PASS); await go(page, act('tl-iban-create')); await page.waitForSelector(act('tl-iban-new'))
-  await go(page, act('tl-iban-new')); await fill(page, 'name', 'Mario Rossi'); await fill(page, 'iban', IBAN.replace('456', '457')); await fill(page, 'note', 'affitto di casa'); await go(page, act('tl-iban-save')); assert.match(await read(page), /cifre di controllo/)
-  await fill(page, 'iban', IBAN); await go(page, act('tl-iban-save')); assert.match(await read(page), /Mario Rossi IT60 •••• 3456/)
+  await go(page, act('tl-iban-new')); await fill(page, 'name', 'Mario Rossi'); await fill(page, 'iban', IBAN.slice(0, -1) + '3'); await fill(page, 'note', 'affitto di casa'); await go(page, act('tl-iban-save')); assert.match(await read(page), /cifre di controllo/)
+  await fill(page, 'iban', IBAN); await go(page, act('tl-iban-save')); assert.match(await read(page), new RegExp(`Mario Rossi ${IBAN.slice(0, 4)} •••• 0012`))
   await go(page, act('tl-iban-entry')); await go(page, act('tl-iban-copy')); assert.equal(await page.evaluate(() => navigator.clipboard.readText()), IBAN); await shot(page, 'm5-iban')
   // Everything the device keeps: no name, no IBAN, no note, no passphrase in clear.
   const stored = await page.evaluate(async () => { const out = [JSON.stringify({ ...localStorage })]; for (const { name } of await indexedDB.databases()) { const db = await new Promise((ok, no) => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = no })
     for (const s of db.objectStoreNames) out.push(JSON.stringify(await new Promise(ok => { const r = db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => ok(r.result) }))); db.close() } return out.join('\n') })
-  assert.ok(stored.includes('m4-iban')); for (const secret of [IBAN, '0542811101', 'Mario Rossi', 'affitto di casa', PASS]) assert.ok(!stored.includes(secret), secret)
+  assert.ok(stored.includes('m4-iban')); for (const secret of [IBAN, IBAN.slice(4), 'Mario Rossi', 'affitto di casa', PASS]) assert.ok(!stored.includes(secret), secret)
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }); await page.waitForTimeout(600); assert.match(await read(page), /La rubrica è chiusa/)
   await again(page); await menu(page, 'iban'); await fill(page, 'pass', PASS + 'x'); await go(page, act('tl-iban-open')); await page.waitForFunction(() => /Passphrase errata/.test(document.querySelector('main').innerText))
   await fill(page, 'pass', PASS); await go(page, act('tl-iban-open')); await page.waitForSelector(act('tl-iban-entry')); await go(page, act('tl-iban-entry')); assert.match(await read(page), /affitto di casa/)

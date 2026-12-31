@@ -71,6 +71,6 @@ test('PER-7 · la rubrica accetta solo testo cifrato, e solo dopo la chiave', as
   assert.equal(await code(() => t.put('iban', 'i1', row)), 'PERSONAL_TARGET_NOT_FOUND')
   assert.equal(await code(() => t.put('iban-key', 'book', { ...key, iterations: 1000 })), 'PERSONAL_INVALID'); assert.equal(await code(() => t.put('iban-key', 'altra', key)), 'PERSONAL_INVALID')
   await t.put('iban-key', 'book', key); await t.put('iban', 'i1', row)
-  assert.notEqual(await code(() => t.put('iban', 'i2', { ...row, name: 'Mario' })), 'OK'); assert.equal(await code(() => t.put('iban', 'i3', { ...row, data: 'IT60X0542811101000000123456' })), 'PERSONAL_INVALID')
+  assert.notEqual(await code(() => t.put('iban', 'i2', { ...row, name: 'Mario' })), 'OK'); assert.equal(await code(() => t.put('iban', 'i3', { ...row, data: 'IBAN in chiaro, non cifrato' })), 'PERSONAL_INVALID')
   assert.equal(PERSONAL_KINDS.length, 6)
 })

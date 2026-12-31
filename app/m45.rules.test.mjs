@@ -5,6 +5,10 @@ import * as R from './src/tools/rules.js'
 import * as B from './src/tools/iban.js'
 import { calendar, pdf } from './src/tools/files.js'
 
+// The repository never holds a formally valid IBAN (security check): the tests make one for an account that cannot exist
+// (all zeros), computing its check digits here.
+const sample = (country, account) => { let rest = 0; for (const c of account + country + '00') for (const d of String(parseInt(c, 36))) rest = (rest * 10 + Number(d)) % 97; return country + String(98 - rest).padStart(2, '0') + account }
+const IT = sample('IT', 'X' + '0'.repeat(22)), wrong = t => t.slice(0, -1) + '7'
 const today = '2026-12-31', T = over => ({ annualFee: null, withdrawalFee: null, paymentFee: null, foreignFee: null, cashbackCap: null, cashbackMinimum: null, withdrawalBps: null, paymentBps: null, foreignBps: null, fxBps: null, cashbackBps: null, creditBps: null, promoBps: null, promoUntil: null, cashbackUntil: null, ...over })
 test('scadenze: preavviso scelto, scadute, concluse; quelle con importo leggono data e importo dal Radar', () => {
   const r = (key, over) => ({ key, version: 1, value: { type: 'other', label: key, date: null, every: null, notice: 30, note: '', recurrenceId: null, doneOn: null, ...over } })
@@ -34,12 +38,12 @@ test('immobile: rendimento, imposte e liquidità restano distinti; il capitale r
   const none = R.propertyYield({ value: 1n, cost: null, today, links: [], payments: null }); assert.deepEqual([none.grossBp, none.cash], [null, null])
 })
 test('IBAN: lunghezza per paese e cifre di controllo', () => {
-  for (const ok of ['IT60 X054 2811 1010 0000 0123 456', 'gb82west12345698765432', 'DE89370400440532013000']) assert.equal(B.ibanProblem(ok), null, ok)
-  for (const bad of ['', 'IT60X0542811101000000123457', 'IT60X054281110100000012345', 'ZZ00123', 'IT6-X054', '60ITX0542811101000000123456']) assert.ok(B.ibanProblem(bad), bad)
-  assert.equal(B.grouped('IT60X0542811101000000123456'), 'IT60 X054 2811 1010 0000 0123 456')
+  for (const ok of [IT, B.grouped(IT), IT.toLowerCase(), sample('DE', '0'.repeat(18)), sample('GB', 'TEST' + '0'.repeat(14))]) assert.equal(B.ibanProblem(ok), null, ok)
+  for (const bad of ['', wrong(IT), IT.slice(0, -1), 'ZZ00123', 'IT6-X054', IT.slice(2) + 'IT']) assert.ok(B.ibanProblem(bad), bad)
+  assert.equal(B.grouped(IT).split(' ').length, 7); assert.equal(B.clean(B.grouped(IT)), IT)
 })
 test('rubrica: solo testo cifrato; passphrase errata, riga spostata o alterata non si aprono', async () => {
-  const pass = 'quattro parole a caso', { key, record } = await B.createKey(pass), entry = { name: 'Mario Rossi', iban: 'IT60X0542811101000000123456' }, sealed = await B.sealEntry(key, 'i1', entry)
+  const pass = 'quattro parole a caso', { key, record } = await B.createKey(pass), entry = { name: 'Mario Rossi', iban: IT }, sealed = await B.sealEntry(key, 'i1', entry)
   assert.ok(!JSON.stringify([record, sealed]).includes('Mario')); assert.deepEqual(await B.openEntry(await B.openKey(record, pass), 'i1', sealed), entry)
   await assert.rejects(B.openKey(record, pass + '!'), { code: 'VAULT_OPEN_FAILED' }); await assert.rejects(B.openEntry(key, 'i2', sealed), { code: 'VAULT_OPEN_FAILED' }); await assert.rejects(B.openEntry(key, 'i1', { ...sealed, data: 'A' + sealed.data.slice(1, -4) + 'AAAA' }), { code: 'VAULT_OPEN_FAILED' })
   await assert.rejects(B.createKey('corta'), { code: 'PASSPHRASE_TOO_SHORT' }); assert.notEqual((await B.sealEntry(key, 'i1', entry)).iv, sealed.iv)
