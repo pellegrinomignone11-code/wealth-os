@@ -294,7 +294,7 @@ export function importPreviewView(st, names) {
     ${shown.length > st.limit ? E.secondary('import-more', 'Mostra altre') : ''}
     ${E.field('Nome dell’importazione', 'import-label', st.label, 'maxlength="80"')}
     ${E.formError(st.error)}
-    ${E.primary('import-confirm', `Importa ${s.created + s.linked} righe`, { disabled: st.busy || s.created + s.linked === 0 })}
+    ${E.primary('import-confirm', `Importa ${s.created + s.linked} righe`, { disabled: st.busy || s.created + s.linked === 0, id: st.commandId })}
     <p class="caption ed-foot">Un’unica operazione: tutte le righe o nessuna. Al massimo 1.000 righe per importazione.</p>` })
 }
 export function importResultView(st) {

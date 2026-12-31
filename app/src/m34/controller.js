@@ -435,24 +435,27 @@ export const m34Actions = {
     st.notice = targets.length ? null : 'Nessuna riga adatta a questa categoria (le categorie di spesa valgono per le uscite, quelle di entrata per le entrate).'
     st.selected.clear(); st.summary = preview(st.rows); st.commandId = id('p03-import')
   },
-  'import-confirm': async () => {
+  'import-confirm': async (s, el) => {
     const st = m34.imp
-    if (st.busy) return
+    // R1: a tap confirms the preview it was drawn with. A second tap still in flight never confirms one read again since.
+    if (st.busy || (el?.dataset.id && el.dataset.id !== st.commandId)) return
     const missing = st.rows.filter(r => r.decision === 'create' && !r.categoryId && r.status !== 'transfer' && !(st.target.cardId && r.minor > 0n))
     if (missing.length) { st.error = `${missing.length} righe senza categoria: sceglila (anche per più righe insieme).`; return }
     st.busy = true
     try {
       const scope = st.scope
       const command = importCommand(st.commandId.slice(0, 60), st.file, st.target, st.rows, { label: st.label || 'Importazione', profileId: null })
-      const result = await runImport(command, scope)
+      // R1: what is written is the preview the person saw. The engine accepts the batch only at the revision checked here,
+      // so a movement recorded after the analysis (another tab, another connection) always leads to a new analysis.
+      const result = await runImport(command, scope, context => { if (context.revision !== st.revision) throw Object.assign(new Error('Anteprima superata'), { code: 'IMPORT_PREVIEW_OBSOLETE' }) })
       await learn(st.rows, scope).catch(() => {})
       await saveProfile(st.file, st.label || 'Profilo', scope).catch(() => {})
       invalidateHistory()
       Object.assign(st, { step: 'result', result: { created: result.created, linked: result.linked } })
     } catch (e) {
-      // The book changed meanwhile (another tab imported the same lines): the file is read again against it and the
+      // The book changed meanwhile (any write after the preview): the file is read again against it and the
       // choices still valid are kept; the person confirms again. Nothing was written.
-      if (e?.code === 'IMPORT_DUPLICATE_SOURCE') { await reanalyze(st).catch(x => fail(t => { st.error = t }, x)); return }
+      if (['IMPORT_DUPLICATE_SOURCE', 'IMPORT_PREVIEW_OBSOLETE', 'STALE_CONTEXT'].includes(e?.code)) { await reanalyze(st).catch(x => fail(t => { st.error = t }, x)); return }
       fail(t => { st.error = t }, e)
     } finally { st.busy = false }
   },
@@ -466,7 +469,8 @@ export const m34Actions = {
   }
 }
 // The preview of the file against the book as it is now (nothing is written).
-async function analyze(st) {
+async function analyze(st, attempt = 0) {
+  const read = await data.store.engine.context()
   const target = await targetOf(st.targetId)
   const plans = await readPlans()
   st.scope = plans.scope // D87: the preview, its rows and their conditions belong to this book and activation
@@ -490,15 +494,24 @@ async function analyze(st) {
     if (r.candidates.length === 1) { r.transferFrom = r.candidates[0].id; r.transferTo = otherAccount(r.candidates[0].id, target) }
     else r.decision = 'review'
   }
-  Object.assign(st, { rows, target, step: 'preview', summary: preview(rows), categories: [...data.choices().expenseCategories, ...data.choices().incomeCategories], commandId: id('p03-import'), error: null })
+  // R1: the preview belongs to one book, activation and revision; a read crossed by a write is repeated.
+  const now = await data.store.engine.context()
+  if (now.revision !== read.revision || !data.sameScope(data.scopeOf(now), plans.scope)) {
+    if (attempt === 2) throw Object.assign(new Error('Il libro sta cambiando'), { code: 'STALE_CONTEXT' })
+    return analyze(st, attempt + 1)
+  }
+  Object.assign(st, { revision: read.revision, rows, target, step: 'preview', summary: preview(rows), categories: [...data.choices().expenseCategories, ...data.choices().incomeCategories], commandId: id('p03-import'), error: null })
 }
+const sameCandidates = (a, b) => a.candidates.map(c => c.id).sort().join() === b.candidates.map(c => c.id).sort().join()
 async function reanalyze(st) {
   const before = st.rows, label = st.label
   await analyze(st)
   st.rows.forEach((r, i) => {
     const old = before[i]
     if (old?.corrected) { r.categoryId = old.categoryId; r.corrected = true }
-    if (old && old.status === r.status && !['error', 'duplicate', 'transfer', 'recurrence', 'possible-duplicate'].includes(r.status)) r.decision = old.decision
+    // A choice is kept only where the person would see the same thing again: same outcome, same movements to compare with.
+    if (old && old.status === r.status && sameCandidates(old, r) && !['error', 'duplicate', 'transfer', 'recurrence', 'possible-duplicate'].includes(r.status)) {
+      r.decision = old.decision; if (r.decision === 'link') r.linkTo = old.linkTo }
   })
   Object.assign(st, { label, summary: preview(st.rows), notice: 'Il libro è cambiato nel frattempo: ho riletto il file. Controlla le righe da verificare e conferma di nuovo. Nulla è stato registrato.' })
 }

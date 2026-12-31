@@ -202,7 +202,8 @@ export function importCommand(id, file, target, rows, { label, profileId = null 
   })
   return { id, action: 'import.batch', contract: 'd77', batch: { target: target.cardId ? { cardId: target.cardId } : { accountId: target.accountId }, profileId, label, namespace: 'csv', counts }, rows: out }
 }
-export async function runImport(command, scope) { return commit(command, scope) }
+// `confirmed` (R1): checked on the revision the engine will write at (data.commit).
+export const runImport = (command, scope, confirmed) => data.commit(command, scope, confirmed)
 export async function undoImport(batchId, reason, scope) { return commit({ id: nextId('p03-undo'), action: 'import.undo', batchId, reason }, scope) }
 // Learning from the person's explicit corrections: a category changed in the preview becomes a rule for that text.
 export async function learn(rows, scope) {
