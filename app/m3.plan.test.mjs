@@ -1,13 +1,13 @@
 // M3 · annual plan, wishes and payment comparison in the real app. Synthetic book, Chromium.
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { context, harness, openApp, rows, shot } from './p07.helpers.mjs'
+import { context, harness, openApp, press, rows, shot } from './p07.helpers.mjs'
 
 const limit = { timeout: 300000 }
 let h
 before(async () => { h = await harness() })
 after(() => h?.close())
-const go = async (page, sel) => { await page.locator(sel).first().click(); await page.waitForTimeout(550) }
+const go = press
 const read = async page => (await page.locator('main').innerText()).replace(/\s+/g, ' ')
 const open = async () => { const c = await context(h, { deviceScaleFactor: 1 }); await openApp(h, c.page); c.page.setDefaultTimeout(15000); return c }
 const PIANO = 'nav [data-tab=wealth]', act = (a, id) => `[data-action=${a}]${id ? `[data-id="${id}"]` : ''}`
@@ -47,7 +47,7 @@ test('PL-3 · anno: cifre di Analisi, rate comprese, proposta applicata solo con
   await go(page, act('plan-allocate')); assert.equal(await page.inputValue('[data-field=p04-amount]'), '325,00'); await go(page, act('p04-back'))
   await go(page, act('plan-trip')); await page.fill('[data-field=plan-date]', '30/06/2027'); await page.fill('[data-field=plan-trip-travel]', '400'); await page.fill('[data-field=plan-trip-stay]', '800,50')
   assert.match(await read(page), /1\.200,50 €.*200,09 € al mese/); await go(page, act('plan-trip-save')); assert.match(await read(page), /1\.200,50 €.*200,09 € al mese/)
-  await page.locator('nav [data-tab=home]').click(); await page.waitForTimeout(400)
+  await go(page, 'nav [data-tab=home]')
   await go(page, '[data-action=analysis]'); await go(page, '[data-action=m5-kind][data-id=year]'); assert.match(await read(page), /9\.430,80 €/, 'lo stesso totale in Analisi'); assert.deepEqual(page.errors, []); await ctx.close()
 })
 test('PL-4 (M1) · Radar a 90 giorni: comprende tutte le rate dei finanziamenti, non solo quelle dei primi 44', limit, async () => {

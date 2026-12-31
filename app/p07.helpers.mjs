@@ -45,6 +45,35 @@ export async function context(h, { date = '2026-12-20T10:30:00+01:00', script = 
 }
 export const READY = '.home-links, [data-action=protected-read], [data-action=recovery-retry]'
 export const openApp = async (h, page) => { await page.goto(h.origin); await page.waitForSelector(READY, { timeout: 60000 }) }
+// A tap ends when the app says so: its click handler announces «wealth:worked» after the action and the redraw (worker/
+// progress.js); one that began before this tap is not the answer to it. Never a fixed time: on a slow machine a pause reads the screen before it changes (O3: WI-3, PL-1, TL-1, TL-4).
+export async function press(page, selector, options) {
+  await page.evaluate(() => { const at = performance.now(); globalThis.tapDone = new Promise(ok => addEventListener('wealth:worked', e => { if (e.detail.since >= at && /^(Registro l|Preparo la schermata)/.test(e.detail.label)) ok(true) })) })
+  await page.locator(selector, options).first().click()
+  assert.ok(await Promise.race([page.evaluate(() => globalThis.tapDone), new Promise(ok => setTimeout(ok, 60000, false).unref())]), selector + ': the tap never ended')
+}
+// A second connection to the same database, from a page that is not the app: the engine of this build on native IndexedDB.
+// It is what another tab, or a tool, does between the moment something is shown and the moment it is confirmed.
+export async function second(h, ctx, today = '2026-12-20') {
+  const { build } = await import('esbuild')
+  h.second ??= (await build({ stdin: { resolveDir: root, contents: `
+    import { createEngine } from './engine/application/engine.js'
+    import { openPhase03IndexedDB } from './engine/persistence/indexed-db.js'
+    import { PHASE06M } from './engine/personal/index.js'
+    import './engine/compat/rules-m4.js'
+    globalThis.connect = async (name, today) => createEngine(await openPhase03IndexedDB({ name }, PHASE06M), { accountsEnabled: true, phase03: PHASE06M, clock: () => ({ today, timestamp: today + 'T09:00:00.000Z' }) })` },
+    bundle: true, write: false, format: 'iife', define: { __PHASE05__: 'true', __PHASE06__: 'true' } })).outputFiles[0].text
+  const page = await ctx.newPage(); await page.goto(h.origin + 'blank.html'); await page.addScriptTag({ content: h.second })
+  await page.evaluate(async ([name, today]) => { globalThis.engine = await connect(name, today) }, [DB, today])
+  return {
+    page,
+    // → 'OK' or the code of the refusal
+    send: command => page.evaluate(async command => { const c = await engine.context(); try { await engine.dispatch({ ...command, scope: { activeBookId: c.activeBookId, generation: c.generation } }, c); return 'OK' } catch (e) { return e.code ?? e.message } }, command),
+    revision: () => page.evaluate(async () => (await engine.context()).revision),
+    backup: () => page.evaluate(async () => (await engine.prepareBackup()).raw),
+    restore: (raw, bookId) => page.evaluate(async ([raw, bookId]) => { const p = await engine.previewRestore(raw), s = await engine.stageRestore({ raw, bookId, expected: p.expected, confirmation: p.confirmation }); await engine.activate(bookId, p.expected, s.checksum); await engine.verify() }, [raw, bookId])
+  }
+}
 export const shot = async (page, name) => { if (process.env.P03_SHOTS) await page.screenshot({ path: join(process.env.P03_SHOTS, name + '.png'), fullPage: true }) }
 export const more = async (page, name) => { await page.locator('nav [data-tab=more]').click(); await page.getByRole('button', { name }).first().click() }
 export const bytes = link => link.evaluate(async a => (await fetch(a.href)).text())

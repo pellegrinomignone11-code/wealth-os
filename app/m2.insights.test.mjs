@@ -2,13 +2,13 @@
 // written in the ledger, nothing sent out, amounts covered by the privacy mode. Synthetic book, Chromium.
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { context, harness, openApp, rows, shot } from './p07.helpers.mjs'
+import { context, harness, openApp, press, rows, shot } from './p07.helpers.mjs'
 
 const limit = { timeout: 300000 }
 let h
 before(async () => { h = await harness() })
 after(() => h?.close())
-const go = async (page, sel, wait = '.insights') => { await page.locator(sel).first().click(); await page.waitForSelector(wait); await page.waitForTimeout(350) }
+const go = async (page, sel, wait = '.insights') => { await press(page, sel); await page.waitForSelector(wait) }
 const read = async page => (await page.locator('main').innerText()).replace(/\s+/g, ' ')
 const open = async () => { const c = await context(h, { deviceScaleFactor: 1 }); await openApp(h, c.page); c.page.setDefaultTimeout(15000); return c }
 const signal = id => `[data-action=wi-open][data-id="${id}"]`
@@ -20,8 +20,7 @@ test('WI-1 · dalla Home alle segnalazioni: numero aggiornato, ogni segnalazione
   const n = Number(/(\d+) segnalazion/.exec(await page.locator('[data-action=insights]').innerText())[1])
   await go(page, '[data-action=insights]'); await shot(page, 'm2-elenco')
   assert.match(await read(page), new RegExp(`Segnalazioni ${n} `)); assert.match(await read(page), /Nessun punteggio, nessun consiglio di investimento/)
-  for (const b of await page.locator('[data-action=wi-all]').all()) await b.click()
-  await page.waitForTimeout(400)
+  for (const id of await page.locator('[data-action=wi-all]').evaluateAll(l => l.map(b => b.dataset.id))) await press(page, `[data-action=wi-all][data-id="${id}"]`)
   const ids = await page.locator('[data-action=wi-open]').evaluateAll(l => l.map(e => e.dataset.id))
   assert.equal(ids.length, n); assert.equal(new Set(ids).size, n)
   for (const id of ids) { await go(page, signal(id)); assert.match(await read(page), /Come nasce/, id); await go(page, '[data-action=wi-back]') }
@@ -36,7 +35,7 @@ test('WI-2 · le cifre sono quelle delle pagine di origine (budget, investimenti
   assert.ok((await read(page)).includes(spent), 'lo stesso speso nel Budget')
   await page.locator('nav [data-tab=home]').click(); await go(page, '[data-action=insights]')
   const total = /su ([\d.,]+ €)/.exec(await page.locator(signal('conc:etf-world')).innerText())[1]
-  await go(page, signal('conc:etf-world')); await page.locator('[data-action=wi-do]').click(); await page.waitForSelector('.wealth5'); await page.locator('nav [data-tab=home]').click(); await page.locator('nav [data-tab=wealth]').click(); await page.waitForTimeout(600)
+  await go(page, signal('conc:etf-world')); await page.locator('[data-action=wi-do]').click(); await page.waitForSelector('.wealth5'); await page.locator('nav [data-tab=home]').click(); await press(page, 'nav [data-tab=wealth]')
   assert.ok((await read(page)).includes(total), 'lo stesso totale investimenti in Patrimonio'); assert.deepEqual(page.errors, []); await ctx.close()
 })
 test('WI-3 · ignora, ripristina, disattiva, riattiva: scelte conservate dopo la riapertura, movimenti intatti', limit, async () => {

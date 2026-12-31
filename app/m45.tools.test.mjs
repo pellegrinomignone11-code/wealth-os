@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
-import { context, harness, openApp, rows, shot } from './p07.helpers.mjs'
+import { context, harness, openApp, press, rows, shot } from './p07.helpers.mjs'
 
 // The repository never holds a formally valid IBAN (security check): the tests make one for an account that cannot exist
 // (all zeros), computing its check digits here.
@@ -12,7 +12,9 @@ let h
 before(async () => { h = await harness() })
 after(() => h?.close())
 const act = (a, id) => `[data-action=${a}]${id !== undefined ? `[data-id="${id}"]` : ''}`
-const go = async (page, sel) => { await page.locator(sel).first().click(); await page.waitForTimeout(500) }
+const go = press
+// The list of movements follows the text typed, without a tap: it is ready when every row matches.
+const filtered = (page, name) => page.waitForFunction(name => [...document.querySelectorAll('main [data-action=tl-link-save]')].every(r => r.innerText.includes(name)), name)
 const read = async page => (await page.locator('main').innerText()).replace(/\s+/g, ' ')
 const fill = (page, name, value) => page.fill(`[data-field=tl-${name}]`, value)
 const start = async () => { const c = await context(h, { deviceScaleFactor: 1 }); await openApp(h, c.page); c.page.setDefaultTimeout(15000); return c }
@@ -59,9 +61,9 @@ test('TL-3 · abbonamenti: simulazione senza disdire nulla; «non lo uso» solo 
 test('TL-4 · immobile: movimento collegato una volta, tipo di costo, scollegato; il libro non cambia', limit, async () => {
   const { ctx, page } = await start(), before = await journal(page)
   await menu(page, 'properties'); await go(page, act('tl-property')); assert.match(await read(page), /N\/D: collega i canoni/)
-  await go(page, act('tl-link')); await go(page, act('tl-role', 'condo')); await fill(page, 'query', 'farmacia'); await page.waitForTimeout(700); assert.equal(await page.locator('main [data-action=tl-link-save]:not(:has-text("Farmacia"))').count(), 0)
+  await go(page, act('tl-link')); await go(page, act('tl-role', 'condo')); await fill(page, 'query', 'farmacia'); await filtered(page, 'Farmacia'); assert.equal(await page.locator('main [data-action=tl-link-save]:not(:has-text("Farmacia"))').count(), 0)
   await go(page, act('tl-link-save')); assert.match(await read(page), /Condominio −27,30 €/); await shot(page, 'm5-immobile')
-  await go(page, act('tl-link')); await go(page, act('tl-role', 'maintenance')); await fill(page, 'query', 'farmacia'); await page.waitForTimeout(700); assert.equal(await page.locator('main [data-action=tl-link-save]:has-text("27,30")').count(), 0, 'già collegato'); await go(page, act('tl-back'))
+  await go(page, act('tl-link')); await go(page, act('tl-role', 'maintenance')); await fill(page, 'query', 'farmacia'); await filtered(page, 'Farmacia'); assert.equal(await page.locator('main [data-action=tl-link-save]:has-text("27,30")').count(), 0, 'già collegato'); await go(page, act('tl-back'))
   await go(page, act('tl-linked')); await go(page, act('tl-cost-type', 'maintenance')); await go(page, act('tl-back')); assert.match(await read(page), /Manutenzione −27,30 €/)
   await go(page, act('tl-linked')); await go(page, act('tl-unlink')); assert.match(await read(page), /N\/D: collega i canoni/); assert.equal(await journal(page), before); assert.deepEqual(page.errors, []); await ctx.close()
 })
@@ -77,7 +79,7 @@ test('TL-5 · IBAN: cifrato nel libro, chiuso alla riapertura, passphrase errata
   const stored = await page.evaluate(async () => { const out = [JSON.stringify({ ...localStorage })]; for (const { name } of await indexedDB.databases()) { const db = await new Promise((ok, no) => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = no })
     for (const s of db.objectStoreNames) out.push(JSON.stringify(await new Promise(ok => { const r = db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => ok(r.result) }))); db.close() } return out.join('\n') })
   assert.ok(stored.includes('m4-iban')); for (const secret of [IBAN, IBAN.slice(4), 'Mario Rossi', 'affitto di casa', PASS]) assert.ok(!stored.includes(secret), secret)
-  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }); await page.waitForTimeout(600); assert.match(await read(page), /La rubrica è chiusa/)
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }); await page.waitForFunction(() => /La rubrica è chiusa/.test(document.querySelector('main').innerText)); assert.match(await read(page), /La rubrica è chiusa/)
   await again(page); await menu(page, 'iban'); await fill(page, 'pass', PASS + 'x'); await go(page, act('tl-iban-open')); await page.waitForFunction(() => /Passphrase errata/.test(document.querySelector('main').innerText))
   await fill(page, 'pass', PASS); await go(page, act('tl-iban-open')); await page.waitForSelector(act('tl-iban-entry')); await go(page, act('tl-iban-entry')); assert.match(await read(page), /affitto di casa/)
   await go(page, act('tl-iban-delete')); await go(page, act('tl-iban-delete')); assert.match(await read(page), /Nessun IBAN salvato/); assert.deepEqual(page.errors, []); assert.deepEqual(page.outside, []); await ctx.close()
@@ -89,7 +91,7 @@ test('TL-6 · report: stesse cifre di Analisi e Patrimonio, PDF e CSV creati sul
   const [c] = await Promise.all([page.waitForEvent('download'), page.locator(act('tl-report-csv')).click()]); assert.match(readFileSync(await c.path(), 'utf8'), /Patrimonio netto;/)
   await go(page, act('tl-report-kind', 'year')); const net = /Patrimonio netto ([\d.,]+ €)/.exec(await read(page))[1]
   await go(page, 'nav [data-tab=home]'); assert.ok((await page.locator('#app').innerText()).replace(/\s+/g, '').includes(net.replace(/\s+/g, '').split(',')[0]), 'patrimonio di oggi uguale alla Home')
-  await go(page, act('analysis')); await page.locator('main [data-action=m5-prev], main [data-action=m5-shift][data-id="-1"]').first().click().catch(() => {}); await page.waitForTimeout(500); const a = await read(page); if (/Novembre/.test(a)) assert.ok(a.includes(expenses))
+  await go(page, act('analysis')); await go(page, 'main ' + act('m5-shift', '-1')); const a = await read(page); if (/Novembre/.test(a)) assert.ok(a.includes(expenses))
   await go(page, 'nav [data-tab=home]'); await go(page, act('privacy'))
   for (const id of ['deadlines', 'costs', 'subs', 'properties', 'report']) { await menu(page, id)
     const clear = await page.evaluate(() => { const w = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) if (/\d,\d{2}\s?€/.test(w.currentNode.data) && !w.currentNode.parentElement.closest('.covered, .digits')) out.push(w.currentNode.data); return out }); assert.deepEqual(clear, [], id) }
