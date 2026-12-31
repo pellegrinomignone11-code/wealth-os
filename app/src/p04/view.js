@@ -114,7 +114,7 @@ export function planView(st) {
         detail: b?.total !== null && b ? '' : 'Non impostato', trailing: b?.total !== null && b ? money(b.rest) : '', action: 'p04-go', id: 'budget' }),
       E.row({ icon: 'shield', label: 'Riserve', detail: st.snap.autonomy?.status === 'nd' ? '' : '', trailing: money(st.reservesNonGoal), action: 'p04-go', id: 'reserves' }),
       E.row({ icon: 'trend', label: 'Obiettivi', statusText: late ? 'In ritardo' : '', detail: goals.length ? '' : 'Nessun obiettivo', trailing: money(st.goalsTotal), action: 'p04-go', id: 'goals' }),
-      E.row({ icon: 'clock', label: 'Autonomia', trailing: a && a.status !== 'nd' ? `<span class="money">${months(a.emergency)} mesi</span>` : m(null), action: 'p04-go', id: 'autonomy' })])}
+      E.row({ icon: 'clock', label: 'Autonomia', trailing: a && a.status !== 'nd' ? `<span class="money">${months(a.emergency)} mesi</span>` : m(null), action: 'p04-go', id: 'autonomy' }), ...(st.links ?? [])])}
     ${E.primary('p04-go', 'Posso permettermelo?', { glyphName: 'scale', id: 'afford' })}` })
 }
 
@@ -370,6 +370,7 @@ export function resultView(st, r, p) {
       ${B.autonomy?.status !== 'nd' && B.autonomy ? row('Autonomia libera (mesi)', B.autonomy.free, A.autonomy.free, 'months') + row('In emergenza (mesi)', B.autonomy.emergency, A.autonomy.emergency, 'months') : ''}
       ${goal?.before ? row(goal.before.def.label, goal.before.accumulated, goal.after.accumulated) : ''}</div>`)}
     <p class="pl-nothing">Nessun movimento registrato.</p>
+    ${st.compare ? E.secondary('plan-pay', 'Confronta: subito, 3 rate, finanziamento', String(r.amount ?? p.minor)) : ''}
     ${E.primary('p04-afford-again', 'Modifica simulazione', { glyphName: 'scale' })}` })
 }
 

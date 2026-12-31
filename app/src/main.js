@@ -15,6 +15,7 @@ import { drawAnalysis, drawCatalog, homeAnalysis, installM5, invalidateM5, m5Act
 import { drawPlanning, homePlanning, installP04, invalidateP04, p04Actions, p04Idle, p04Reset } from './p04/controller.js'
 import { drawWealth, installP05, invalidateP05, p05Actions, p05Idle, p05Reset, wealthMode } from './p05/controller.js'
 import { switcher } from './p05/view.js'
+import { installPlan, planActions } from './plan/controller.js'
 import { drawInsights, homeInsights, installInsights, invalidateWI, wiActions, wiReset } from './wi/controller.js'
 import { drawFailure, drawSecurity, failureSheet, installSecurity, securityActions } from './security/controller.js'
 import { installAccessibility } from './ui/a11y.js'
@@ -242,7 +243,7 @@ app.addEventListener('click', async event => {
     const action = actions[el.dataset.action]
     if (!action) return
     if (__PHASE03__ && !el.dataset.action.startsWith('history-') && !el.dataset.action.startsWith('radar-') && !el.dataset.action.startsWith('import') && el.dataset.action !== 'movements' &&
-      !/^(m34|m5|cat|mer|rule|analysis|catalog|p04|wi-|insights)/.test(el.dataset.action)) invalidateHistory() // a write elsewhere: reread
+      !/^(m34|m5|cat|mer|rule|analysis|catalog|p04|plan-|wi-|insights)/.test(el.dataset.action)) invalidateHistory() // a write elsewhere: reread
     await action(s, el)
     await render()
   } catch (error) {
@@ -317,7 +318,8 @@ if (__PHASE04__) {
   installP04({ app, ui, render, actions })
 }
 if (__PHASE05__) {
-  Object.assign(actions, p05Actions, wiActions)
+  Object.assign(actions, p05Actions, wiActions, planActions)
+  installPlan({ app })
   installInsights({ app, ui, actions })
   installP05({ app, ui, render, actions })
   globalThis.wealthModeLabel = () => wealthMode() === 'patrimonio' ? 'Patrimonio' : 'Piano'

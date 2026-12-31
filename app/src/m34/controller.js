@@ -109,7 +109,7 @@ async function radarState() {
   const view = await data.store.engine.accountsView()
   const prudential = radarLiquidity(view) // D78: overdrawn accounts are a deficit already present (finding 3)
   const today = data.now().date
-  const summary = radarSummary(plans, prudential, view, today, m34.days, await cardsFor(view, today, plans))
+  const summary = radarSummary(plans, prudential, view, today, m34.days, await cardsFor(view, today, plans, m34.days))
   const subs = plans.recurrences.filter(r => r.kind === 'subscription').map(r => {
     const history = paymentHistory(plans, r.id) // D79: observed payments by payment date
     const next = occurrences(r.schedule, today, data.shiftDate(today, 400), { until: r.until, limit: 1 })[0]?.due ?? null

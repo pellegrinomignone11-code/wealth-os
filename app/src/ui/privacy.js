@@ -8,7 +8,8 @@ export const withoutAmounts = text => text.replace(AMOUNT, HIDDEN)
 const has = text => text.search(AMOUNT) >= 0
 const ATTRIBUTES = ['aria-label', 'aria-description', 'aria-valuetext', 'title', 'alt', 'placeholder']
 
-export function hideAmounts(html) {
+// keep: a selector whose content stays readable (the button that confirms an amount says which amount).
+export function hideAmounts(html, keep = null) {
   const page = document.createElement('template')
   page.innerHTML = html
   const span = (name, ...content) => { const s = document.createElement('span'); s.className = name; s.append(...content); return s }
@@ -20,7 +21,7 @@ export function hideAmounts(html) {
   for (const el of page.content.querySelectorAll('.money')) if (/\d/.test(el.textContent) && !el.parentElement?.closest('.money')) el.append(silent('digits', ...el.childNodes), span('visually-hidden', HIDDEN))
   // Amounts written in a sentence: covered like the others.
   const walk = document.createTreeWalker(page.content, NodeFilter.SHOW_TEXT), texts = []
-  while (walk.nextNode()) if (has(walk.currentNode.data) && !walk.currentNode.parentElement?.closest('.money')) texts.push(walk.currentNode)
+  while (walk.nextNode()) if (has(walk.currentNode.data) && !walk.currentNode.parentElement?.closest(keep ? '.money, ' + keep : '.money')) texts.push(walk.currentNode)
   for (const node of texts) {
     if (node.parentElement?.closest('svg, option, textarea')) { node.data = withoutAmounts(node.data); continue }
     let last = 0
@@ -41,8 +42,8 @@ export function hideAmounts(html) {
 // confirmation is shown as it is. Partial redraws go through cover() too.
 let on = false
 export const setPrivacy = value => { on = value }
-const CONFIRMING = /data-action="(?:[a-z0-9-]+-)?(?:confirm|save|apply|undo|classify|release|settle|accept)"/
-export const cover = html => on && !CONFIRMING.test(html) ? hideAmounts(html) : html
+const CONFIRMING = /data-action="(?:[a-z0-9-]+-)?(?:confirm|save|apply|undo|classify|release|settle|accept)"/, PROPOSAL = /data-action="p04-saving-confirm"/g
+export const cover = html => on && !CONFIRMING.test(html.replace(PROPOSAL, '')) ? hideAmounts(html, '[data-action=p04-saving-confirm]') : html
 
 // Conti e Carte lives in its own Shadow DOM and builds its nodes one by one: the same rule on the nodes, forms excepted.
 export function coverNodes(root) {

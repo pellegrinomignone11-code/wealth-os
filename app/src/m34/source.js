@@ -64,9 +64,11 @@ export const setCardHook = f => { cardHook = f }
 // Phase 05 (D114): installments of the financings, appended to the card items by a Phase 05 build only.
 let extraHook = null
 export const setExtraHook = f => { extraHook = f }
-export const cardsFor = async (view, today, plans) => {
+// `days`: how far the financing installments are needed (at least the 44 days of the longest Piano horizon): a 90-day forecast
+// that stopped at 44 left out the installments after it (M1, found while recovering A3/A6).
+export const cardsFor = async (view, today, plans, days = 44) => {
   const cards = cardHook && view ? await cardHook(view, today, plans) : null
-  const extra = extraHook ? await extraHook(today) : []
+  const extra = extraHook ? await extraHook(today, Math.max(44, days)) : []
   return extra.length ? [...(cards ?? (view ? cardItems(view, today) : [])), ...extra] : cards
 }
 export function radarSummary(plans, prudential, view, today, days = 30, cards = null) {

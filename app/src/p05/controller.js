@@ -77,7 +77,7 @@ function installDues() {
   }
   setDueHook(async (today, to) => (await open(today, to)).map(({ f, d, amount }) => ({ key: `p5:${f.id}|${d.key}`, recurrenceId: null, due: d.key, date: d.date < today ? today : d.date,
     amount, estimated: d.estimated, kind: 'due', label: (f.nature === 'leasing' ? 'Canone · ' : 'Rata · ') + f.label, categoryId: null, essential: true, cardId: null, status: d.date < today ? 'overdue' : 'due' })))
-  setExtraHook(async today => (await open(today, addDaysIso(today, 44))).map(({ f, d, amount }) => ({ recurrenceId: 'p5:' + f.id, label: (f.nature === 'leasing' ? 'Canone · ' : 'Rata · ') + f.label,
+  setExtraHook(async (today, days = 44) => (await open(today, addDaysIso(today, days))).map(({ f, d, amount }) => ({ recurrenceId: 'p5:' + f.id, label: (f.nature === 'leasing' ? 'Canone · ' : 'Rata · ') + f.label,
     date: d.date, due: d.key, status: d.date < today ? 'overdue' : 'due', confirmed: false, estimated: d.estimated, amount, sign: -1n, kind: 'other', accountId: null })))
 }
 const addDaysIso = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10)

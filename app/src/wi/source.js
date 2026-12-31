@@ -22,7 +22,7 @@ export async function insights() {
   const pb = await planningBase(), snap = snapshotOf(pb, 'month')
   const { model } = await wealthCore()
   const view = await data.store.engine.accountsView()
-  const cards = await cardsFor(view, today, base.plans)
+  const cards = await cardsFor(view, today, base.plans, LIMITS.liquidityDays)
   const radar = radarSummary(base.plans, radarLiquidity(view), view, today, LIMITS.liquidityDays, cards)
   const C = { coverage: base.coverage }
   const anomalies = I.anomalies(base.all, today, C)

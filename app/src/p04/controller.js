@@ -16,7 +16,10 @@ import { money } from '../ui/components.js'
 let hooks
 export const p04 = { stack: [], horizon: 'month', notice: null }
 const top = () => p04.stack.at(-1)
-const push = (p, pb) => { p.bound ??= pb?.scope ?? data.shownScope(); p04.stack.push(p); scrollTo?.(0, 0) }
+// Pages added by a later module of the same tab (M3, Phase 05+ builds): the stack, the binding and the writes are these.
+const extra = { pages: {}, links: null }
+export function addPages(pages, { links, forms }) { extra.pages = pages; extra.links = links; FORMS.push(...forms) }
+export const push = (p, pb) => { p.bound ??= pb?.scope ?? data.shownScope(); p04.stack.push(p); if (Object.hasOwn(extra.pages, p.name)) p04.notice = null; scrollTo?.(0, 0) }
 const FORMS = ['budget-edit', 'reserve-edit', 'move', 'close', 'use', 'afford', 'cycle']
 export const p04Idle = () => !FORMS.includes(top()?.name)
 export const p04Reset = () => { p04.stack = []; p04.notice = null }
@@ -105,7 +108,8 @@ function budgetState(st, p) {
 export async function drawPlanning() {
   const st = await common()
   const p = top()
-  if (!p) return V.planView(st)
+  if (!p) return V.planView({ ...st, links: extra.links?.(st) ?? [] })
+  if (Object.hasOwn(extra.pages, p.name)) { const view = await extra.pages[p.name](st, p); if (view) return view; p04.stack.pop(); return drawPlanning() }
   if (p.name === 'free') return V.freeView(st)
   if (p.name === 'cycle') return V.cycleView(st, p)
   if (p.name === 'budget') return V.budgetView(budgetState(st, p))
@@ -134,7 +138,7 @@ export async function drawPlanning() {
   }
   if (p.name === 'autonomy') return V.autonomyView(st)
   if (p.name === 'afford') return V.affordView(st, p)
-  if (p.name === 'result') return V.resultView(st, p.result, p.input)
+  if (p.name === 'result') return V.resultView({ ...st, compare: Object.hasOwn(extra.pages, 'pay') }, p.result, p.input)
   return V.planView(st)
 }
 // D-02: the saving of the last month (budget total − spent, month confirmed) may go to a goal, only on explicit request.
@@ -167,7 +171,7 @@ export async function movementPlanning(m) {
 }
 
 // ---------- Actions ----------
-async function write(p, f) {
+export async function write(p, f) {
   if (p.busy) return false
   p.busy = true; p.error = null
   try { await f(); invalidatePlanning(); invalidateM5(); return true }
